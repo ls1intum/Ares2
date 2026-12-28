@@ -77,10 +77,12 @@ Implemented by `FilePermission` in
 | `readAllFiles` | `boolean` | Permits reading below the path. | `true` | `true` or `false`. Required: an entry that omits it is rejected on load. |
 | `overwriteAllFiles` | `boolean` | Permits replacing the contents of existing files below the path. | `true` | `true` or `false`. Required: an entry that omits it is rejected on load. |
 | `createAllFiles` | `boolean` | Permits creating new files below the path. | `true` | `true` or `false`. Required: an entry that omits it is rejected on load. |
-| `executeAllFiles` | `boolean` | Permits executing files below the path. | `false` | `true` or `false`. Required: an entry that omits it is rejected on load. |
+| `executeAllFiles` | `boolean` | Permits executing files below the path, such as loading a native library. It does not permit a command: that needs an entry under [`regardingCommandExecutions`](/instructor/policy-reference/command-system-access). Once any path permits executing, the program of a permitted command must lie below such a path. | `false` | `true` or `false`. Required: an entry that omits it is rejected on load. |
 | `deleteAllFiles` | `boolean` | Permits deleting files below the path. | `false` | `true` or `false`. Required: an entry that omits it is rejected on load. |
 
 The placeholders `${java.home}`, `${user.home}` and `${java.io.tmpdir}` take the value each setting had when Ares first read a policy, or a configuration file of its own, in that Java process. Code that changes one of these settings later does not change what an entry covers.
+
+In Precompile, all four placeholders take the value of the machine that generates the files. The generated files hold the finished path, so an entry such as `"${PROJECT_ROOT}/data"` misses its folder when the tests run on another machine or in another folder. Write a path inside the project without a placeholder, such as `"data"`, or generate the files where the tests run.
 
 ### What works without an entry
 
@@ -168,6 +170,16 @@ Ares judges a path where the file system takes it. A link that points to a file 
 
 A secure directory stream (`SecureDirectoryStream`) can name a file relative to the folder it opened. Ares refuses such a relative name, as it cannot tell which folder the stream holds without opening internals of the JDK (`sun.nio.fs`) to the student code too. Only a call that reads can use one, and only where the policy allows reading every path. Name the file by its absolute path instead, and Ares checks it like any other path. For the same reason Ares refuses `getFileAttributeView` without a file name, which changes the opened folder itself, even where the policy allows changing that folder. `getFileAttributeView` on such a stream counts as overwriting the file it names, since the view can change the file's times and permissions.
 
+### Names that are no path
+
+Java cannot turn some names into a path, such as a name with a NUL character. On Windows, a name with a second colon is one too. Windows still opens a file under `notes.txt::$DATA`, and that file is `notes.txt` itself. Ares cannot compare such a name with an entry, so it refuses the call in most cases.
+
+- Reading under such a name needs `readAllFiles` for `"*"`, and running it needs `executeAllFiles` for `"*"`. Asking about it needs any entry for `"*"`.
+- While Ares protects the policy files, it refuses to write, create or delete under such a name, even with an entry for `"*"`. The name could stand for a policy file. In Precompile, which has no such protection, entries for `"*"` with the matching permissions allow it.
+- Ares judges a `file:` URL by the file that the Java library opens for it. The URL can hold a space or a relative name. The rules above hold for a URL that names no file, such as one with a broken `%` code. They hold for a URL that names one file by its parts and another by its text, and for one that the code gave its own `URLStreamHandler`. They hold as well for a `java.net.URI` that Java cannot turn into a path, such as `file:notes.txt`.
+
+Text that names no file, such as the text to write or the name of an attribute, can hold any character. One exception is text that the code gives to the constructor of its own `Writer` class. Ares can refuse it there when it is no valid file name.
+
 ## Notes
 
 **Writing a file needs one flag, chosen by whether the file exists.** Opening a file for
@@ -185,10 +197,13 @@ transfers, not at each call. Ares refuses a write through a link that points to 
 while a copy or move with `REPLACE_EXISTING` replaces such a link under `overwriteAllFiles`.
 
 **An entry for a ZIP or JAR file covers what is inside.** Code can open an archive with
-`FileSystems.newFileSystem(path, env)` and use the usual file methods on the paths in it. Reading
-inside needs `readAllFiles` for the archive. Any change inside needs `overwriteAllFiles`, and making
+`FileSystems.newFileSystem(path, env)`, or with a `jar:file:` address in place of the path. It can then
+use the usual file methods on the paths in it. Reading inside needs `readAllFiles` for the archive. Any change inside needs `overwriteAllFiles`, and making
 a new archive needs `createAllFiles` and `readAllFiles`. Ares refuses the inside of an archive that
-the code opened through a `URI`, a class loader, a link or another archive.
+the code opened through a link or another archive.
+With AspectJ, Ares refuses the inside of an archive opened with a class loader too, while
+instrumentation allows it if the Java library itself opened the archive. Opening one by a
+`jar:file:` address and with a class loader needs an entry for a network connection as well.
 With AspectJ, Ares refuses the inside of every archive while the class path holds a file system
 provider from outside the Java library. With AspectJ, the settings of the opening must be a
 plain map of the Java library with texts, whole numbers or booleans, such as

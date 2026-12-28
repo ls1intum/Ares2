@@ -41,6 +41,11 @@ Ares Sicherheitsfehler (Grund: Student-Code; Phase: Ausführung): ...
   checks that a message's stage matches where Ares raised it, so treat the stage as a hint
   rather than a certainty.
 
+A line on the error output that starts with `Ares note on` is no failure. Ares refused an action, but
+the refusal is not the reported failure of the test, for example because the tested code caught it. The
+[security policy manual](/contributor/subsystems/policy/security-policy-manual#773-failure-feedback)
+says when Ares writes this line.
+
 The [error message template](/contributor/subsystems/package-overview#error-message-template)
 lists every part and the rules for writing a new message.
 
@@ -62,6 +67,8 @@ lists every part and the rules for writing a new message.
 | `IllegalStateException` saying the project root holds no `pom.xml`, `build.gradle` or `build.gradle.kts` | The directory the tests run from carries no supported build descriptor | Run from the project root that holds the build descriptor |
 | `Ares refuses to run tests while JUnit parallel execution is enabled` on every test | `junit.jupiter.execution.parallel.enabled=true` is set in `junit-platform.properties`, the build file or a system property. Ares keeps one policy for the whole JVM, so a test that ends in parallel could lift it while another test still runs student code | Remove the setting or set it to `false`. Setting the execution mode to `same_thread` is not enough, because Ares refuses whenever this setting reads `true` |
 | `cannot find symbol: class PrivilegedExceptionsOnly` when compiling the tests | Ares 2.3.0 removed the `@PrivilegedExceptionsOnly` annotation; the setting lives in the security policy only | Remove the annotation and its import, and set `onlyPrivilegedExceptionsAreReported` and `theFailureMessageForOtherExceptionsIs` under `theFollowingTestBehaviorIsConfigured.regardingTheFailureFeedbackForTheTestCases` (see the security policy manual, section 7.7.3) |
+| A refusal by Ares, for example of a command, with `Could not initialize plugin: interface org.mockito.plugins.MockMaker` listed below it as suppressed | With instrumentation, student code is the first to use Mockito in the test run. Mockito then prepares itself in ways the policy does not allow | Create a first mock in a `@BeforeAll` method of the test class, as in [the notes on the presets](policy-cookbook/building-on-presets.md#the-presets) |
+| `no sources specified` from the `aspectj-maven-plugin` | Maven only: `src/main/java` holds no source file, for example in a template that starts empty. `ajc` stops before Ares runs | Keep one source file in the template. A `package-info.java` in the supervised package is enough |
 | `logback.xml occurs multiple times on the classpath` | The agent JAR and the ordinary Ares JAR each carry one | A warning only; enforcement is unaffected |
 | `[Xlint:adviceDidNotMatch]` warnings during compilation | An `_ASPECTJ` build reports each Ares advice that found no matching join point in the woven code | Expected and non-fatal when the exercise performs none of those operations. Their presence shows the weaver processed the Ares aspects, so do not suppress the category |
 | The reserved-package check never runs under `gradlew test` | A boundary version 1 snippet hooked `check` alone | Migrate to boundary version 3, which gates every `Test` task too (the Gradle step above) |
@@ -156,6 +163,11 @@ set a longer time with `theGracePeriodIs`, next to `theStrictTimeoutIs` in
 
 Results from before the timeout stay. Fix the endless code first, or shut down the executor the code
 left open. The later tests then run again.
+
+A correct submission can reach a short limit in Precompile with instrumentation. The first test that
+uses a student class waits while Ares prepares that class, which can take several seconds for
+many classes. Set a longer limit there. In Postcompile, Ares prepares the student classes before the
+first test, so this time does not count.
 
 Ares guards `@BeforeAll` methods and the constructors of enclosing classes only when its annotations
 are on the class. With the annotations on the methods alone, Ares misses a thread such a constructor

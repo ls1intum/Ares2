@@ -161,9 +161,9 @@ class OrdinaryUseTest {
 	}
 
 	/**
-	 * Expects that a parser gets through to a host with a rule for connecting and
-	 * receiving, where nothing listens, and is refused where only connecting is
-	 * allowed, even if the student code chooses the proxy.
+	 * Expects that a parser gets through to a host with a rule for connecting,
+	 * sending and receiving, where nothing listens, and is refused where sending is
+	 * not allowed, even if the student code chooses the proxy.
 	 */
 	private static void readXmlFromOneHost() throws Exception {
 		File file = ROOT.resolve("data.xml").toFile();
@@ -171,6 +171,8 @@ class OrdinaryUseTest {
 		assertThrows(IOException.class, () -> OrdinaryUseMain.readXml(file));
 		Files.writeString(file.toPath(), "<!DOCTYPE a SYSTEM \"http://127.0.0.1:47125/a.dtd\"><a>x</a>");
 		assertRefused("127.0.0.1:47125", () -> OrdinaryUseMain.readXml(file));
+		Files.writeString(file.toPath(), "<!DOCTYPE a SYSTEM \"http://127.0.0.1:47127/a.dtd\"><a>x</a>");
+		assertRefused("127.0.0.1:47127", () -> OrdinaryUseMain.readXml(file));
 		for (String address : List.of("ftp://127.0.0.1/a.dtd", "ftp://127.0.0.1:21/a.dtd")) {
 			Files.writeString(file.toPath(), "<!DOCTYPE a SYSTEM \"" + address + "\"><a>x</a>");
 			assertThrows(IOException.class, () -> OrdinaryUseMain.readXml(file));

@@ -16,7 +16,7 @@ import de.tum.cit.ase.ares.api.io.PermanentConsoleStreams;
 public class JupiterIOExtension
 		implements BeforeEachCallback, AfterEachCallback, ParameterResolver, TestExecutionExceptionHandler {
 
-	/** The I/O manager of the running test, set before each test. */
+	/** The I/O manager of the running test, or null while no test runs. */
 	private IOExtensionUtils ioTesterManager;
 
 	/**
@@ -26,9 +26,10 @@ public class JupiterIOExtension
 	private SecurityException lastRefusal;
 
 	/**
-	 * Creates the extension and sets up the permanent output streams. JUnit creates
-	 * it before the test class is set up, so a reference to {@code System.out} that
-	 * code keeps from then on writes into the capture of the running test.
+	 * Creates the extension and sets up the permanent console streams. JUnit
+	 * creates it before the test class is set up, so a reference to
+	 * {@code System.in} or {@code System.out} that code keeps from then on uses the
+	 * input and the capture of the running test.
 	 */
 	public JupiterIOExtension() {
 		PermanentConsoleStreams.create();
@@ -36,9 +37,9 @@ public class JupiterIOExtension
 
 	/**
 	 * Claims an {@link IOTester} parameter always, so a test whose I/O manager
-	 * cannot provide one gets an Ares message instead of JUnit's. It also claims
-	 * what the active I/O manager provides, and nothing else, so it never takes a
-	 * parameter such as {@code TestInfo} from another resolver.
+	 * cannot provide one gets an Ares message instead of JUnit's. Otherwise it
+	 * claims only what the active I/O manager provides, so {@code TestInfo} stays
+	 * with its own resolver. While no test runs, there is no I/O manager to ask.
 	 *
 	 * @param parameterContext the parameter to resolve
 	 * @param extensionContext the context of the test
@@ -47,7 +48,7 @@ public class JupiterIOExtension
 	@Override
 	public boolean supportsParameter(ParameterContext parameterContext, ExtensionContext extensionContext) {
 		Class<?> type = parameterContext.getParameter().getType();
-		return IOTester.class == type || ioTesterManager.canProvideControllerFor(type);
+		return IOTester.class == type || ioTesterManager != null && ioTesterManager.canProvideControllerFor(type);
 	}
 
 	/**
@@ -57,13 +58,17 @@ public class JupiterIOExtension
 	 * @param extensionContext the context of the test
 	 * @return the controller
 	 * @throws SecurityException if an {@link IOTester} is asked for and the active
-	 *                           I/O manager provides something else or nothing
+	 *                           I/O manager provides something else or nothing, or
+	 *                           no test runs
 	 */
 	@Override
 	public Object resolveParameter(ParameterContext parameterContext, ExtensionContext extensionContext) {
+		Class<?> type = parameterContext.getParameter().getType();
 		try {
-			return ioTesterManager.resolveControllerFor(parameterContext.getParameter().getType(),
-					JupiterContext.of(extensionContext));
+			if (ioTesterManager == null) {
+				throw IOExtensionUtils.refusalOutsideATest(type, JupiterContext.of(extensionContext));
+			}
+			return ioTesterManager.resolveControllerFor(type, JupiterContext.of(extensionContext));
 		} catch (SecurityException refusal) {
 			lastRefusal = refusal;
 			throw refusal;
@@ -107,8 +112,9 @@ public class JupiterIOExtension
 	}
 
 	/**
-	 * Tears down the I/O manager, unless setting it up already failed; a failure in
-	 * a hidden test is redacted.
+	 * Tears down the I/O manager, unless setting it up already failed, and forgets
+	 * it, so the next constructor cannot get it; a failure in a hidden test is
+	 * redacted.
 	 *
 	 * @param context the context of the test
 	 */
@@ -119,6 +125,8 @@ public class JupiterIOExtension
 				ioTesterManager.afterTestExecution();
 			} catch (RuntimeException | Error failure) {
 				throw JupiterTestGuard.callbackFailure(context, failure);
+			} finally {
+				ioTesterManager = null;
 			}
 		}
 	}

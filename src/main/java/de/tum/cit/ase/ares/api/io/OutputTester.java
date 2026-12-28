@@ -6,6 +6,7 @@ import java.nio.CharBuffer;
 import java.security.SecureRandom;
 import java.util.*;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.*;
 
@@ -33,6 +34,7 @@ public final class OutputTester implements LineAcceptor {
 	private static final Pattern EXPECTED_LINE_PATTERN = Pattern.compile("`" // line start //$NON-NLS-1$
 			+ "\\(\\?x\\)" // comments enabled //$NON-NLS-1$
 			+ "#([0-9A-F]{8})\\R" // the line number //$NON-NLS-1$
+			+ "\\(\\?-x\\)" // comments disabled again //$NON-NLS-1$
 			+ ".+`" // actual line content and end of line //$NON-NLS-1$
 			+ "(?=[^`]*(?:\\R|$))" // lookahead for not quoted text and then line break or end of the //$NON-NLS-1$
 									// string
@@ -227,8 +229,8 @@ public final class OutputTester implements LineAcceptor {
 					newLine.replace(0, newLine.length(), Pattern.quote(newLine.toString()));
 				}
 				// insert random comment to avoid equality comparison working
-				newLine.insert(0, String.format("(?x)#%08X%n", i)); //$NON-NLS-1$
-				newLine.append('#').append(randomString);
+				newLine.insert(0, String.format("(?x)#%08X%n(?-x)", i)); //$NON-NLS-1$
+				newLine.append("(?x)#").append(randomString); //$NON-NLS-1$
 			} else {
 				// add a random number of spaces both to the front and back
 				var spacesRandom = ThreadLocalRandom.current().nextInt(RANDOM_BOUND);
@@ -264,7 +266,7 @@ public final class OutputTester implements LineAcceptor {
 			} else {
 				cleanExpectedLine.insert(0, '`').append('`');
 			}
-			String newFailureMessage = matcher.replaceFirst(cleanExpectedLine.toString());
+			String newFailureMessage = matcher.replaceFirst(Matcher.quoteReplacement(cleanExpectedLine.toString()));
 			return new AssertionFailedError(newFailureMessage, tryReplaceExpected(lines, afe.getExpected()),
 					afe.getActual().getEphemeralValue());
 		}

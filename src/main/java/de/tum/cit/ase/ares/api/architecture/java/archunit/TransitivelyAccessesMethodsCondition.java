@@ -62,13 +62,16 @@ public class TransitivelyAccessesMethodsCondition extends ArchCondition<JavaClas
 
 	/**
 	 * JDK calls the secure baseline allows without a policy entry, in ArchUnit's
-	 * own notation: a temp file without a named directory. Kept in this class, not
-	 * shared, because precompile copies this class but not the shared matcher; the
-	 * WALA analysis uses the same two calls through that matcher.
+	 * own notation: a temp file without a named directory, and creating an array of
+	 * a class known only at run time. Kept in this class, not shared, because
+	 * precompile copies this class but not the shared matcher; the WALA analysis
+	 * uses the same calls through that matcher.
 	 */
 	private static final Set<String> STANDARD_ALLOWED_CALLS = Set.of(
 			"java.io.File.createTempFile(java.lang.String, java.lang.String)",
-			"java.nio.file.Files.createTempFile(java.lang.String, java.lang.String, [Ljava.nio.file.attribute.FileAttribute;)");
+			"java.nio.file.Files.createTempFile(java.lang.String, java.lang.String, [Ljava.nio.file.attribute.FileAttribute;)",
+			"java.lang.reflect.Array.newInstance(java.lang.Class, int)",
+			"java.lang.reflect.Array.newInstance(java.lang.Class, [I)");
 
 	private final Map<String, List<JavaAccess<?>>> outgoingAccessesByMethod = new HashMap<>();
 
@@ -245,13 +248,16 @@ public class TransitivelyAccessesMethodsCondition extends ArchCondition<JavaClas
 
 		/**
 		 * Classifies an imported access once and reuses the result when another path
-		 * reaches the same access.
+		 * reaches the same access. Setting a harmless close operation of a window is
+		 * not forbidden, but the search still follows it into a student's own method of
+		 * that name.
 		 *
 		 * @param access access to classify
 		 * @return whether the access is forbidden
 		 */
 		private boolean isViolating(JavaAccess<?> access) {
-			return violationByAccess.computeIfAbsent(access, checkIfAccessIsViolating::test);
+			return violationByAccess.computeIfAbsent(access, candidate -> checkIfAccessIsViolating.test(candidate)
+					&& !HarmlessCloseOperation.isSetBy(candidate));
 		}
 
 		/**

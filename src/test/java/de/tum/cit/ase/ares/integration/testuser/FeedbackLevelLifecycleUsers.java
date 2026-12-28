@@ -330,4 +330,37 @@ public final class FeedbackLevelLifecycleUsers {
 			Assumptions.abort("not today");
 		}
 	}
+
+	/** Stops its tests with AssertJ and JUnit 4 assumptions, which skips them. */
+	@Public
+	@UseLocale("en")
+	@MirrorOutput(MirrorOutputPolicy.DISABLED)
+	@Policy(value = POLICY, withinPath = HARMLESS_WITHIN)
+	public static final class AssumptionsFail {
+
+		/** Fails an AssertJ assumption. */
+		@Test
+		void assertJ() {
+			org.assertj.core.api.Assumptions.assumeThat(41).isEqualTo(42);
+		}
+
+		/** Fails a JUnit 4 assumption. */
+		@Test
+		void jUnit4() {
+			org.junit.Assume.assumeTrue("not today", false);
+		}
+	}
+
+	/** Stops its test with an AssertJ assumption at the full feedback level. */
+	@Public
+	@MirrorOutput(MirrorOutputPolicy.DISABLED)
+	@Policy(activated = false)
+	public static final class AssumptionFailsWithoutAPolicy {
+
+		/** Fails an AssertJ assumption. */
+		@Test
+		void assertJ() {
+			org.assertj.core.api.Assumptions.assumeThat(41).as("own reason").isEqualTo(42);
+		}
+	}
 }

@@ -524,6 +524,8 @@ public final class JavaInstrumentationPointcutDefinitions {
 			// A secure directory stream opens, lists and moves files itself; its move is
 			// registered as an overwrite and a delete too, like Files.move.
 			Map.entry("java.nio.file.SecureDirectoryStream", List.of("move", "newByteChannel", "newDirectoryStream")),
+			// Watching a folder reports the names of its entries.
+			Map.entry("java.nio.file.Watchable", List.of("register")),
 			// A process redirect names the file at the student's call; on Windows the JDK
 			// opens it natively when the process starts, so nothing else sees it.
 			Map.entry("java.lang.ProcessBuilder", List.of("redirectInput")),
@@ -896,7 +898,19 @@ public final class JavaInstrumentationPointcutDefinitions {
 			Map.entry("java.util.concurrent.ScheduledThreadPoolExecutor",
 					List.of("schedule", "scheduleAtFixedRate", "scheduleWithFixedDelay")),
 			Map.entry("java.util.concurrent.CompletableFuture",
-					List.of("runAsync", "supplyAsync", "thenApplyAsync", "thenCombineAsync", "thenCombine")),
+					List.of("runAsync", "supplyAsync", "thenApplyAsync", "thenCombineAsync", "thenAcceptAsync",
+							"thenRunAsync", "thenComposeAsync", "thenAcceptBothAsync", "runAfterBothAsync",
+							"applyToEitherAsync", "acceptEitherAsync", "runAfterEitherAsync", "whenCompleteAsync",
+							"handleAsync", "exceptionallyAsync", "exceptionallyComposeAsync", "completeAsync",
+							"completeOnTimeout", "orTimeout")),
+			// The bulk operations with a threshold may run on the common fork-join pool,
+			// so they count as the implicit parallel operation.
+			Map.entry("java.util.concurrent.ConcurrentHashMap",
+					List.of("forEach", "forEachKey", "forEachValue", "forEachEntry", "search", "searchKeys",
+							"searchValues", "searchEntries", "reduce", "reduceToDouble", "reduceToLong", "reduceToInt",
+							"reduceKeys", "reduceKeysToDouble", "reduceKeysToLong", "reduceKeysToInt", "reduceValues",
+							"reduceValuesToDouble", "reduceValuesToLong", "reduceValuesToInt", "reduceEntries",
+							"reduceEntriesToDouble", "reduceEntriesToLong", "reduceEntriesToInt")),
 			Map.entry("java.util.concurrent.ForkJoinPool", List.of("submit", "execute")),
 			Map.entry("java.util.concurrent.ThreadFactory", List.of("newThread")),
 			Map.entry("java.util.concurrent.Executors$DelegatedExecutorService",
@@ -924,6 +938,17 @@ public final class JavaInstrumentationPointcutDefinitions {
 			// java.lang
 			Map.entry("java.lang.Runtime", List.of("exec")),
 			Map.entry("java.lang.ProcessBuilder", List.of("start", "startPipeline")));
+	// </editor-fold>
+
+	// <editor-fold desc="Network accept">
+	/**
+	 * The JDK methods that finish accepting a connection. Nothing is refused there,
+	 * Ares only remembers the connection. The last one exists on Windows only.
+	 */
+	public static final Map<String, List<String>> METHODS_WHICH_ACCEPT_CONNECTIONS = Map.of("java.net.ServerSocket",
+			List.of("implAccept"), "sun.nio.ch.ServerSocketChannelImpl", List.of("finishAccept"),
+			"sun.nio.ch.UnixAsynchronousServerSocketChannelImpl", List.of("finishAccept"),
+			"sun.nio.ch.WindowsAsynchronousServerSocketChannelImpl$AcceptTask", List.of("<init>"));
 	// </editor-fold>
 
 	// <editor-fold desc="Network connect">
@@ -961,7 +986,12 @@ public final class JavaInstrumentationPointcutDefinitions {
 			// ignores file URLs, so classifying it as both gives full coverage in either
 			// engine without false positives. This matches the AspectJ pointcuts.
 			Map.entry("java.net.URL", List.of("openConnection", "openStream")),
-			Map.entry("java.net.URLConnection", List.of("connect")));
+			Map.entry("java.net.URLConnection", List.of("connect")),
+			// Looking up a host or an address asks a name service, and reaching one asks
+			// the host itself.
+			Map.entry("java.net.InetAddress", List.of("getByName", "getAllByName", "getLocalHost", "getHostName",
+					"getCanonicalHostName", "isReachable")),
+			Map.entry("java.net.InetSocketAddress", List.of("getHostName", "<init>")));
 	// </editor-fold>
 
 	// <editor-fold desc="Network send">
@@ -974,6 +1004,10 @@ public final class JavaInstrumentationPointcutDefinitions {
 			Map.entry("java.net.NetMulticastSocket", List.of("send")),
 			Map.entry("java.nio.channels.DatagramChannel", List.of("send", "write")),
 			Map.entry("sun.nio.ch.DatagramChannelImpl", List.of("send", "write")),
+			Map.entry("java.nio.channels.SocketChannel", List.of("write")),
+			// The streams the JDK makes from a socket channel write through this method.
+			Map.entry("sun.nio.ch.SocketChannelImpl", List.of("write", "blockingWriteFully")),
+			Map.entry("java.nio.channels.AsynchronousSocketChannel", List.of("write")),
 			Map.entry("java.net.http.HttpClient", List.of("send", "sendAsync")),
 			Map.entry("java.net.URLConnection", List.of("getOutputStream")),
 			Map.entry("java.net.HttpURLConnection", List.of("getOutputStream")));
@@ -988,6 +1022,10 @@ public final class JavaInstrumentationPointcutDefinitions {
 			Map.entry("java.net.NetMulticastSocket", List.of("receive")),
 			Map.entry("java.nio.channels.DatagramChannel", List.of("receive", "read")),
 			Map.entry("sun.nio.ch.DatagramChannelImpl", List.of("receive", "read")),
+			Map.entry("java.nio.channels.SocketChannel", List.of("read")),
+			// The streams the JDK makes from a socket channel read through this method.
+			Map.entry("sun.nio.ch.SocketChannelImpl", List.of("read", "blockingRead")),
+			Map.entry("java.nio.channels.AsynchronousSocketChannel", List.of("read")),
 			Map.entry("java.net.Socket", List.of("getInputStream")),
 			Map.entry("java.net.URLConnection", List.of("getInputStream")),
 			Map.entry("java.net.HttpURLConnection", List.of("getInputStream")));

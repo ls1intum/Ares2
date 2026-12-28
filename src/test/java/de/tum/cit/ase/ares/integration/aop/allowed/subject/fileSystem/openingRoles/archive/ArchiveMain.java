@@ -1,11 +1,13 @@
 package de.tum.cit.ase.ares.integration.aop.allowed.subject.fileSystem.openingRoles.archive;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileSystem;
+import java.nio.file.FileSystemAlreadyExistsException;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -309,5 +311,80 @@ public final class ArchiveMain {
 	public static void setTimes(Path file) throws IOException {
 		with(file, archive -> Files.getFileAttributeView(archive.getPath("/inside.txt"), BasicFileAttributeView.class)
 				.setTimes(FileTime.fromMillis(0), null, null));
+	}
+
+	/**
+	 * Reads a file inside an archive opened by its address.
+	 *
+	 * @param address the address, such as {@code jar:file:/data.zip}
+	 * @return the text of {@code inside.txt}
+	 * @throws IOException if it fails
+	 */
+	public static String readAt(URI address) throws IOException {
+		try (FileSystem archive = FileSystems.newFileSystem(address, Map.of())) {
+			return Files.readString(archive.getPath("/inside.txt"));
+		}
+	}
+
+	/**
+	 * Reads a file inside an archive that the provider opens by its address.
+	 *
+	 * @param address the address
+	 * @param known   another archive, which names the provider
+	 * @return the text of {@code inside.txt}
+	 * @throws IOException if it fails
+	 */
+	public static String readAtThroughProvider(URI address, Path known) throws IOException {
+		try (FileSystem other = FileSystems.newFileSystem(known, Map.of());
+				FileSystem archive = other.provider().newFileSystem(address, Map.of())) {
+			return Files.readString(archive.getPath("/inside.txt"));
+		}
+	}
+
+	/**
+	 * Reads a file inside an archive opened by its address with a class loader.
+	 *
+	 * @param address the address
+	 * @param loader  the class loader
+	 * @return the text of {@code inside.txt}
+	 * @throws IOException if it fails
+	 */
+	public static String readAtWithLoader(URI address, ClassLoader loader) throws IOException {
+		try (FileSystem archive = FileSystems.newFileSystem(address, Map.of(), loader)) {
+			return Files.readString(archive.getPath("/inside.txt"));
+		}
+	}
+
+	/**
+	 * Opens an archive by its address again while it is still open, which the JDK
+	 * refuses, and then reads through the first opening.
+	 *
+	 * @param address the address
+	 * @return the text of {@code inside.txt}
+	 * @throws IOException if it fails
+	 */
+	public static String readAtWhileOpen(URI address) throws IOException {
+		try (FileSystem archive = FileSystems.newFileSystem(address, Map.of())) {
+			try {
+				FileSystems.newFileSystem(address, Map.of()).close();
+				throw new IOException("the archive was opened twice");
+			} catch (FileSystemAlreadyExistsException expected) {
+				return Files.readString(archive.getPath("/inside.txt"))
+						+ Files.readString(FileSystems.getFileSystem(address).getPath("/inside.txt"));
+			}
+		}
+	}
+
+	/**
+	 * Writes a file inside an archive opened by its address.
+	 *
+	 * @param address  the address
+	 * @param settings the settings of the opening
+	 * @throws IOException if it fails
+	 */
+	public static void writeAt(URI address, Map<String, ?> settings) throws IOException {
+		try (FileSystem archive = FileSystems.newFileSystem(address, settings)) {
+			Files.writeString(archive.getPath("/inside.txt"), "new");
+		}
 	}
 }

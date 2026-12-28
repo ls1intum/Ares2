@@ -16,7 +16,9 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
@@ -28,8 +30,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.MockitoAnnotations;
 
 import com.ibm.wala.ipa.callgraph.CallGraph;
@@ -61,6 +66,9 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.ResourceAccesses;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ResourceLimitsPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ThreadPermission;
 import de.tum.cit.ase.ares.api.securitytest.ReservedPackageGuard;
+import de.tum.cit.ase.ares.api.util.ProjectSourcesFinder;
+import de.tum.cit.ase.ares.api.util.StartUpProperties;
+import de.tum.cit.ase.ares.integration.ConventionalGradleReport;
 import de.tum.cit.ase.ares.testutilities.StudentResolverFixture;
 
 /**
@@ -1213,6 +1221,349 @@ public class JavaCreatorTest {
 					classes.toString(), source.toString()));
 			superviseClassesIn(classes);
 			assertDoesNotThrow(() -> javaCreator.requireNoAddressResolver());
+		}
+	}
+
+	/**
+	 * Checks when a project without a production output counts as an empty
+	 * submission, as Gradle leaves one that has no source file.
+	 */
+	@Nested
+	@DisplayName("Empty submission tests")
+	class EmptySubmissionTests {
+
+		/** The package supervised in these tests. */
+		private static final String PACKAGE = "example.nest";
+
+		/**
+		 * Creates the test cases of a Gradle project that compiled nothing.
+		 *
+		 * @param rootsComplete whether every production source root is known
+		 * @param withinPath    the part of the project to analyse
+		 * @return the creator
+		 */
+		private JavaCreator createTestCases(boolean rootsComplete, Path withinPath) {
+			return createTestCases(
+					new BuildToolConfiguration(BuildMode.GRADLE, tempDir, List.of(tempDir.resolve("src/main/java")),
+							List.of(tempDir.resolve("src/test/java")), tempDir.resolve("build/classes/java/main"),
+							tempDir.resolve("build/classes/java/test"), rootsComplete, true),
+					withinPath);
+		}
+
+		/**
+		 * Creates the test cases of a project that compiled no Java.
+		 *
+		 * @param configuration the build of the project
+		 * @param withinPath    the part of the project to analyse
+		 * @return the creator
+		 */
+		private JavaCreator createTestCases(BuildToolConfiguration configuration, Path withinPath) {
+			JavaCreator bound = new JavaCreator(configuration);
+			when(architectureMode.getJavaClasses(anyString())).thenReturn(new ClassFileImporter().importClasses());
+			when(resourceAccesses.regardingPackageImports()).thenReturn(List.of());
+			bound.createTestCases(BuildMode.GRADLE, architectureMode, aopMode, List.of(), List.of(), List.of(), PACKAGE,
+					"Main", new ArrayList<>(), new ArrayList<>(), new ArrayList<>(), resourceAccesses, withinPath,
+					false);
+			return bound;
+		}
+
+		/** Creates the test cases for the whole production output. */
+		private JavaCreator createTestCases(boolean rootsComplete) {
+			return createTestCases(rootsComplete, Path.of("classes/java/main"));
+		}
+
+		/** Expects the missing output to be refused and nothing to count as empty. */
+		private void assertRefused(JavaCreator bound) {
+			SecurityException refused = assertThrows(SecurityException.class,
+					() -> bound.requireNoProductionClassNamedLikeAnExemptedOne(BuildMode.GRADLE));
+			assertEquals(
+					Messages.localized("security.policy.exempted.class.output.unreadable",
+							BuildToolConfiguration.canonicalise(tempDir.resolve("build/classes/java/main"))),
+					refused.getMessage());
+			assertFalse(bound.submissionIsKnownToBeEmpty());
+		}
+
+		/** A missing source folder is an empty submission. */
+		@Test
+		@DisplayName("Accepts a missing source folder")
+		void acceptsAMissingSourceFolder() {
+			JavaCreator bound = createTestCases(true);
+			assertDoesNotThrow(() -> bound.requireNoProductionClassNamedLikeAnExemptedOne(BuildMode.GRADLE));
+			assertTrue(bound.submissionIsKnownToBeEmpty());
+		}
+
+		/** So is one holding only folders and the file that keeps them in Git. */
+		@Test
+		@DisplayName("Accepts folders and .gitkeep")
+		void acceptsFoldersAndGitkeep() throws IOException {
+			Path folder = Files.createDirectories(tempDir.resolve("src/main/java/example/nest"));
+			Files.writeString(folder.resolve(".gitkeep"), "");
+			JavaCreator bound = createTestCases(true);
+			assertDoesNotThrow(() -> bound.requireNoProductionClassNamedLikeAnExemptedOne(BuildMode.GRADLE));
+			assertTrue(bound.submissionIsKnownToBeEmpty());
+		}
+
+		/** A source file without an output means the output is looked for wrongly. */
+		@Test
+		@DisplayName("Refuses a source file without an output")
+		void refusesASourceFileWithoutAnOutput() throws IOException {
+			Path folder = Files.createDirectories(tempDir.resolve("src/main/java/example/nest"));
+			Files.writeString(folder.resolve("Main.java"), "package example.nest; class Main { }");
+			assertRefused(createTestCases(true));
+		}
+
+		/**
+		 * A file that is no source code does not make a submission, whatever its name.
+		 */
+		@ParameterizedTest
+		@DisplayName("Accepts files that hold no source code")
+		@ValueSource(strings = { "README.md", ".gitignore", "example/nest/notes.txt", "example/nest/java",
+				"example/nest/package-info.java" })
+		void acceptsFilesThatHoldNoSourceCode(String file) throws IOException {
+			write("src/main/java/" + file);
+			JavaCreator bound = createTestCases(true);
+			assertDoesNotThrow(() -> bound.requireNoProductionClassNamedLikeAnExemptedOne(BuildMode.GRADLE));
+			assertTrue(bound.submissionIsKnownToBeEmpty());
+		}
+
+		/** Source code of any language of the JVM counts, in either letter case. */
+		@ParameterizedTest
+		@DisplayName("Refuses source code of every language")
+		@ValueSource(strings = { "Main.java", "Main.JAVA", "Main.kt", "main.kts", "Main.groovy", "Main.scala",
+				"Main.aj", "main.clj" })
+		void refusesSourceCodeOfEveryLanguage(String file) throws IOException {
+			write("src/main/java/example/nest/" + file);
+			assertRefused(createTestCases(true));
+		}
+
+		/** A link may lead to source code, so it counts as some. */
+		@Test
+		@DisplayName("Refuses a link among the sources")
+		void refusesALinkAmongTheSources() throws IOException {
+			assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+			Files.createDirectories(tempDir.resolve("src/main/java"));
+			Files.createSymbolicLink(tempDir.resolve("src/main/java/example"),
+					Files.createDirectories(tempDir.resolve("elsewhere")));
+			assertRefused(createTestCases(true));
+		}
+
+		/** A class in any further output of the build is a submission. */
+		@ParameterizedTest
+		@DisplayName("Refuses a class in a further output")
+		@ValueSource(strings = { "build/classes/kotlin/main/example/nest/Main.class",
+				"build/classes/groovy/main/Main.class", "build/resources/main/example/nest/Main.class" })
+		void refusesAClassInAFurtherOutput(String file) throws IOException {
+			write(file);
+			assertRefused(createTestCases(true));
+		}
+
+		/** With an empty output of Java too, such a class keeps every rule running. */
+		@Test
+		@DisplayName("Keeps the rules for a class beside an empty output")
+		void keepsTheRulesForAClassBesideAnEmptyOutput() throws IOException {
+			Files.createDirectories(tempDir.resolve("build/classes/java/main"));
+			write("build/classes/kotlin/main/example/nest/Main.class");
+			assertFalse(createTestCases(true).submissionIsKnownToBeEmpty());
+		}
+
+		/** A class declared in a package-info.java keeps every rule running. */
+		@Test
+		@DisplayName("Keeps the rules for a class from a package-info.java")
+		void keepsTheRulesForAClassFromAPackageInfo() throws IOException {
+			write("src/main/java/example/nest/package-info.java");
+			write("build/classes/java/main/example/nest/Hidden.class");
+			assertFalse(createTestCases(true).submissionIsKnownToBeEmpty());
+		}
+
+		/** A link among the outputs may lead to classes, so it is refused. */
+		@Test
+		@DisplayName("Refuses a link among the outputs")
+		void refusesALinkAmongTheOutputs() throws IOException {
+			assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+			Files.createDirectories(tempDir.resolve("build/classes/kotlin"));
+			Files.createSymbolicLink(tempDir.resolve("build/classes/kotlin/main"),
+					Files.createDirectories(tempDir.resolve("elsewhere")));
+			assertRefused(createTestCases(true));
+		}
+
+		/** A folder Ares cannot read may hold a class. */
+		@Test
+		@DisplayName("Refuses an unreadable further output")
+		void refusesAnUnreadableFurtherOutput() throws IOException {
+			assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
+			Path hidden = Files.createDirectories(tempDir.resolve("build/classes/kotlin/main/example"));
+			Files.setPosixFilePermissions(hidden, Set.of());
+			try {
+				assumeFalse(Files.isReadable(hidden));
+				assertRefused(createTestCases(true));
+			} finally {
+				Files.setPosixFilePermissions(hidden, Set.of(PosixFilePermission.values()));
+			}
+		}
+
+		/** Resources that are no classes, and the tests, are no submission. */
+		@Test
+		@DisplayName("Accepts resources and compiled tests")
+		void acceptsResourcesAndCompiledTests() throws IOException {
+			write("build/resources/main/settings.properties");
+			write("build/classes/java/test/example/nest/MainTest.class");
+			JavaCreator bound = createTestCases(true);
+			assertDoesNotThrow(() -> bound.requireNoProductionClassNamedLikeAnExemptedOne(BuildMode.GRADLE));
+			assertTrue(bound.submissionIsKnownToBeEmpty());
+		}
+
+		/** Where Gradle puts further outputs is unknown for any other folder. */
+		@Test
+		@DisplayName("Refuses an output in an unknown place")
+		void refusesAnOutputInAnUnknownPlace() {
+			JavaCreator bound = createTestCases(new BuildToolConfiguration(BuildMode.GRADLE, tempDir,
+					List.of(tempDir.resolve("src/main/java")), List.of(tempDir.resolve("src/test/java")),
+					tempDir.resolve("out/main"), tempDir.resolve("out/test"), true, true), Path.of("main"));
+			assertThrows(SecurityException.class,
+					() -> bound.requireNoProductionClassNamedLikeAnExemptedOne(BuildMode.GRADLE));
+			assertFalse(bound.submissionIsKnownToBeEmpty());
+		}
+
+		/**
+		 * Creates the test cases of a Gradle project as Ares discovers it, for these
+		 * JVM start-up values.
+		 *
+		 * @param buildFile the lines of the build file after the Java plugin
+		 * @param startUp   the start-up values, with the report if there is one
+		 * @return the creator
+		 */
+		private JavaCreator createDiscovered(String buildFile, Map<String, String> startUp) throws IOException {
+			Files.writeString(tempDir.resolve("build.gradle"), "plugins { id 'java' }\n" + buildFile);
+			try (MockedStatic<StartUpProperties> values = mockStatic(StartUpProperties.class)) {
+				values.when(StartUpProperties::snapshot).thenReturn(new StartUpProperties.Snapshot(startUp, null));
+				return createTestCases(ProjectSourcesFinder.discover(tempDir, BuildMode.GRADLE),
+						Path.of("classes/java/main"));
+			}
+		}
+
+		/** The start-up values of a valid report for the conventional folders. */
+		private Map<String, String> report() {
+			Map<String, String> values = new HashMap<>();
+			ConventionalGradleReport.arguments(BuildToolConfiguration.canonicalise(tempDir)).stream()
+					.map(argument -> argument.substring("-D".length()).split("=", 2))
+					.forEach(entry -> values.put(entry[0], entry[1]));
+			return values;
+		}
+
+		/** A report in which Gradle says it cannot name every folder. */
+		private Map<String, String> problem() {
+			Map<String, String> values = report();
+			values.put("ares.gradle.sourceRoots.problem", "other+classes");
+			return values;
+		}
+
+		/** The start-up values of runs without a valid report. */
+		private List<Map<String, String>> unusableReports() {
+			Map<String, String> malformed = report();
+			malformed.remove("ares.gradle.mainOutputRoot");
+			return List.of(Map.of(), problem(), malformed);
+		}
+
+		/**
+		 * With a valid report, a template without source code is an empty submission.
+		 */
+		@Test
+		@DisplayName("Accepts an empty template with a valid report")
+		void acceptsAnEmptyTemplateWithAValidReport() throws IOException {
+			write("src/main/java/README.md");
+			write("build/classes/.DS_Store");
+			JavaCreator bound = createDiscovered("", report());
+			assertDoesNotThrow(() -> bound.requireNoProductionClassNamedLikeAnExemptedOne(BuildMode.GRADLE));
+			assertTrue(bound.submissionIsKnownToBeEmpty());
+		}
+
+		/** Without one, Ares cannot know every output, so it refuses even that. */
+		@Test
+		@DisplayName("Refuses an empty template without a valid report")
+		void refusesAnEmptyTemplateWithoutAValidReport() throws IOException {
+			write("src/main/java/README.md");
+			for (Map<String, String> startUp : unusableReports()) {
+				assertRefused(createDiscovered("", startUp));
+			}
+		}
+
+		/** Maven names no outputs, so a missing one is refused there too. */
+		@Test
+		@DisplayName("Refuses an empty template built with Maven")
+		void refusesAnEmptyTemplateBuiltWithMaven() throws IOException {
+			write("src/main/java/README.md");
+			Files.writeString(tempDir.resolve("pom.xml"), "<project/>");
+			JavaCreator bound = createTestCases(ProjectSourcesFinder.discover(tempDir, BuildMode.MAVEN),
+					Path.of("classes"));
+			assertThrows(SecurityException.class,
+					() -> bound.requireNoProductionClassNamedLikeAnExemptedOne(BuildMode.MAVEN));
+			assertFalse(bound.submissionIsKnownToBeEmpty());
+		}
+
+		/** A class in a folder only the build file names is not overlooked. */
+		@ParameterizedTest
+		@DisplayName("Refuses a class where only the build file puts it")
+		@CsvSource(delimiter = '|', value = {
+				"layout.buildDirectory = file('out') | out/classes/kotlin/main/example/nest/Main.class",
+				"sourceSets.main.output.resourcesDir = file('build/res') | build/res/example/nest/Main.class",
+				"sourceSets { model } | build/classes/java/model/example/nest/Main.class" })
+		void refusesAClassWhereOnlyTheBuildFilePutsIt(String buildFile, String compiled) throws IOException {
+			write(compiled);
+			for (Map<String, String> startUp : unusableReports()) {
+				assertRefused(createDiscovered(buildFile, startUp));
+			}
+		}
+
+		/** Some file systems find a class whatever the letter case of its ending. */
+		@Test
+		@DisplayName("Refuses a class with an ending in capitals")
+		void refusesAClassWithAnEndingInCapitals() throws IOException {
+			write("build/resources/main/example/nest/Main.CLASS");
+			assertRefused(createDiscovered("", report()));
+		}
+
+		/** Writes a small file, with its folders. */
+		private void write(String file) throws IOException {
+			Path target = tempDir.resolve(file);
+			Files.createDirectories(target.getParent());
+			Files.writeString(target, "content");
+		}
+
+		/** Source folders Ares may not know prove nothing. */
+		@Test
+		@DisplayName("Refuses incompletely known source folders")
+		void refusesIncompletelyKnownSourceFolders() {
+			assertRefused(createTestCases(false));
+		}
+
+		/**
+		 * An existing output is scanned as before, and an empty submission is still
+		 * known to be one.
+		 */
+		@Test
+		@DisplayName("Scans an existing output")
+		void scansAnExistingOutput() throws IOException {
+			Files.createDirectories(tempDir.resolve("build/classes/java/main"));
+			JavaCreator bound = createTestCases(true);
+			assertDoesNotThrow(() -> bound.requireNoProductionClassNamedLikeAnExemptedOne(BuildMode.GRADLE));
+			assertTrue(bound.submissionIsKnownToBeEmpty());
+		}
+
+		/** An empty scope in the test output says nothing about the submission. */
+		@Test
+		@DisplayName("Does not judge a scope in the test output")
+		void doesNotJudgeAScopeInTheTestOutput() {
+			assertFalse(createTestCases(true, Path.of("test-classes/java/test/example")).submissionIsKnownToBeEmpty());
+		}
+
+		/** Without a discovered build nothing is known, and an output must exist. */
+		@Test
+		@DisplayName("Refuses a missing output without a discovered build")
+		void refusesAMissingOutputWithoutADiscoveredBuild() {
+			when(buildMode.getBuildDirectory()).thenReturn(tempDir.resolve("absent").toString());
+			assertThrows(SecurityException.class,
+					() -> javaCreator.requireNoProductionClassNamedLikeAnExemptedOne(buildMode));
+			assertFalse(javaCreator.submissionIsKnownToBeEmpty());
 		}
 	}
 }

@@ -3,9 +3,11 @@ package de.tum.cit.ase.ares.api.securitytest.java.creator;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -64,6 +66,10 @@ import de.tum.cit.ase.ares.api.securitytest.ReservedPackageGuard;
  * @version 2.0.0
  */
 public class JavaCreator implements Creator {
+
+	/** The endings of source code of Java and other languages for the JVM. */
+	private static final Set<String> SOURCE_CODE_ENDINGS = Set.of(".java", ".aj", ".kt", ".kts", ".groovy", ".gvy",
+			".gy", ".gsh", ".scala", ".sc", ".clj", ".cljc", ".xtend");
 
 	/**
 	 * The supervised scope of the run in progress, and whether Ares derived it.
@@ -355,14 +361,82 @@ public class JavaCreator implements Creator {
 	 * Refuses a compiled production class named like an exempted test class or one
 	 * of its nest members within the supervised scope. Essential classes are left
 	 * out: they lie in namespaces a student cannot define classes in, which the JVM
-	 * and the reserved-package boundary enforce. Run before arming.
+	 * and the reserved-package boundary enforce. A missing output passes only if
+	 * there was nothing to compile and no other output holds a class. Run before
+	 * arming.
 	 *
 	 * @param buildMode the build mode used when no configuration was discovered
 	 * @throws SecurityException if such a class exists or the output is unreadable
 	 */
 	public void requireNoProductionClassNamedLikeAnExemptedOne(@Nonnull BuildMode buildMode) {
+		if (Files.notExists(productionOutputRoot(buildMode), LinkOption.NOFOLLOW_LINKS) && nothingToSupervise()) {
+			return;
+		}
 		ExemptedClassNests.requireNoProductionClassNamedLikeAnExemptedOne(productionOutputRoot(buildMode),
 				supervisedPackage, testExemptedClassNames);
+	}
+
+	/**
+	 * Tells whether the student has submitted nothing at all: no analysed class, a
+	 * scope inside the production output, no source file, and no class in any other
+	 * output. The architecture rules then have nothing to judge. Any other empty
+	 * scope may be a wrong one and stays for the rules to refuse. Run after
+	 * {@link #requireSupervisedClasses}.
+	 *
+	 * @return whether the submission is known to be empty
+	 */
+	public boolean submissionIsKnownToBeEmpty() {
+		return !supervisedClassesFound && nothingToSupervise() && Path.of(supervisedClassPath).toAbsolutePath()
+				.normalize().startsWith(buildConfiguration.productionOutputRoot().normalize());
+	}
+
+	/**
+	 * Tells whether Gradle itself reported the folders, no production source folder
+	 * holds source code and no output a class. Gradle then creates no output
+	 * folder. Without a valid report, and with Maven, Ares cannot know every
+	 * output, so there may be something to supervise.
+	 *
+	 * @return whether there is certainly no code of the student
+	 */
+	private boolean nothingToSupervise() {
+		return buildConfiguration != null && buildConfiguration.reportedByGradle()
+				&& buildConfiguration.productionRootsComplete()
+				&& buildConfiguration.productionSourceRoots().stream().noneMatch(JavaCreator::mayHoldSource)
+				&& SupervisedScopeCheck.everyProductionOutputIsEmpty(buildConfiguration.productionOutputRoot());
+	}
+
+	/**
+	 * Tells whether a source folder holds source code of Java or another language.
+	 * Other files, such as a {@code README.md}, are not compiled. A link, or a
+	 * folder Ares cannot read, counts as holding some.
+	 *
+	 * @param sourceRoot the source folder
+	 * @return whether something in it may be compiled
+	 */
+	private static boolean mayHoldSource(@Nonnull Path sourceRoot) {
+		if (Files.notExists(sourceRoot, LinkOption.NOFOLLOW_LINKS)) {
+			return false;
+		}
+		try (Stream<Path> files = Files.walk(sourceRoot)) {
+			return files.filter(file -> !Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS))
+					.anyMatch(file -> Files.isSymbolicLink(file) || isSourceCode(file));
+		} catch (IOException | UncheckedIOException unreadable) {
+			return true;
+		}
+	}
+
+	/**
+	 * Tells by its ending whether a file is source code of a language for the JVM.
+	 * A {@code package-info.java} only describes a package, and javac writes no
+	 * class for it. A class declared in one still counts, as it lies in an output.
+	 *
+	 * @param file the file
+	 * @return whether a compiler may read it
+	 */
+	private static boolean isSourceCode(@Nonnull Path file) {
+		String name = String.valueOf(file.getFileName());
+		return !"package-info.java".equals(name)
+				&& SOURCE_CODE_ENDINGS.stream().anyMatch(name.toLowerCase(Locale.ROOT)::endsWith);
 	}
 
 	/**
@@ -458,6 +532,54 @@ public class JavaCreator implements Creator {
 				areasRefusedStatically.stream().map(JavaCreator::methodListOf)
 						.flatMap(list -> ForbiddenMethodMatcher.effectiveMethods(list).stream())
 						.collect(Collectors.toUnmodifiableSet()));
+	}
+
+	/**
+	 * Chooses the supervised classes to load before the first test: all of them
+	 * under instrumentation if the agent can prepare them, otherwise none, as an
+	 * unused broken class must not fail the other tests. Run before arming, since
+	 * it reads class files.
+	 *
+	 * @param aopMode the selected runtime enforcement
+	 * @return the names of the classes to load, possibly none
+	 */
+	@Nonnull
+	public List<String> supervisedClassesToLoad(@Nonnull AOPMode aopMode) {
+		if (aopMode != AOPMode.INSTRUMENTATION || importedSupervisedClasses == null) {
+			return List.of();
+		}
+		List<String> classNames = importedSupervisedClasses.stream().map(JavaClass::getName)
+				.filter(name -> !exemptedClassNames.contains(name)).toList();
+		return PreparableClasses.areAllPreparable(classNames, JavaCreator.class.getClassLoader()) ? classNames
+				: List.of();
+	}
+
+	/**
+	 * Loads supervised classes, so the agent prepares them now and not within the
+	 * time limit of the test that uses them first. They are not initialised, so no
+	 * supervised code runs. Run after arming, as a class loaded before the agent
+	 * watches its package would miss a part of its checks.
+	 *
+	 * @param classNames the classes {@link #supervisedClassesToLoad} chose
+	 */
+	public void loadSupervisedClasses(@Nonnull List<String> classNames) {
+		classNames.forEach(JavaCreator::loadWithoutInitialising);
+	}
+
+	/**
+	 * Loads a class with the class loader of Ares, which is that of the tests, and
+	 * never with one supervised code could have set. A class that cannot be loaded
+	 * is left out, as only a test that uses it needs it, and that test sees the
+	 * error.
+	 *
+	 * @param className the name of the class
+	 */
+	private static void loadWithoutInitialising(@Nonnull String className) {
+		try {
+			Class.forName(className, false, JavaCreator.class.getClassLoader());
+		} catch (ClassNotFoundException | RuntimeException | LinkageError unusable) {
+			return;
+		}
 	}
 
 	/**

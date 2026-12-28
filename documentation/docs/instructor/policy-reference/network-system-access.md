@@ -86,13 +86,33 @@ Implemented by `NetworkPermission` in
   name up again after the check, and the second answer can differ from the first. If the submission
   names the host, as `new Socket("www.example.com", 80)` does, name the host in the entry: it then
   covers its addresses too. Code that looks the name up first and connects to the result, as
-  `socket.connect(new InetSocketAddress("www.example.com", 80))` does, needs only the address, since
-  Ares checks the address the socket uses.
+  `socket.connect(new InetSocketAddress("www.example.com", 80))` does, needs only the
+  address for the connection, since Ares checks the address the socket uses. The lookup of any name
+  but `localhost` needs an entry for that name too, as described below.
 - The one exception is `localhost`. An entry for `127.0.0.1` or `::1` covers the name `localhost` too,
   in a socket and in a web address such as `http://localhost:8080`, if that is the address Java
   connects to first for this name. That is usually `127.0.0.1`, and
-  usually `::1` with the argument `-Djava.net.preferIPv6Addresses=true`. This needs the resolver the
-  next point describes. An entry for `localhost` covers all its addresses.
+  usually `::1` with the argument `-Djava.net.preferIPv6Addresses=true`. This needs the resolver
+  described below. An entry for `localhost` covers all its addresses.
+- Looking up a host name sends the name to a name service, so Ares refuses to look up a host that no
+  entry names. It does not matter what the entry permits there. The port plays no part. This covers
+  `InetAddress.getByName`, `getAllByName`, `getLocalHost`, `isReachable`, `getHostName` and
+  `getCanonicalHostName`, and the constructor `InetSocketAddress(String, int)`. A complete
+  address such as `127.0.0.1` and the name `localhost` need no question and pass. A shortened address
+  such as `127.1` counts as a name. `getLocalHost` needs an entry that covers
+  `localhost`. An address asked for its name or whether it answers needs an entry that covers it;
+  `getHostName` passes when the address already carries a name.
+- A datagram socket or channel that is not connected can receive from anyone. Ares checks a receive on it
+  against the address and port the socket listens on, so the code needs an entry with `receiveData` for
+  those. It needs none after it sent a datagram to an address that an entry lets it both send to and
+  receive from. In both cases Ares cannot see who sent the datagram that arrives. Connect the socket to
+  receive from one address only.
+- `HttpClient.send` and `sendAsync` open a connection, send and receive, so the host needs all three.
+  A client that follows redirects can end up at any address, and Ares cannot check where. Its requests
+  need an entry for the host `*` and port `0` with all three. The default client follows none. Use
+  `HttpClient.Redirect.NEVER` and request the new address in the code.
+- An `HttpURLConnection` follows redirects by default. With AspectJ, Ares checks only the address the
+  code named. Instrumentation checks the connections the Java runtime opens on the same thread as well.
 - A host name only counts while the resolver of the Java Development Kit (JDK) turns names into
   addresses. From Java 18 on, code can register a resolver of its own. With instrumentation, the
   Ares agent makes the Java Virtual Machine (JVM) choose the JDK's resolver as it starts. The JVM
@@ -118,14 +138,28 @@ Implemented by `NetworkPermission` in
   receive through such a socket, with AspectJ only where the code itself does so.
 - An XML file can name a document type or an entity on another host. A `DocumentBuilder`,
   `SAXParser` or `XMLReader` fetches it while it parses, so the host and port need an entry with
-  `openConnections: true` and `receiveData: true`. An XML file that names no other host needs none.
+  `openConnections`, `sendData` and `receiveData`. An XML file that names no other host needs none.
+- A server the code writes needs `receiveData` and `sendData` for its own host and port to read from
+  and answer a client. The entry for the port it listens on is enough, since nobody can know the port
+  a client comes from. A connection the code opens itself is always judged by the other end. With
+  AspectJ, the code must call `accept` directly. Ares does not see a call through the method
+  reference `server::accept`, so it judges that connection by the client's address.
+- Reading and writing through a `SocketChannel` or `AsynchronousSocketChannel` needs `receiveData`
+  and `sendData`, as it does for a socket. With AspectJ, Ares checks a stream, reader, writer or
+  `Scanner` made from a channel when the code makes it. The code must connect the channel first,
+  because Ares refuses to make one from a channel that has no other end yet.
+- With instrumentation, a `com.sun.net.httpserver.HttpServer` the code starts needs `receiveData` for
+  its own host and port to read a request and `sendData` to answer it.
+- Reading a web page with `URL.openStream` or `URLConnection.getInputStream` sends a request first,
+  so the entry needs `openConnections`, `sendData` and `receiveData`. The same holds for asking for a
+  part of the answer, as `getResponseCode`, `getHeaderField` and `getContent` do.
 - A `file:` URL on this machine is no connection. With instrumentation, the file permissions decide
   whether the read is allowed. AspectJ cannot see the file behind the URL, so it refuses the URL as a
   connection to an unknown host. A `file:` URL naming another host is a connection in both.
 
 **All five fields are required.** `SecurityPolicySchemaValidator` passes the network field set as both the accepted and the required set, so an entry that leaves a boolean out is rejected when the policy is loaded rather than read as a denial. Write `false` explicitly for every operation the entry does not permit.
 
-Code that only builds or reads an address needs no entry. Examples are every method of `java.net.URI` except `toURL`, `URLEncoder.encode`, `URLDecoder.decode`, `InetAddress.getByAddress` and `InetSocketAddress.createUnresolved`. Looking up a host name, for example with `InetAddress.getByName`, still needs one.
+Code that only builds or reads an address needs no entry. Examples are every method of `java.net.URI` except `toURL`, `URLEncoder.encode`, `URLDecoder.decode`, `InetAddress.getByAddress`, `InetAddress.getLoopbackAddress` and `InetSocketAddress.createUnresolved`. Comparing addresses and creating a network exception such as `ConnectException` need none either. Looking up a host name, for example with `InetAddress.getByName`, needs an entry for that host. So does a `java.net.URL` object, because comparing two of them looks up their hosts. Code that only takes a web address apart can use `java.net.URI` instead.
 
 Port `0` is the **only** any-port wildcard. There is no range syntax.
 

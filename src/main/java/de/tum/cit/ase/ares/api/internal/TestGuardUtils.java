@@ -9,6 +9,7 @@ import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
@@ -162,10 +163,11 @@ public final class TestGuardUtils {
 	}
 
 	/**
-	 * Resolves the effective deadline with the policy as the outermost level: a
-	 * method {@code @Deadline} first, then a class one, then the policy's, each
-	 * with the extensions that apply to it. The flags report annotations only, so
-	 * the policy never counts as a deadline annotation on a public test.
+	 * Resolves the effective deadline: a method {@code @Deadline} first, then that
+	 * of the nearest class around the method, then the policy's, each with the
+	 * extensions found on the way to it. The flags report only annotations of the
+	 * method and its own class, so neither an outer class nor the policy counts as
+	 * a deadline annotation on a public test.
 	 *
 	 * @param testClass  the test's class.
 	 * @param testMethod the test's method.
@@ -182,13 +184,53 @@ public final class TestGuardUtils {
 		if (methodDeadline.isPresent()) {
 			effectiveDeadline = methodDeadline.map(value -> value.plus(methodExtension.orElse(Duration.ZERO)));
 		} else {
-			effectiveDeadline = classDeadline
-					.or(() -> policy.map(VisibilityAndScheduleConfiguration::effectiveDeadline))
-					.map(value -> value.plus(classExtension.orElse(Duration.ZERO)))
+			effectiveDeadline = nearestClassDeadline(testClass)
+					.or(() -> policy.map(VisibilityAndScheduleConfiguration::effectiveDeadline)
+							.map(value -> value.plus(extensionsOf(classesAround(testClass)))))
 					.map(value -> value.plus(methodExtension.orElse(Duration.ZERO)));
 		}
 		return new ResolvedDeadlineAnnotations(effectiveDeadline, methodDeadline.isPresent(), classDeadline.isPresent(),
 				methodExtension.isPresent(), classExtension.isPresent());
+	}
+
+	/**
+	 * Returns a test's class and the classes around it, innermost first.
+	 *
+	 * @param testClass the test's class, if any.
+	 * @return the classes
+	 */
+	private static List<Class<?>> classesAround(Optional<Class<?>> testClass) {
+		return testClass.stream().flatMap(TestContextUtils::getClassNestingInnermostFirst).toList();
+	}
+
+	/**
+	 * Finds the deadline of the nearest class that sets one, plus the extensions of
+	 * that class and of the classes inside it that contain the test.
+	 *
+	 * @param testClass the test's class, if any.
+	 * @return the deadline, if a class sets one
+	 */
+	private static Optional<ZonedDateTime> nearestClassDeadline(Optional<Class<?>> testClass) {
+		List<Class<?>> classes = classesAround(testClass);
+		for (int i = 0; i < classes.size(); i++) {
+			Optional<ZonedDateTime> deadline = getDeadlineOf(Optional.of(classes.get(i)));
+			if (deadline.isPresent()) {
+				Duration extensions = extensionsOf(classes.subList(0, i + 1));
+				return deadline.map(value -> value.plus(extensions));
+			}
+		}
+		return Optional.empty();
+	}
+
+	/**
+	 * Adds up the deadline extensions of some classes.
+	 *
+	 * @param classes the classes.
+	 * @return the sum, zero without an extension
+	 */
+	private static Duration extensionsOf(List<Class<?>> classes) {
+		return classes.stream().flatMap(type -> getExtensionDurationOf(Optional.of(type)).stream())
+				.reduce(Duration.ZERO, Duration::plus);
 	}
 
 	public static boolean hasAnnotationType(TestContext context, TestType type) {
@@ -246,7 +288,8 @@ public final class TestGuardUtils {
 
 	/**
 	 * The date before which a hidden test always runs: a method
-	 * {@code @ActivateHiddenBefore} first, then a class one, then the policy's.
+	 * {@code @ActivateHiddenBefore} first, then that of the nearest class around
+	 * the method, then the policy's.
 	 *
 	 * @param context the test's context.
 	 * @param policy  the active policy's hidden-test schedule, if any.
@@ -255,7 +298,9 @@ public final class TestGuardUtils {
 	public static Optional<ZonedDateTime> extractActivationBefore(TestContext context,
 			Optional<VisibilityAndScheduleConfiguration> policy) {
 		var methodLevel = getActivationBeforeOf(context.testMethod());
-		return methodLevel.or(() -> getActivationBeforeOf(context.testClass()))
+		return methodLevel
+				.or(() -> classesAround(context.testClass()).stream()
+						.flatMap(type -> getActivationBeforeOf(Optional.of(type)).stream()).findFirst())
 				.or(() -> policy.flatMap(VisibilityAndScheduleConfiguration::alwaysRunBefore));
 	}
 

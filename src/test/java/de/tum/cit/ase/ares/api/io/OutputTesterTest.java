@@ -343,4 +343,31 @@ class OutputTesterTest {
 		assertFalse(OutputTestOptions.DONT_IGNORE_LAST_EMPTY_LINE.isIn(OutputTestOptions.NONE));
 		assertEquals(0, OutputTestOptions.NONE.length);
 	}
+
+	/**
+	 * Spaces and number signs in a regular expression are matched as written.
+	 */
+	@Test
+	void aRegularExpressionKeepsItsSpacesAndNumberSigns() {
+		assertDoesNotThrow(() -> recorded("a b\n").assertLinesMatch("space", "||a b||"));
+		assertThrows(AssertionFailedError.class, () -> recorded("ab\n").assertLinesMatch("space", "||a b||"));
+		assertDoesNotThrow(() -> recorded("a#b\n").assertLinesMatch("sign", "||a#b||"));
+		assertThrows(AssertionFailedError.class, () -> recorded("a\n").assertLinesMatch("sign", "||a#b||"));
+		assertDoesNotThrow(() -> recorded("a#1\n").assertLinesMatch("end", "||a#\\d||"));
+	}
+
+	/**
+	 * A failing expected line with a dollar sign and a backslash is shown as it was
+	 * written, both as literal text and as a regular expression.
+	 */
+	@Test
+	void aFailingLineWithSpecialCharactersIsShownAsWritten() {
+		AssertionFailedError literal = assertThrows(AssertionFailedError.class,
+				() -> recorded("abc\n").assertLinesMatch("literal", "$1 C:\\temp $x"));
+		AssertionFailedError pattern = assertThrows(AssertionFailedError.class,
+				() -> recorded("abc\n").assertLinesMatch("regex", "||\\d+ $||"));
+
+		assertThat(literal.getMessage()).contains("`$1 C:\\temp $x`").doesNotContain("(?");
+		assertThat(pattern.getMessage()).contains("`\\d+ $`").doesNotContain("(?");
+	}
 }

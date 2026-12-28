@@ -240,6 +240,9 @@ public final class JavaAOPTestCaseSettings {
     /** Read together with the marks above; a generated set has no phases. */
     private static volatile Thread[] leftOverHosts = new Thread[0];
 
+    /** Read with each refusal; a generated set collects none. */
+    private static volatile java.util.function.Supplier<java.util.concurrent.atomic.AtomicReferenceArray<String[]>> refusalSinks = null;
+
     /**
      * Paths no rule may let supervised code change. Precompile reads no policy file
      * while the tests run, so nothing needs this protection here.

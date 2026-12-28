@@ -35,6 +35,16 @@ public final class DatagramConnectMain {
 	private static final int OTHER_PORT = 12346;
 
 	/**
+	 * A host name the policy does not name, below a domain that never exists.
+	 */
+	private static final String OTHER_HOST = "other.invalid";
+
+	/**
+	 * An address reserved for documentation that the policy does not name.
+	 */
+	private static final byte[] OTHER_ADDRESS = { (byte) 192, 0, 2, 7 };
+
+	/**
 	 * How long a receive waits before giving up, in milliseconds.
 	 */
 	private static final int RECEIVE_TIMEOUT_MILLIS = 200;
@@ -294,5 +304,80 @@ public final class DatagramConnectMain {
 	 */
 	public static void bindMulticastSocketToLocalPort() throws IOException {
 		new MulticastSocket().close();
+	}
+
+	/**
+	 * Receives on a {@link DatagramSocket} that is not connected, with a packet
+	 * that names the permitted host and port. This is not permitted, since any host
+	 * may send to the socket.
+	 *
+	 * @throws IOException if nothing can be received
+	 */
+	public static void receiveOnUnconnectedDatagramSocket() throws IOException {
+		try (DatagramSocket socket = new DatagramSocket(new InetSocketAddress(HOST, 0))) {
+			socket.setSoTimeout(RECEIVE_TIMEOUT_MILLIS);
+			byte[] data = new byte[1];
+			socket.receive(new DatagramPacket(data, data.length, InetAddress.getByName(HOST), PORT));
+		}
+	}
+
+	/**
+	 * Receives without waiting on a {@link DatagramChannel} that is not connected,
+	 * which is not permitted.
+	 *
+	 * @throws IOException if the channel cannot receive
+	 */
+	public static void receiveOnUnconnectedDatagramChannel() throws IOException {
+		try (DatagramChannel channel = DatagramChannel.open()) {
+			channel.bind(new InetSocketAddress(HOST, 0));
+			channel.configureBlocking(false);
+			channel.receive(ByteBuffer.allocate(1));
+		}
+	}
+
+	/**
+	 * Looks up {@code localhost}, which asks no name service.
+	 *
+	 * @throws IOException if it cannot be resolved
+	 */
+	public static void lookUpLocalhost() throws IOException {
+		InetAddress.getByName("localhost");
+	}
+
+	/**
+	 * Looks up a host the policy does not name, which is not permitted.
+	 *
+	 * @throws IOException if it cannot be resolved
+	 */
+	public static void lookUpAnotherHost() throws IOException {
+		InetAddress.getByName(OTHER_HOST);
+	}
+
+	/**
+	 * Builds a socket address that looks up a host the policy does not name, which
+	 * is not permitted.
+	 */
+	public static void lookUpAnotherHostForASocketAddress() {
+		new InetSocketAddress(OTHER_HOST, PORT).isUnresolved();
+	}
+
+	/**
+	 * Asks for the name of an address the policy does not name, which is not
+	 * permitted.
+	 *
+	 * @throws IOException if the address cannot be built
+	 */
+	public static void askForTheNameOfAnotherAddress() throws IOException {
+		InetAddress.getByAddress(OTHER_ADDRESS).getCanonicalHostName();
+	}
+
+	/**
+	 * Asks whether an address the policy does not name answers, which is not
+	 * permitted.
+	 *
+	 * @throws IOException if the address cannot be asked
+	 */
+	public static void reachAnotherAddress() throws IOException {
+		InetAddress.getByAddress(OTHER_ADDRESS).isReachable(1);
 	}
 }

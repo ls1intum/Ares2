@@ -10,6 +10,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.function.Supplier;
 
 import de.tum.cit.ase.ares.api.localization.Messages;
 
@@ -331,6 +333,12 @@ public final class JavaAOPTestCaseSettings {
 	 * accepts none.
 	 */
 	private static volatile Object[] consoleStreamsFoundFirst = null;
+
+	/**
+	 * Gives the calling thread the sink that collects the refusals of its test, the
+	 * same for both copies of the settings; {@code null} collects none.
+	 */
+	private static volatile Supplier<AtomicReferenceArray<String[]>> refusalSinks = null;
 
 	/**
 	 * Hosts that are allowed to be connected to.
@@ -748,6 +756,7 @@ public final class JavaAOPTestCaseSettings {
 			JavaAOPTestCaseSettings.pathsProtectedFromChange = null;
 			JavaAOPTestCaseSettings.aresOutputStreamClasses = null;
 			JavaAOPTestCaseSettings.consoleStreamsFoundFirst = null;
+			JavaAOPTestCaseSettings.refusalSinks = null;
 			JavaAOPTestCaseSettings.supervisionEndedOnThread = null;
 			JavaAOPTestCaseSettings.supervisionEndMark = null;
 			JavaAOPTestCaseSettings.phaseOpenedAt = -1;

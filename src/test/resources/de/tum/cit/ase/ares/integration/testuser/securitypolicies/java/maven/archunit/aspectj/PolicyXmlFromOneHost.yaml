@@ -65,6 +65,11 @@ regardingTheSupervisedCode:
       - onTheHost: "127.0.0.1"
         onThePort: 47124
         openConnections: true
+        sendData: true
+        receiveData: true
+      - onTheHost: "127.0.0.1"
+        onThePort: 47127
+        openConnections: true
         sendData: false
         receiveData: true
       - onTheHost: "127.0.0.1"
@@ -75,7 +80,7 @@ regardingTheSupervisedCode:
       - onTheHost: "127.0.0.1"
         onThePort: 21
         openConnections: true
-        sendData: false
+        sendData: true
         receiveData: true
     regardingCommandExecutions:
       - executeTheCommand: "echo"

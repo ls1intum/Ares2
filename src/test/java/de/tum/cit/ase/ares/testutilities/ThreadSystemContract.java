@@ -11,6 +11,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -18,11 +19,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.SubmissionPublisher;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -96,6 +102,52 @@ public abstract class ThreadSystemContract {
 		/** Does nothing; the thread is never started. */
 		@Override
 		public void run() {
+		}
+	}
+
+	/** A thread that keeps values in its fields which are no work of its own. */
+	private static final class FieldKeepingThread extends Thread {
+
+		/** A value the thread computes while it runs; only the checks read it. */
+		@SuppressWarnings({ "unused", "PMD.UnusedPrivateField" })
+		private final Supplier<String> value = () -> "value";
+
+		/** Tasks the thread runs one after the other; only the checks read them. */
+		@SuppressWarnings({ "unused", "PMD.UnusedPrivateField" })
+		private final List<Runnable> jobs = new ArrayList<>(List.of(new NamedTask()));
+
+		/** Another thread, which is checked when it starts; only the checks read it. */
+		@SuppressWarnings({ "unused", "PMD.UnusedPrivateField" })
+		private final Thread other = new OwnWorkThread();
+
+		/** Creates a thread that brings its own work. */
+		private FieldKeepingThread() {
+		}
+
+		/**
+		 * Creates a thread that runs a task.
+		 *
+		 * @param task the task
+		 */
+		private FieldKeepingThread(Runnable task) {
+			super(task);
+		}
+	}
+
+	/** An executor that keeps the threads which run its tasks. */
+	private static final class ThreadKeepingExecutor implements Executor {
+
+		/** The threads of the executor; only the checks read them. */
+		@SuppressWarnings({ "unused", "PMD.UnusedPrivateField" })
+		private final List<Thread> workers = new ArrayList<>(List.of(new OwnWorkThread(), new OwnWorkThread()));
+
+		/**
+		 * Does nothing; no task is ever run.
+		 *
+		 * @param task the task
+		 */
+		@Override
+		public void execute(Runnable task) {
 		}
 	}
 
@@ -456,6 +508,83 @@ public abstract class ThreadSystemContract {
 		assertThat(remaining()).containsExactly(1);
 	}
 
+	/** What a thread keeps in its fields needs no entry and uses no quota. */
+	@Test
+	void theFieldsOfAThreadAreNotCounted() {
+		allow(new String[] { FieldKeepingThread.class.getName() }, new int[] { 1 });
+		assertThatCode(start(new FieldKeepingThread())).doesNotThrowAnyException();
+		assertThat(remaining()).containsExactly(0);
+		allow(new String[] { "*" }, new int[] { 2 });
+		assertThatCode(start(new FieldKeepingThread())).doesNotThrowAnyException();
+		assertThat(remaining()).containsExactly(1);
+		assertThatCode(start(new FieldKeepingThread())).doesNotThrowAnyException();
+		assertRefused(start(new FieldKeepingThread()), LIMIT);
+	}
+
+	/** The task of a thread is still checked, whatever its fields hold. */
+	@Test
+	void theTaskOfAThreadWithFieldsIsStillChecked() {
+		allow(new String[] { FieldKeepingThread.class.getName() }, new int[] { 1 });
+		assertRefused(start(new FieldKeepingThread(new NamedTask())), NOT_ALLOWED);
+		assertThat(remaining()).containsExactly(1);
+	}
+
+	/** An executor's own threads are not counted again with each task. */
+	@Test
+	void theThreadsAnExecutorKeepsAreNotCountedWithATask() {
+		allow(new String[] { TASK }, new int[] { 1 });
+		Executor executor = new ThreadKeepingExecutor();
+		ThrowingCallable handOver = () -> ThreadAdviceProbe.check(threadMode(), "create", Executor.class, "execute",
+				RUNNABLE, executor, new NamedTask());
+		assertThatCode(handOver).doesNotThrowAnyException();
+		assertThat(remaining()).containsExactly(0);
+		assertRefused(handOver, LIMIT);
+		allow(new String[] { OwnWorkThread.class.getName() }, new int[] { 1 });
+		assertRefused(handOver, NOT_ALLOWED);
+	}
+
+	/**
+	 * A publisher remembers the thread that subscribed first. Publishing still
+	 * counts as an operation of the publisher, and its quota still ends.
+	 *
+	 * @throws ReflectiveOperationException if this JDK keeps no such thread
+	 */
+	@Test
+	void theThreadAPublisherRemembersIsNotCounted() throws ReflectiveOperationException {
+		allow(new String[] { "<implicit-thread-op:SubmissionPublisher.submit>" }, new int[] { 1 });
+		try (SubmissionPublisher<Object> publisher = new SubmissionPublisher<>()) {
+			ClosedObjects.put(publisher, SubmissionPublisher.class.getDeclaredField("owner"), Thread.currentThread());
+			ThrowingCallable submit = () -> ThreadAdviceProbe.check(threadMode(), "create", SubmissionPublisher.class,
+					"submit", new Class<?>[] { Object.class }, publisher, "item");
+			assertThatCode(submit).doesNotThrowAnyException();
+			assertThat(remaining()).containsExactly(0);
+			assertRefused(submit, LIMIT);
+		}
+	}
+
+	/**
+	 * A policy that allows the class of the thread a publisher remembers allows
+	 * publishing with it. When that entry is used up, the entry of the method
+	 * counts.
+	 *
+	 * @throws ReflectiveOperationException if this JDK keeps no such thread
+	 */
+	@Test
+	void theThreadAPublisherRemembersMayPayForPublishing() throws ReflectiveOperationException {
+		allow(new String[] { Thread.class.getName(), "<implicit-thread-op:SubmissionPublisher.submit>" },
+				new int[] { 1, 1 });
+		try (SubmissionPublisher<Object> publisher = new SubmissionPublisher<>()) {
+			ClosedObjects.put(publisher, SubmissionPublisher.class.getDeclaredField("owner"), new Thread());
+			ThrowingCallable submit = () -> ThreadAdviceProbe.check(threadMode(), "create", SubmissionPublisher.class,
+					"submit", new Class<?>[] { Object.class }, publisher, "item");
+			assertThatCode(submit).doesNotThrowAnyException();
+			assertThat(remaining()).containsExactly(0, 1);
+			assertThatCode(submit).doesNotThrowAnyException();
+			assertThat(remaining()).containsExactly(0, 0);
+			assertRefused(submit, LIMIT);
+		}
+	}
+
 	/**
 	 * Names the class that holds the thread helpers of the backend under test.
 	 *
@@ -804,5 +933,76 @@ public abstract class ThreadSystemContract {
 				.isEqualTo(NamedConsumer.class.getName());
 		assertThat((String) helper("variableToClassname", new Class<?>[] { Object.class }, new Thread(step.get())))
 				.isEqualTo(NamedConsumer.class.getName());
+	}
+
+	/**
+	 * Runs the check of an operation on the given receiver, as if supervised code
+	 * called it.
+	 *
+	 * @param owner    the class declaring the operation
+	 * @param method   the operation
+	 * @param types    its parameter types
+	 * @param receiver the receiver
+	 * @param items    its arguments
+	 * @return the call, to run inside an assertion
+	 */
+	private ThrowingCallable on(Class<?> owner, String method, Class<?>[] types, Object receiver, Object... items) {
+		return () -> ThreadAdviceProbe.check(threadMode(), "create", owner, method, types, receiver, items);
+	}
+
+	/**
+	 * A step of a future that runs on another thread is counted by the class of its
+	 * function when it is requested, not when the thread starts.
+	 */
+	@Test
+	void aStepOnAnotherThreadIsCountedByItsFunction() {
+		CompletableFuture<Object> future = CompletableFuture.completedFuture(1);
+		ThrowingCallable accept = on(CompletableFuture.class, "thenAcceptAsync", new Class<?>[] { Consumer.class },
+				future, new NamedConsumer());
+		ThrowingCallable run = on(CompletableFuture.class, "runAfterBothAsync",
+				new Class<?>[] { CompletionStage.class, Runnable.class }, future, CompletableFuture.completedFuture(2),
+				new NamedTask());
+		allow(new String[] { NamedConsumer.class.getName(), TASK }, new int[] { 1, 1 });
+		assertThatCode(accept).doesNotThrowAnyException();
+		assertThatCode(run).doesNotThrowAnyException();
+		assertThat(remaining()).containsExactly(0, 0);
+		assertRefused(accept, LIMIT);
+		allow(new String[] { TASK }, new int[] { 1 });
+		assertRefused(accept, NOT_ALLOWED);
+	}
+
+	/** Waiting with a time limit is counted by the JDK's timer task. */
+	@Test
+	void aTimeLimitOnAFutureIsCountedByTheTimerTask() {
+		Class<?>[] limit = { long.class, TimeUnit.class };
+		ThrowingCallable timeout = on(CompletableFuture.class, "orTimeout", limit, new CompletableFuture<>(), 1L,
+				TimeUnit.SECONDS);
+		allow(new String[] { TASK }, new int[] { 1 });
+		assertRefused(timeout, NOT_ALLOWED);
+		allow(new String[] { "java.util.concurrent.CompletableFuture$Timeout" }, new int[] { 1 });
+		assertThatCode(timeout).doesNotThrowAnyException();
+		assertThat(remaining()).containsExactly(0);
+	}
+
+	/**
+	 * A bulk operation of a concurrent map counts as the implicit parallel
+	 * operation, unless its threshold keeps it on the calling thread.
+	 */
+	@Test
+	void aBulkOperationOfAConcurrentMapNeedsTheParallelEntry() {
+		ConcurrentHashMap<Integer, Integer> map = new ConcurrentHashMap<>(Map.of(1, 1));
+		Class<?>[] types = { long.class, BiConsumer.class };
+		BiConsumer<Object, Object> nothing = (key, value) -> {
+		};
+		allow(new String[] { "Lambda-Expression" }, new int[] { 5 });
+		assertRefused(on(ConcurrentHashMap.class, "forEach", types, map, 1L, nothing), NOT_ALLOWED);
+		assertThatCode(on(ConcurrentHashMap.class, "forEach", types, map, Long.MAX_VALUE, nothing))
+				.doesNotThrowAnyException();
+		assertThatCode(on(ConcurrentHashMap.class, "forEach", new Class<?>[] { BiConsumer.class }, map, nothing))
+				.doesNotThrowAnyException();
+		assertThat(remaining()).containsExactly(5);
+		allow(new String[] { "<implicit-thread-op:parallel>" }, new int[] { 1 });
+		assertThatCode(on(ConcurrentHashMap.class, "forEach", types, map, 1L, nothing)).doesNotThrowAnyException();
+		assertThat(remaining()).containsExactly(0);
 	}
 }

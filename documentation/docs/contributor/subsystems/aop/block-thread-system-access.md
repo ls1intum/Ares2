@@ -127,7 +127,7 @@ Both implementations set up "checkpoints" that activate **before** the thread op
 
 **Security Component:** Thread creation monitor (methods that receive task/runnable as parameter)
 
-**Monitored Methods in Both Engines (46 total in the instrumentation map):**
+**Monitored Methods in Both Engines (84 total in the instrumentation map):**
 - **java.lang.Thread**: `startVirtualThread()`
 - **java.lang.Thread$Builder**: `start()` (a former `run()` entry matched no real method, since `Thread.Builder` declares no `run()`, and was dropped as a phantom)
 - **java.lang.Thread$Builder$OfPlatform**: `start()`
@@ -139,22 +139,23 @@ Both implementations set up "checkpoints" that activate **before** the thread op
 - **java.util.concurrent.ScheduledExecutorService**: `schedule()`, `scheduleAtFixedRate()`, `scheduleWithFixedDelay()`
 - **java.util.concurrent.ScheduledThreadPoolExecutor**: `schedule()`, `scheduleAtFixedRate()`, `scheduleWithFixedDelay()`
 - **java.util.concurrent.ForkJoinPool**: `execute()`, `submit()`
-- **java.util.concurrent.CompletableFuture**: `runAsync()`, `supplyAsync()`, `thenApplyAsync()`, `thenCombineAsync()`, `thenCombine()`
+- **java.util.concurrent.CompletableFuture**: `runAsync()`, `supplyAsync()`, `thenApplyAsync()`, `thenCombineAsync()`, `completeAsync()`, `completeOnTimeout()`, `orTimeout()`, and the further steps ending in `Async`, such as `thenAcceptAsync()` and `handleAsync()`. The further steps count once by the class of their function, and the two timers by the class of Java's own timer task. Instrumentation checks these further methods only when code outside the Java runtime calls them, since the runtime uses them itself
+- **java.util.concurrent.ConcurrentHashMap**: `forEach*()`, `search*()` and `reduce*()` with a threshold other than `Long.MAX_VALUE`, counted as `<implicit-thread-op:parallel>`
 - **java.util.concurrent.ThreadFactory**: `newThread()`
 - **java.util.concurrent.Executors$DelegatedExecutorService**: `submit()`, `invokeAll()`, `invokeAny()`
 - **java.util.concurrent.Executors$DefaultThreadFactory**: `newThread()`
-- **java.util.concurrent.ExecutorCompletionService**: `submit()`
+- **java.util.concurrent.ExecutorCompletionService**: `submit()`. AspectJ names `CompletionService`, so a call through the interface counts too
 - **java.util.concurrent.SubmissionPublisher**: `submit()`, `offer()`
 - **java.util.Arrays**: `parallelSort()`, `parallelPrefix()`, `parallelSetAll()`
 - **java.util.stream.StreamSupport**: `stream()`, `intStream()`, `longStream()`, `doubleStream()`, checked only when the `parallel` argument is `true`
 - **java.util.stream.Stream**, **IntStream**, **LongStream** and **DoubleStream**: `concat()`, checked only when an argument is not a stream of the Java runtime, since such a class can claim to be parallel
 
-**Woven by AspectJ Only (13 signatures, bringing AspectJ to 59 with-parameter signatures):**
+**Woven by AspectJ Only (14 signatures, bringing AspectJ to 98 with-parameter signatures):**
 - **java.util.concurrent.AbstractExecutorService**: `execute()`
 - **java.util.concurrent.ThreadPoolExecutor**: `invokeAll()`, `invokeAny()`
 - **java.util.concurrent.ScheduledExecutorService**: `submit()`, `invokeAll()`, `invokeAny()`, `execute()`
 - **java.util.concurrent.ScheduledThreadPoolExecutor**: `submit()`, `execute()`, `invokeAll()`, `invokeAny()`
-- **java.util.concurrent.ForkJoinPool**: `invokeAll()`, `invokeAny()`
+- **java.util.concurrent.ForkJoinPool**: `invoke()`, `invokeAll()`, `invokeAny()`
 
 These extra signatures exist only in the AspectJ pointcuts (`JavaAspectJThreadSystemPointcutDefinitions.aj`); the instrumentation pointcut map (`methodsWhichCanCreateThreads` in `JavaInstrumentationPointcutDefinitions.java`) does not contain them.
 
@@ -174,7 +175,7 @@ These extra signatures exist only in the AspectJ pointcuts (`JavaAspectJThreadSy
 
 ---
 
-**Total Monitored Methods: instrumentation 50 class-method pairs (46 with parameters + 4 without); AspectJ 63 woven signatures (59 with parameters + 4 without)**
+**Total Monitored Methods: instrumentation 88 class-method pairs (84 with parameters + 4 without); AspectJ 102 woven signatures (98 with parameters + 4 without)**
 
 **Note:** These counts refer to class-method pairs in the pointcut definitions; each pair may cover multiple overloaded variants at runtime. The two implementations do **not** monitor the same set of methods: AspectJ weaves a superset that includes the executor overloads listed above.
 
@@ -366,7 +367,7 @@ if (parameters != null) {
     }
 }
 collectThreadClassNames(instance, threadClassNames);
-if (attributes != null) {
+if (attributes != null && !parallelOperation && !completionStep && !fieldsNameNoStartedThread(instance, implicitToken)) {
     for (Object attribute : attributes) {
         collectThreadClassNames(attribute, threadClassNames);
     }
@@ -375,11 +376,13 @@ if (attributes != null) {
 
 When the receiver is a `Thread`, a dedicated branch in `variableToClassname(...)` resolves the thread's carried task class (or, if the thread has no task because `run()` is overridden, the thread's own class). A task found both in a parameter and in the receiver counts once. The tasks of a batch (`invokeAll()`, `invokeAny()`) are the exception: each one counts, even when several have the same class.
 
+The check skips the attributes where they say nothing about what the call starts (`fieldsNameNoStartedThread(...)`). It reads the task of a `Thread` from the thread itself. A thread that has a task and overrides `run()` can run a task from a field, so the fields of its own class count. The check does not see a private field of a superclass. An `Executor` receives its task as an argument. `SubmissionPublisher.submit()/offer()` count by their own entry. The thread classes in the fields of the publisher pay instead while the policy has units left for each (`payingFieldClasses(...)`). Ares checks a thread that such a receiver keeps when that thread is started.
+
 **3. How All Object State Information Is Used:**
 - Extract thread tasks that might be stored inside the object
 - Check object fields for security violations
 - Access internal state even if not passed as parameters
-- Example: `Thread` object with a stored `MyRunnable` task → Task class resolved from the receiver/attributes → Checked against allowed thread classes
+- Example: `Thread` object with a stored `MyRunnable` task → Task class resolved from the receiver → Checked against allowed thread classes
 
 ---
 
@@ -983,14 +986,14 @@ if (parameters != null) {
     }
 }
 collectThreadClassNames(instance, threadClassNames);
-if (attributes != null) {
+if (attributes != null && !parallelOperation && !completionStep && !fieldsNameNoStartedThread(instance, implicitToken)) {
     for (Object attribute : attributes) {
         collectThreadClassNames(attribute, threadClassNames);
     }
 }
 ```
 
-For `Thread.start()`, the receiver `Thread` branch in `variableToClassname(...)` resolves the thread's carried task class (or the thread's own class when `run()` is overridden). The FieldHolder attribute resolves to the same task class and is de-duplicated, so the quota is consumed only once. `collectThreadClassNames(...)` recurses into arrays and Lists; a batch is only read when its class is on the list of plain JDK lists and sets.
+For `Thread.start()`, the receiver `Thread` branch in `variableToClassname(...)` resolves the thread's carried task class (or the thread's own class when `run()` is overridden). The check does not search the fields of a `Thread` without a task or without its own `run()`, an `Executor` or a publisher (see Section 4.2), so a value kept there is not counted. `collectThreadClassNames(...)` recurses into arrays and Lists; a batch is only read when its class is on the list of plain JDK lists and sets.
 
 **3. Used variables**
 
@@ -1068,7 +1071,7 @@ Ares Security Error (Reason: Student-Code; Stage: Execution): de.student.Student
 ### Summary for Programming Instructors (TL;DR)
 
 **What does Ares do?**
-- ✅ Monitors **thread creation methods** automatically (Thread, ExecutorService, CompletableFuture, ForkJoinPool, etc.): 50 class-method pairs in instrumentation mode, 63 woven signatures in AspectJ mode
+- ✅ Monitors **thread creation methods** automatically (Thread, ExecutorService, CompletableFuture, ForkJoinPool, etc.): 88 class-method pairs in instrumentation mode, 102 woven signatures in AspectJ mode
 - ✅ Blocks **student code** from creating **forbidden thread classes**
 - ✅ Enforces **thread quotas** per class (prevent DoS attacks)
 - ✅ **Configurable via YAML** - You determine which classes and how many threads are allowed
@@ -1101,7 +1104,7 @@ Ares Security Error (Reason: Student-Code; Stage: Execution): de.student.Student
 
 The thread system security mechanism provides **comprehensive protection** through:
 
-1. **Extensive application programming interface (API) Coverage**: 50 intercepted class-method pairs (instrumentation) and 63 woven signatures (AspectJ) covering all standard thread creation paths
+1. **Extensive application programming interface (API) Coverage**: 88 intercepted class-method pairs (instrumentation) and 102 woven signatures (AspectJ) covering all standard thread creation paths
 2. **Call Stack Analysis**: Distinguishes trusted framework code from untrusted student code
 3. **Class-Based Validation**: Strict enforcement of allowed thread classes with inheritance support
 4. **Quota Management**: Runtime tracking and enforcement of thread creation limits

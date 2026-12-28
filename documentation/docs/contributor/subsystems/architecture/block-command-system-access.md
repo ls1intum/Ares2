@@ -417,6 +417,7 @@ private static ArchRule createNoClassShouldHaveMethodRule(String ruleName, Path 
 - **Rule name**: The localised string `"Executes commands"` (message key `security.architecture.execute.command`), applied via `.as(ruleName)`
 - **`.that(isNotAllowedClass(allowedClasses))`**: Exempts allow-listed classes; with an empty allow-list the rule applies to every class (this unfiltered form is the static constant `NO_CLASS_MUST_EXECUTE_COMMANDS` used by the generated-template path)
 - **DescribedPredicate**: Tests if a method access is forbidden
+- **`ForbiddenMethodMatcher.matchesInheritedTarget`**: Finds a listed method that the code calls through a subclass inheriting it, for an entry with a parameter list. Both engines use it. Ares refuses a call on a class it cannot classify
 - **TransitivelyAccessesMethodsCondition**: Finds transitive access paths
 - **ArchRule**: Complete rule that can be checked against JavaClasses
 

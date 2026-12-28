@@ -2,7 +2,7 @@ Source,Value,Target
 aop/java/instrumentation/advice/IgnoreValues.java,1,ares/api/aop/java/instrumentation/advice/IgnoreValues.java
 aop/java/instrumentation/advice/JavaInstrumentationAdviceAbstractToolbox.java,13,ares/api/aop/java/instrumentation/advice/JavaInstrumentationAdviceAbstractToolbox.java
 aop/java/instrumentation/advice/FileTarget.java,2,ares/api/aop/java/instrumentation/advice/FileTarget.java
-aop/java/instrumentation/advice/AresSecurityViolation.java,1,ares/api/aop/java/instrumentation/advice/AresSecurityViolation.java
+aop/java/instrumentation/advice/AresSecurityViolation.java,2,ares/api/aop/java/instrumentation/advice/AresSecurityViolation.java
 aop/java/instrumentation/advice/NetworkTarget.java,2,ares/api/aop/java/instrumentation/advice/NetworkTarget.java
 aop/java/instrumentation/advice/ThreadTarget.java,2,ares/api/aop/java/instrumentation/advice/ThreadTarget.java
 aop/java/instrumentation/advice/CommandTarget.java,2,ares/api/aop/java/instrumentation/advice/CommandTarget.java
@@ -32,6 +32,7 @@ aop/java/instrumentation/pointcut/JavaInstrumentationBindingDefinitions.java,25,
 aop/java/instrumentation/pointcut/JavaInstrumentationPointcutDefinitions.java,2,ares/api/aop/java/instrumentation/pointcut/JavaInstrumentationPointcutDefinitions.java
 aop/java/instrumentation/JavaInstrumentationAgent.java,21,ares/api/aop/java/instrumentation/JavaInstrumentationAgent.java
 aop/java/instrumentation/RecordMethodsPassThrough.java,1,ares/api/aop/java/instrumentation/RecordMethodsPassThrough.java
+aop/java/instrumentation/advice/JavaInstrumentationAcceptNetworkMethodAdvice.java,1,ares/api/aop/java/instrumentation/advice/JavaInstrumentationAcceptNetworkMethodAdvice.java
 aop/java/instrumentation/advice/JavaInstrumentationConnectNetworkConstructorAdvice.java,1,ares/api/aop/java/instrumentation/advice/JavaInstrumentationConnectNetworkConstructorAdvice.java
 aop/java/instrumentation/advice/JavaInstrumentationConnectNetworkMethodAdvice.java,1,ares/api/aop/java/instrumentation/advice/JavaInstrumentationConnectNetworkMethodAdvice.java
 aop/java/instrumentation/advice/JavaInstrumentationReceiveNetworkConstructorAdvice.java,1,ares/api/aop/java/instrumentation/advice/JavaInstrumentationReceiveNetworkConstructorAdvice.java

@@ -22,6 +22,7 @@ import net.bytebuddy.matcher.ElementMatchers;
 import net.bytebuddy.pool.TypePool;
 import net.bytebuddy.utility.JavaModule;
 
+import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAcceptNetworkMethodAdvice;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceAbstractToolbox;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationConnectNetworkConstructorAdvice;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationConnectNetworkMethodAdvice;
@@ -637,6 +638,56 @@ public final class JavaInstrumentationBindingDefinitions {
 		} catch (Exception e) {
 			throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
 					.localize("security.instrumentation.execute.command.constructor.binding.error"), e);
+		}
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="Network accept">
+	/**
+	 * Lets Ares remember the connections the JDK's methods accept.
+	 *
+	 * @param builder          the current dynamic type builder
+	 * @param typeDescription  the type being transformed
+	 * @param classLoader      the loader that defined the type
+	 * @param javaModule       the module of the type (not used)
+	 * @param protectionDomain the protection domain of the type (not used)
+	 * @return the builder with the binding
+	 * @throws SecurityException if the binding cannot be created
+	 */
+	public static DynamicType.Builder<?> createAcceptNetworkMethodBinding(DynamicType.Builder<?> builder,
+			TypeDescription typeDescription, ClassLoader classLoader, JavaModule javaModule,
+			ProtectionDomain protectionDomain) {
+		try {
+			return createMethodBinding(builder, typeDescription,
+					JavaInstrumentationPointcutDefinitions.METHODS_WHICH_ACCEPT_CONNECTIONS,
+					JavaInstrumentationAcceptNetworkMethodAdvice.class);
+		} catch (Exception e) {
+			throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
+					.localize("security.instrumentation.accept.network.binding.error"), e);
+		}
+	}
+
+	/**
+	 * Lets Ares remember the connections the JDK's constructors accept.
+	 *
+	 * @param builder          the current dynamic type builder
+	 * @param typeDescription  the type being transformed
+	 * @param classLoader      the loader that defined the type
+	 * @param javaModule       the module of the type (not used)
+	 * @param protectionDomain the protection domain of the type (not used)
+	 * @return the builder with the binding
+	 * @throws SecurityException if the binding cannot be created
+	 */
+	public static DynamicType.Builder<?> createAcceptNetworkConstructorBinding(DynamicType.Builder<?> builder,
+			TypeDescription typeDescription, ClassLoader classLoader, JavaModule javaModule,
+			ProtectionDomain protectionDomain) {
+		try {
+			return createConstructorBinding(builder, typeDescription,
+					JavaInstrumentationPointcutDefinitions.METHODS_WHICH_ACCEPT_CONNECTIONS,
+					JavaInstrumentationAcceptNetworkMethodAdvice.class);
+		} catch (Exception e) {
+			throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
+					.localize("security.instrumentation.accept.network.binding.error"), e);
 		}
 	}
 	// </editor-fold>

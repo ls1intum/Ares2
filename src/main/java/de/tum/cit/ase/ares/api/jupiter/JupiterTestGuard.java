@@ -27,8 +27,11 @@ import org.junit.platform.commons.support.ReflectionSupport;
 import de.tum.cit.ase.ares.api.Deadline;
 import de.tum.cit.ase.ares.api.context.TestType;
 import de.tum.cit.ase.ares.api.internal.ConfigurationUtils;
+import de.tum.cit.ase.ares.api.internal.RefusalSink;
 import de.tum.cit.ase.ares.api.internal.ReportingUtils;
+import de.tum.cit.ase.ares.api.internal.SecurityViolationFeedback;
 import de.tum.cit.ase.ares.api.internal.TestGuardUtils;
+import de.tum.cit.ase.ares.api.io.IOTester;
 
 /**
  * This class' main purpose is to guard the {@link HiddenTest}s execution and
@@ -37,14 +40,17 @@ import de.tum.cit.ase.ares.api.internal.TestGuardUtils;
  * @author Christian Femers
  */
 @API(status = Status.INTERNAL)
-public final class JupiterTestGuard
-		implements UnifiedInvocationInterceptor, BeforeAllCallback, BeforeEachCallback, AfterEachCallback {
+public final class JupiterTestGuard implements UnifiedInvocationInterceptor, BeforeAllCallback, BeforeEachCallback,
+		AfterEachCallback, TestTemplateInvocationContextProvider, ClassTemplateInvocationContextProvider,
+		BeforeClassTemplateInvocationCallback, AfterClassTemplateInvocationCallback {
 
 	/** Store namespace for the hidden stream capture. */
 	private static final ExtensionContext.Namespace CAPTURE_NAMESPACE = ExtensionContext.Namespace
 			.create(JupiterTestGuard.class);
 	/** Store key for the capture installed before test callbacks. */
 	private static final String CAPTURE_KEY = "hiddenOutputCapture"; //$NON-NLS-1$
+	/** Store key for what hides a template's argument sources. */
+	private static final String TEMPLATE_CAPTURE_KEY = "hiddenTemplateCapture"; //$NON-NLS-1$
 
 	/**
 	 * Checks the policy's visibility entries once for a class that carries an Ares
@@ -67,13 +73,181 @@ public final class JupiterTestGuard
 		}
 	}
 
-	/** Restores the streams after I/O managers and other callbacks complete. */
+	/**
+	 * Restores the streams after I/O managers and other callbacks complete, and
+	 * then tells of the refusals that were caught.
+	 */
 	@Override
 	public void afterEach(ExtensionContext context) {
 		HiddenOutputCapture capture = context.getStore(CAPTURE_NAMESPACE).remove(CAPTURE_KEY,
 				HiddenOutputCapture.class);
 		if (capture != null) {
 			capture.close();
+		}
+		CollectedRefusals refusals = context.getStore(CAPTURE_NAMESPACE).get(REFUSALS_KEY + context.getUniqueId(),
+				CollectedRefusals.class);
+		if (refusals != null) {
+			refusals.close();
+		}
+	}
+
+	/** Starts the store key of the refusals of a test, before its unique id. */
+	private static final String REFUSALS_KEY = "refusals-of-"; //$NON-NLS-1$
+
+	/**
+	 * Makes the calling thread collect the refusals of a test from now on, in each
+	 * of its phases. A context without a test method collects none.
+	 *
+	 * @param context the context of the test
+	 */
+	static void collectRefusals(ExtensionContext context) {
+		if (JupiterContext.of(context).testMethod().isPresent()) {
+			context.getStore(CAPTURE_NAMESPACE)
+					.computeIfAbsent(REFUSALS_KEY + context.getUniqueId(),
+							key -> new CollectedRefusals(context, new RefusalSink()), CollectedRefusals.class)
+					.sink().use();
+		}
+	}
+
+	/**
+	 * The refusals of one test. JUnit closes them with the context, for a test
+	 * whose set-up failed too early for {@link JupiterTestGuard#afterEach} and for
+	 * a dynamic test, which has no such callback.
+	 *
+	 * @param context the context of the test
+	 * @param sink    what collects them
+	 */
+	private record CollectedRefusals(ExtensionContext context, RefusalSink sink) implements AutoCloseable {
+
+		/**
+		 * Stops collecting, on whichever thread JUnit calls it, and writes a line for
+		 * each caught refusal to the error output Ares found before any student code
+		 * ran. A hidden test, or any test of a class with a hidden one, writes nothing.
+		 * Neither does a test whose policy cannot be read. The result of the test never
+		 * changes.
+		 */
+		@Override
+		public void close() {
+			List<SecurityViolationFeedback.Violation> caught = sink.close();
+			try {
+				if (caught.isEmpty() || isHidden(context) || containsHiddenTest(outermostClass(context))) {
+					return;
+				}
+				ReportingUtils.linesOfCaughtRefusals(caught, JupiterContext.of(context))
+						.forEach(IOTester.consoleStreamsFoundFirst()[1]::println);
+			} catch (@SuppressWarnings("unused") RuntimeException unreadablePolicy) {
+				return;
+			}
+		}
+	}
+
+	/**
+	 * Holds back a hidden template test, such as a parameterised one, before JUnit
+	 * runs its argument source, and hides what the source prints once the test may
+	 * run. JUnit reads the source outside every other hook.
+	 *
+	 * @return {@code false}, as Ares provides no invocations
+	 */
+	@Override
+	public boolean supportsTestTemplate(ExtensionContext context) {
+		if (isHidden(context)) {
+			holdBackUntilScheduled(context);
+			context.getStore(CAPTURE_NAMESPACE).put(TEMPLATE_CAPTURE_KEY, new TemplateCapture());
+		}
+		return false;
+	}
+
+	/** Never called, as {@link #supportsTestTemplate} supports no template. */
+	@Override
+	public Stream<TestTemplateInvocationContext> provideTestTemplateInvocationContexts(ExtensionContext context) {
+		return Stream.empty();
+	}
+
+	/**
+	 * Holds back a template class while its shared phases are held back, and hides
+	 * what its argument source prints when a test of the class is hidden.
+	 *
+	 * @return {@code false}, as Ares provides no invocations
+	 */
+	@Override
+	public boolean supportsClassTemplate(ExtensionContext context) {
+		Optional<RuntimeException> heldBack = sharedPhaseDecision(context);
+		if (heldBack.isPresent()) {
+			throw heldBack.get();
+		}
+		if (isHidden(context) || containsHiddenTest(context)) {
+			context.getStore(CAPTURE_NAMESPACE).put(classTemplateKey(context), new TemplateCapture());
+		}
+		return false;
+	}
+
+	/** Never called, as {@link #supportsClassTemplate} supports no template. */
+	@Override
+	public Stream<ClassTemplateInvocationContext> provideClassTemplateInvocationContexts(ExtensionContext context) {
+		return Stream.empty();
+	}
+
+	/** Shows output again for one invocation of a template class. */
+	@Override
+	public void beforeClassTemplateInvocation(ExtensionContext context) {
+		templateCapture(context).ifPresent(TemplateCapture::pause);
+	}
+
+	/** Hides output again once an invocation of a template class is over. */
+	@Override
+	public void afterClassTemplateInvocation(ExtensionContext context) {
+		templateCapture(context).ifPresent(TemplateCapture::resume);
+	}
+
+	/**
+	 * Names the capture of a template class. A nested class also sees what is
+	 * stored for the classes around it, so the class is part of the name.
+	 *
+	 * @param context the context.
+	 * @return the key
+	 */
+	private static Object classTemplateKey(ExtensionContext context) {
+		return List.of(TEMPLATE_CAPTURE_KEY, context.getRequiredTestClass());
+	}
+
+	/**
+	 * Finds what hides the argument sources of the template class of a context.
+	 *
+	 * @param context the context.
+	 * @return the capture, if there is one
+	 */
+	private static Optional<TemplateCapture> templateCapture(ExtensionContext context) {
+		return Optional
+				.ofNullable(context.getStore(CAPTURE_NAMESPACE).get(classTemplateKey(context), TemplateCapture.class));
+	}
+
+	/**
+	 * Hides what is printed between the invocations of one template. JUnit closes
+	 * it with the template.
+	 */
+	private static final class TemplateCapture implements AutoCloseable {
+
+		/** The running capture, or {@code null} during an invocation. */
+		private HiddenOutputCapture current = HiddenOutputCapture.start();
+
+		/** Shows output again. */
+		void pause() {
+			if (current != null) {
+				current.close();
+				current = null;
+			}
+		}
+
+		/** Hides output again. */
+		void resume() {
+			pause();
+			current = HiddenOutputCapture.start();
+		}
+
+		/** Shows output again when the template is over. */
+		@Override
+		public void close() {
+			pause();
 		}
 	}
 
@@ -157,6 +331,23 @@ public final class JupiterTestGuard
 	public void interceptAfterAllMethod(Invocation<Void> invocation,
 			ReflectiveInvocationContext<Method> invocationContext, ExtensionContext extensionContext) throws Throwable {
 		proceedWithSharedPhase(invocation, extensionContext);
+	}
+
+	/**
+	 * Reports a failure while JUnit reads the tests of a factory as it reports one
+	 * of the factory itself, since JUnit reads them after the factory returned.
+	 */
+	@Override
+	public <T> T interceptTestFactoryMethod(Invocation<T> invocation,
+			ReflectiveInvocationContext<Method> invocationContext, ExtensionContext extensionContext) throws Throwable {
+		T tests = interceptGenericInvocation(invocation, extensionContext, Optional.of(invocationContext));
+		JupiterContext jupiterContext = JupiterContext.of(extensionContext);
+		return TimedFactoryTests.of(tests, new TimedFactoryTests.Timer() {
+			@Override
+			public <V> V run(Invocation<V> step) throws Throwable {
+				return doProceedAndPostProcess(step, jupiterContext);
+			}
+		});
 	}
 
 	/** Checks the deadline and reports a supervised test result. */
@@ -249,13 +440,24 @@ public final class JupiterTestGuard
 	 * @return the scheduling time
 	 */
 	private static ZonedDateTime decisionTime(ExtensionContext context) {
+		ExtensionContext outermost = outermostClass(context);
+		return outermost.getStore(CAPTURE_NAMESPACE).computeIfAbsent(
+				new DecisionTimeKey(outermost.getTestClass().orElse(null)), key -> TestGuardUtils.schedulingTime(),
+				ZonedDateTime.class);
+	}
+
+	/**
+	 * Finds the context of the top-level test class.
+	 *
+	 * @param context any context of the class, its tests or its nested classes.
+	 * @return the context of the top-level class
+	 */
+	private static ExtensionContext outermostClass(ExtensionContext context) {
 		ExtensionContext outermost = context;
 		while (outermost.getParent().flatMap(ExtensionContext::getTestClass).isPresent()) {
 			outermost = outermost.getParent().get();
 		}
-		return outermost.getStore(CAPTURE_NAMESPACE).computeIfAbsent(
-				new DecisionTimeKey(outermost.getTestClass().orElse(null)), key -> TestGuardUtils.schedulingTime(),
-				ZonedDateTime.class);
+		return outermost;
 	}
 
 	/**

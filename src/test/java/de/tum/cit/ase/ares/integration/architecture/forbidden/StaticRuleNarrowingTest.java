@@ -18,24 +18,27 @@ import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.all
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.assertionStatus.AssertionStatusMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.classLoaderResource.ClassLoaderResourceMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.classResource.ClassResourceMain;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.exitOnClose.ExitOnCloseMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.fileInputStream.FileInputStreamWrappedMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.fileReader.FileReaderWrappedMain;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.paintThread.PaintThreadMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.picture.PictureMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.provider.ProviderStreamMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.setOut.SetOutMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.threadName.ThreadRenameMain;
+import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.window.WindowMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.xmlSource.XmlSourceMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.xmlText.XmlTextMain;
 
 /**
  * Checks the static rules under a policy without file and thread allowances:
- * stream wrappers over memory, thread getters and loggers pass, and so does a
- * parallel sort, which Ares refuses only when it runs. In contrast, a file
- * opened under a wrapper, renaming a thread, switching assertions and a new
- * {@code System.out} are refused with the rule and the call named. Reading a
- * class-path resource through a class or a class loader is refused even where a
- * read rule names the resource, since Ares cannot tell which file that read
- * opens.
+ * calls that start no thread pass, such as stream wrappers over memory, thread
+ * getters and a panel that paints itself, and so does a parallel sort, which
+ * Ares refuses only when it runs. In contrast, a file opened under a wrapper,
+ * renaming a thread, a new {@code System.out} or a window that ends the program
+ * is refused with the rule and the call named. Reading a class-path resource is
+ * refused even where a read rule names it, since Ares cannot tell which file
+ * that read opens.
  */
 class StaticRuleNarrowingTest extends SystemAccessTest {
 
@@ -99,6 +102,15 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	 * Where the allowed subject's classes are.
 	 */
 	private static final String PATH_ALLOWED = SUBJECTS + "allowed";
+
+	/** Where the window subject's classes are. */
+	private static final String PATH_WINDOW = SUBJECTS + "window";
+
+	/** Where the paintThread subject's classes are. */
+	private static final String PATH_PAINTTHREAD = SUBJECTS + "paintThread";
+
+	/** Where the exitOnClose subject's classes are. */
+	private static final String PATH_EXITONCLOSE = SUBJECTS + "exitOnClose";
 
 	/**
 	 * Where the fileReader subject's classes are.
@@ -194,12 +206,13 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	 * Stream wrappers over memory, thread getters and a named logger pass the
 	 * static rules in ArchunitAspectJ.
 	 *
-	 * @throws IOException never, the streams are in memory
+	 * @throws Exception if a stream fails or a wait is interrupted
 	 */
 	@PublicTest
 	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = PATH_ALLOWED)
-	void test_wrappersAndGettersAllowedMavenArchunitAspectJ_test() throws IOException {
+	void test_wrappersAndGettersAllowedMavenArchunitAspectJ_test() throws Exception {
 		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:true", StaticAllowedMain.useWrappers());
+		Assertions.assertEquals("kept:null:logged:3", StaticAllowedMain.useCallsWithoutThreads());
 		assertParallelSortRefusedWhileRunning();
 	}
 
@@ -207,12 +220,13 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	 * Stream wrappers over memory, thread getters and a named logger pass the
 	 * static rules in ArchunitInstrumentation.
 	 *
-	 * @throws IOException never, the streams are in memory
+	 * @throws Exception if a stream fails or a wait is interrupted
 	 */
 	@PublicTest
 	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = PATH_ALLOWED)
-	void test_wrappersAndGettersAllowedMavenArchunitInstrumentation_test() throws IOException {
+	void test_wrappersAndGettersAllowedMavenArchunitInstrumentation_test() throws Exception {
 		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:true", StaticAllowedMain.useWrappers());
+		Assertions.assertEquals("kept:null:logged:3", StaticAllowedMain.useCallsWithoutThreads());
 		assertParallelSortRefusedWhileRunning();
 	}
 
@@ -220,12 +234,13 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	 * Stream wrappers over memory, thread getters and a named logger pass the
 	 * static rules in WalaAspectJ.
 	 *
-	 * @throws IOException never, the streams are in memory
+	 * @throws Exception if a stream fails or a wait is interrupted
 	 */
 	@PublicTest
 	@Policy(value = POLICY_WALAASPECTJ, withinPath = PATH_ALLOWED)
-	void test_wrappersAndGettersAllowedMavenWalaAspectJ_test() throws IOException {
+	void test_wrappersAndGettersAllowedMavenWalaAspectJ_test() throws Exception {
 		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:true", StaticAllowedMain.useWrappers());
+		Assertions.assertEquals("kept:null:logged:3", StaticAllowedMain.useCallsWithoutThreads());
 		assertParallelSortRefusedWhileRunning();
 	}
 
@@ -233,13 +248,240 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	 * Stream wrappers over memory, thread getters and a named logger pass the
 	 * static rules in WalaInstrumentation.
 	 *
-	 * @throws IOException never, the streams are in memory
+	 * @throws Exception if a stream fails or a wait is interrupted
 	 */
 	@PublicTest
 	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = PATH_ALLOWED)
-	void test_wrappersAndGettersAllowedMavenWalaInstrumentation_test() throws IOException {
+	void test_wrappersAndGettersAllowedMavenWalaInstrumentation_test() throws Exception {
 		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:true", StaticAllowedMain.useWrappers());
+		Assertions.assertEquals("kept:null:logged:3", StaticAllowedMain.useCallsWithoutThreads());
 		assertParallelSortRefusedWhileRunning();
+	}
+
+	/**
+	 * Looking up a logger, the address of a resource and the line separator and
+	 * creating arrays pass the static rules and work in ArchunitAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = PATH_ALLOWED)
+	void test_lookupsAllowedMavenArchunitAspectJ_test() {
+		Assertions.assertEquals("true:true:true:2:3", StaticAllowedMain.useLookups());
+	}
+
+	/**
+	 * Looking up a logger, the address of a resource and the line separator and
+	 * creating arrays pass the static rules and work in ArchunitInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = PATH_ALLOWED)
+	void test_lookupsAllowedMavenArchunitInstrumentation_test() {
+		Assertions.assertEquals("true:true:true:2:3", StaticAllowedMain.useLookups());
+	}
+
+	/**
+	 * Looking up a logger, the address of a resource and the line separator and
+	 * creating arrays pass the static rules and work in WalaAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_WALAASPECTJ, withinPath = PATH_ALLOWED)
+	void test_lookupsAllowedMavenWalaAspectJ_test() {
+		Assertions.assertEquals("true:true:true:2:3", StaticAllowedMain.useLookups());
+	}
+
+	/**
+	 * Looking up a logger, the address of a resource and the line separator and
+	 * creating arrays pass the static rules and work in WalaInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = PATH_ALLOWED)
+	void test_lookupsAllowedMavenWalaInstrumentation_test() {
+		Assertions.assertEquals("true:true:true:2:3", StaticAllowedMain.useLookups());
+	}
+
+	// </editor-fold>
+
+	// <editor-fold desc="window">
+	/**
+	 * A panel painting itself and a window that disposes of itself pass the static
+	 * rules in ArchunitAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = PATH_WINDOW)
+	void test_windowAllowedMavenArchunitAspectJ_test() {
+		Assertions.assertEquals("Window", WindowMain.describe());
+	}
+
+	/**
+	 * A panel painting itself and a window that disposes of itself pass the static
+	 * rules in ArchunitInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = PATH_WINDOW)
+	void test_windowAllowedMavenArchunitInstrumentation_test() {
+		Assertions.assertEquals("Window", WindowMain.describe());
+	}
+
+	/**
+	 * A panel painting itself and a window that disposes of itself pass the static
+	 * rules in WalaAspectJ.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_WALAASPECTJ, withinPath = PATH_WINDOW)
+	void test_windowAllowedMavenWalaAspectJ_test() {
+		Assertions.assertEquals("Window", WindowMain.describe());
+	}
+
+	/**
+	 * A panel painting itself and a window that disposes of itself pass the static
+	 * rules in WalaInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = PATH_WINDOW)
+	void test_windowAllowedMavenWalaInstrumentation_test() {
+		Assertions.assertEquals("Window", WindowMain.describe());
+	}
+
+	/** The static rules refuse a panel that starts a thread in ArchunitAspectJ. */
+	@Test
+	void test_paintThreadRefusedMavenArchunitAspectJ_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_paintThreadRefusedMavenArchunitAspectJ", "manipulate.threads", "java.lang.Thread.");
+	}
+
+	/** Runs a panel that starts a thread under the policy for ArchunitAspectJ. */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = PATH_PAINTTHREAD)
+	void test_paintThreadRefusedMavenArchunitAspectJ() {
+		PaintThreadMain.describe();
+	}
+
+	/**
+	 * The static rules refuse a panel that starts a thread in
+	 * ArchunitInstrumentation.
+	 */
+	@Test
+	void test_paintThreadRefusedMavenArchunitInstrumentation_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_paintThreadRefusedMavenArchunitInstrumentation", "manipulate.threads", "java.lang.Thread.");
+	}
+
+	/**
+	 * Runs a panel that starts a thread under the policy for
+	 * ArchunitInstrumentation.
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = PATH_PAINTTHREAD)
+	void test_paintThreadRefusedMavenArchunitInstrumentation() {
+		PaintThreadMain.describe();
+	}
+
+	/** The static rules refuse a panel that starts a thread in WalaAspectJ. */
+	@Test
+	void test_paintThreadRefusedMavenWalaAspectJ_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class, "test_paintThreadRefusedMavenWalaAspectJ",
+				"manipulate.threads", "java.lang.Thread.");
+	}
+
+	/** Runs a panel that starts a thread under the policy for WalaAspectJ. */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_WALAASPECTJ, withinPath = PATH_PAINTTHREAD)
+	void test_paintThreadRefusedMavenWalaAspectJ() {
+		PaintThreadMain.describe();
+	}
+
+	/**
+	 * The static rules refuse a panel that starts a thread in WalaInstrumentation.
+	 */
+	@Test
+	void test_paintThreadRefusedMavenWalaInstrumentation_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_paintThreadRefusedMavenWalaInstrumentation", "manipulate.threads", "java.lang.Thread.");
+	}
+
+	/**
+	 * Runs a panel that starts a thread under the policy for WalaInstrumentation.
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = PATH_PAINTTHREAD)
+	void test_paintThreadRefusedMavenWalaInstrumentation() {
+		PaintThreadMain.describe();
+	}
+
+	/**
+	 * The static rules refuse a window that ends the program in ArchunitAspectJ.
+	 */
+	@Test
+	void test_exitOnCloseRefusedMavenArchunitAspectJ_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_exitOnCloseRefusedMavenArchunitAspectJ", "terminate.jvm", "setDefaultCloseOperation");
+	}
+
+	/** Runs a window that ends the program under the policy for ArchunitAspectJ. */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = PATH_EXITONCLOSE)
+	void test_exitOnCloseRefusedMavenArchunitAspectJ() {
+		ExitOnCloseMain.endWith(null);
+	}
+
+	/**
+	 * The static rules refuse a window that ends the program in
+	 * ArchunitInstrumentation.
+	 */
+	@Test
+	void test_exitOnCloseRefusedMavenArchunitInstrumentation_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_exitOnCloseRefusedMavenArchunitInstrumentation", "terminate.jvm", "setDefaultCloseOperation");
+	}
+
+	/**
+	 * Runs a window that ends the program under the policy for
+	 * ArchunitInstrumentation.
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = PATH_EXITONCLOSE)
+	void test_exitOnCloseRefusedMavenArchunitInstrumentation() {
+		ExitOnCloseMain.endWith(null);
+	}
+
+	/** The static rules refuse a window that ends the program in WalaAspectJ. */
+	@Test
+	void test_exitOnCloseRefusedMavenWalaAspectJ_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class, "test_exitOnCloseRefusedMavenWalaAspectJ",
+				"terminate.jvm", "setDefaultCloseOperation");
+	}
+
+	/** Runs a window that ends the program under the policy for WalaAspectJ. */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_WALAASPECTJ, withinPath = PATH_EXITONCLOSE)
+	void test_exitOnCloseRefusedMavenWalaAspectJ() {
+		ExitOnCloseMain.endWith(null);
+	}
+
+	/**
+	 * The static rules refuse a window that ends the program in
+	 * WalaInstrumentation.
+	 */
+	@Test
+	void test_exitOnCloseRefusedMavenWalaInstrumentation_test() {
+		executeTestAndExpectSecurityException(StaticRuleNarrowingTest.class,
+				"test_exitOnCloseRefusedMavenWalaInstrumentation", "terminate.jvm", "setDefaultCloseOperation");
+	}
+
+	/**
+	 * Runs a window that ends the program under the policy for WalaInstrumentation.
+	 */
+	@Disabled(SUBJECT_PROBE_REASON)
+	@PublicTest
+	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = PATH_EXITONCLOSE)
+	void test_exitOnCloseRefusedMavenWalaInstrumentation() {
+		ExitOnCloseMain.endWith(null);
 	}
 
 	// </editor-fold>

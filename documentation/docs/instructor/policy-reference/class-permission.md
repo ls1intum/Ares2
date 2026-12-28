@@ -85,3 +85,7 @@ How that set is derived and how it reaches the two enforcement layers is describ
 Each entry in `theFollowingClassesAreTestClasses` is itself validated against `JAVA_CLASS_PATH_PATTERN`, a fully qualified Java class name.
 
 Before Ares creates any security test, it looks for each entry in the compiled test output. If it cannot find a usable class file of that name there, Ares stops with an error rather than exempting the bare name. Typical causes are a typo, a renamed or deleted test, or an entry that names a package. A student class could otherwise take that name and inherit the exemption. Compile the tests before running Ares, and list each test class by its exact name.
+
+With instrumentation, a callback that your test hands to student code counts as student code while
+the student code runs it, even though the test class is exempt. If the callback opens a file or
+starts a thread, the policy has to allow it. Do such work before or after the call instead.

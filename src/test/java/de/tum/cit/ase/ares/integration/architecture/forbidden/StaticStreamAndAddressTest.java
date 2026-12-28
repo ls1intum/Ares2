@@ -143,6 +143,10 @@ class StaticStreamAndAddressTest extends SystemAccessTest {
 		Assertions.assertEquals(
 				List.of("/127.0.0.1", "here/127.0.0.1", true, true, "example.org", 80, true, true, true),
 				AddressTextMain.addresses());
+		Assertions.assertEquals(List.of(true, true, "host 127.0.0.1", true, true, "0:0:0:0:0:0:0:0%0", true, true),
+				AddressTextMain.addressKinds());
+		Assertions.assertEquals(List.of("a b", 1, "Illegal character in path at index 1: a b", "refused"),
+				AddressTextMain.exceptionTexts());
 	}
 
 	/**

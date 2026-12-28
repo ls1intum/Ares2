@@ -651,7 +651,8 @@ public abstract class LinkCreationContract {
 	/**
 	 * A file target handed in for the file, holding a path type of its own, is
 	 * refused before Ares touches that path, so none of its code runs, even where
-	 * every place may be written.
+	 * every place may be written. As the value of an attribute it names no file, so
+	 * Ares does not look at it at all.
 	 */
 	@Test
 	void aFileTargetValueWithAForeignPathIsRefusedUntouched() {
@@ -665,6 +666,8 @@ public abstract class LinkCreationContract {
 
 		assertThatThrownBy(() -> check("overwrite", setAttribute(fileTarget(foreign), "value")))
 				.isInstanceOf(SecurityException.class).hasMessageContaining("not a JDK type");
+		assertThatCode(() -> check("overwrite", setAttribute(root.resolve("file"), fileTarget(foreign))))
+				.doesNotThrowAnyException();
 		assertThat(touched).isFalse();
 	}
 

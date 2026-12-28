@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.api.io;
 
 import static de.tum.cit.ase.ares.api.localization.Messages.localized;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
@@ -8,6 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -20,6 +23,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import de.tum.cit.ase.ares.api.MirrorOutput;
 import de.tum.cit.ase.ares.testutilities.ConsoleStreams;
 
 /**
@@ -30,9 +34,6 @@ class IOTesterInstallationTest {
 
 	/** The console streams before the test. */
 	private ConsoleStreams original;
-
-	/** The standard input before the test. */
-	private InputStream originalIn;
 
 	/** The standard output console before the test. */
 	private PrintStream consoleOut;
@@ -46,7 +47,6 @@ class IOTesterInstallationTest {
 	@BeforeEach
 	void rememberStreams() {
 		original = ConsoleStreams.remember();
-		originalIn = original.in();
 		PermanentConsoleStreams.install();
 		consoleOut = PermanentConsoleStreams.consoleOut();
 		consoleErr = PermanentConsoleStreams.consoleErr();
@@ -66,20 +66,23 @@ class IOTesterInstallationTest {
 	}
 
 	/**
-	 * Installing replaces the standard input and keeps the permanent output
-	 * streams, which then write into the checker; uninstalling puts the input back
-	 * and lets the permanent streams write to the console again.
+	 * Installing keeps the permanent streams: the input then gives the provided
+	 * lines and the outputs write into the checker. Uninstalling keeps them too and
+	 * lets the outputs write to the console again.
 	 */
 	@Test
-	void installingSwitchesThePermanentStreamsAndUninstallingSwitchesThemBack() {
+	void installingSwitchesThePermanentStreamsAndUninstallingSwitchesThemBack() throws IOException {
 		ByteArrayOutputStream console = new ByteArrayOutputStream();
 		PermanentConsoleStreams.replaceConsole(new PrintStream(console, true, StandardCharsets.UTF_8), consoleErr);
+		InputStream permanentIn = System.in;
 		IOTester tester = IOTester.installNew(false, 1_000);
 		PrintStream permanentOut = System.out;
 		PrintStream permanentErr = System.err;
+		tester.provideInputLines("x");
 
 		assertTrue(IOTester.isInstalled());
-		assertNotSame(originalIn, System.in);
+		assertEquals('x', permanentIn.read());
+		assertSame(permanentIn, System.in);
 		assertTrue(PermanentConsoleStreams.isPermanent(permanentOut));
 		assertTrue(PermanentConsoleStreams.isPermanent(permanentErr));
 		permanentOut.print("inside\n");
@@ -88,7 +91,7 @@ class IOTesterInstallationTest {
 		permanentOut.print("outside\n");
 
 		assertFalse(IOTester.isInstalled());
-		assertSame(originalIn, System.in);
+		assertSame(permanentIn, System.in);
 		assertSame(permanentOut, System.out);
 		assertSame(permanentErr, System.err);
 		assertEquals("inside", tester.out().getOutputAsString());
@@ -109,6 +112,63 @@ class IOTesterInstallationTest {
 
 		assertSame(permanentOut, System.out);
 		assertSame(consoleOut, PermanentConsoleStreams.consoleOut());
+	}
+
+	/**
+	 * An input stream set before a test gives way to the provided lines during it,
+	 * and is back in place afterwards with nothing read from it. One the test set
+	 * itself does not outlive the test.
+	 */
+	@Test
+	void anInputStreamSetBeforeATestIsBackAfterIt() throws IOException {
+		InputStream replacement = new ByteArrayInputStream(new byte[] { 'r' });
+		System.setIn(replacement);
+
+		IOTester.installNew(false, 1_000).provideInputLines("x");
+		assertEquals('x', System.in.read());
+		System.setIn(InputStream.nullInputStream());
+		IOTester.uninstallCurrent();
+
+		assertSame(replacement, System.in);
+		assertEquals('r', System.in.read());
+	}
+
+	/**
+	 * Hiding the output of a test puts the standard input that was in place back
+	 * afterwards.
+	 */
+	@Test
+	void hidingTheOutputPutsTheStandardInputBack() {
+		InputStream replacement = InputStream.nullInputStream();
+		System.setIn(replacement);
+
+		Runnable putBack = PermanentConsoleStreams.redirectConsoleTo(consoleOut);
+		putBack.run();
+
+		assertSame(replacement, System.in);
+	}
+
+	/**
+	 * A standard input set around the permanent one reads the provided lines of a
+	 * test. While the output is hidden and no lines are provided, reading reaches
+	 * the console, not the two streams in turn without end.
+	 */
+	@Test
+	void aStandardInputAroundThePermanentOneIsReadInAndOutsideATest() throws IOException {
+		InputStream around = new BufferedInputStream(System.in);
+		System.setIn(around);
+
+		IOTester.installNew(false, 1_000).provideInputLines("x");
+		assertEquals('x', around.read());
+		IOTester.uninstallCurrent();
+		Runnable putBack = PermanentConsoleStreams.redirectConsoleTo(consoleOut);
+		try {
+			assertDoesNotThrow(() -> System.in.available());
+		} finally {
+			putBack.run();
+		}
+
+		assertSame(around, System.in);
 	}
 
 	/**
@@ -303,6 +363,74 @@ class IOTesterInstallationTest {
 		System.err.write(four, 0, four.length);
 		assertEquals("1234", tester.out().getOutputAsString());
 		assertEquals("1234", tester.err().getOutputAsString());
+	}
+
+	/**
+	 * Under the default limit, printing empty lines without end is refused before
+	 * the recorded lines can fill the memory of a small JVM. The refusal names the
+	 * size with the whole line that went beyond the limit.
+	 */
+	@Test
+	void endlessEmptyLinesReachTheDefaultLimit() {
+		IOTester.installNew(false, MirrorOutput.DEFAULT_MAX_STD_OUT);
+
+		SecurityException refused = assertThrows(SecurityException.class, () -> {
+			for (int line = 0; line < 6_000_000; line++) {
+				System.out.println();
+			}
+		});
+
+		int lineLength = System.lineSeparator().length();
+		assertEquals(localized("output_tester.output_maxExceeded",
+				(MirrorOutput.DEFAULT_MAX_STD_OUT / lineLength + 1) * lineLength), refused.getMessage());
+	}
+
+	/** A limit of its own above the default lets a test print more. */
+	@Test
+	void aLimitAboveTheDefaultLetsATestPrintMore() {
+		int more = (int) MirrorOutput.DEFAULT_MAX_STD_OUT + 1;
+		IOTester tester = IOTester.installNew(false, more);
+
+		System.out.print("a".repeat(more));
+		System.out.flush();
+
+		assertEquals(more, tester.out().getOutputAsString().length());
+	}
+
+	/**
+	 * An umlaut whose two bytes are written one after the other to both output
+	 * streams in turn arrives once in each.
+	 */
+	@Test
+	void charactersSplitOverWritesToBothStreamsArriveOnce() {
+		IOTester tester = IOTester.installNew(false, 1_000);
+		byte[] umlaut = "\u00e4".getBytes(StandardCharsets.UTF_8);
+
+		System.out.write(umlaut, 0, 1);
+		System.err.write(umlaut, 0, 1);
+		System.out.write(umlaut, 1, 1);
+		System.err.write(umlaut, 1, 1);
+
+		assertEquals("\u00e4", tester.out().getOutputAsString());
+		assertEquals("\u00e4", tester.err().getOutputAsString());
+	}
+
+	/**
+	 * A character left unfinished on either output stream is reported when the
+	 * checker is taken away, which still puts the console back, and only once.
+	 */
+	@Test
+	void anUnfinishedCharacterIsReportedOnceWhenTheCheckerIsTakenAway() {
+		for (boolean onOut : new boolean[] { true, false }) {
+			IOTester.installNew(false, 1_000);
+			(onOut ? System.out : System.err).write(new byte[] { (byte) 0xC3 }, 0, 1);
+
+			assertThrows(IllegalArgumentException.class, IOTester::uninstallCurrent);
+
+			assertFalse(IOTester.isInstalled());
+			IOTester.installNew(false, 1_000);
+			IOTester.uninstallCurrent();
+		}
 	}
 
 	/**

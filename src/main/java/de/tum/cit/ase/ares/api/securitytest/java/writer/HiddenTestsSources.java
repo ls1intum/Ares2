@@ -106,7 +106,9 @@ final class HiddenTestsSources {
 				 * Takes the class's hold-back decision, since JUnit asks this first for every
 				 * class, and skips a hidden test template while its class holds hidden tests
 				 * back, before JUnit runs its argument sources. A list entry contradicting the
-				 * template's annotation is refused first.
+				 * template's annotation is refused first. A hidden template that may run gets
+				 * its argument sources' output discarded until JUnit leaves it. A class
+				 * template whose tests are all hidden is treated the same way.
 				 *
 				 * @param context the test's or container's context
 				 * @return disabled with the deadline message for a held-back hidden template
@@ -116,12 +118,46 @@ final class HiddenTestsSources {
 					boolean heldBack = context.getTestClass().isPresent() && isHeldBack(context);
 					Optional<Method> template = context.getTestMethod()
 							.filter(method -> AnnotationSupport.isAnnotated(method, TestTemplate.class));
-					if (template.isPresent() && heldBack
-							&& isHidden(context.getTestClass().get(), Optional.of(template.get().getName()))) {
+					boolean hidden = template.isPresent() && context.getTestClass().isPresent()
+							&& isHidden(context.getTestClass().get(), Optional.of(template.get().getName()));
+					if (hidden && !heldBack && !isInvocation(context)) {
+						context.getStore(ExtensionContext.Namespace.create(GeneratedHiddenTests.class)).put("templateCapture",
+								new OutputCapture(true));
+					}
+					if (template.isEmpty() && context.getTestMethod().isEmpty()
+							&& context.getTestClass().filter(GeneratedHiddenTests::isHiddenClassTemplate).isPresent()) {
+						if (heldBack) {
+							return ConditionEvaluationResult.disabled(@MESSAGES@.localized("test_guard.hidden_test_before_deadline_message", @SETTINGS@.@DEADLINE_TEXT@));
+						}
+						context.getStore(ExtensionContext.Namespace.create(GeneratedHiddenTests.class))
+								.put("templateCapture " + context.getRequiredTestClass().getName(), new OutputCapture(true));
+					}
+					if (hidden && heldBack) {
 						requireAgreement(context.getTestClass().get(), template.get());
 						return ConditionEvaluationResult.disabled(@MESSAGES@.localized("test_guard.hidden_test_before_deadline_message", @SETTINGS@.@DEADLINE_TEXT@));
 					}
 					return ConditionEvaluationResult.enabled("");
+				}
+
+				/**
+				 * Whether a class is a class template, such as a {@code @ParameterizedClass},
+				 * whose tests are all hidden. JUnit 5.12 has no class templates, so the
+				 * annotation is looked up by its name.
+				 */
+				private static boolean isHiddenClassTemplate(Class<?> testClass) {
+					try {
+						Class<?> marker = Class.forName("org.junit.jupiter.api.ClassTemplate", false,
+								TestTemplate.class.getClassLoader());
+						return AnnotationSupport.isAnnotated(testClass, marker.asSubclass(java.lang.annotation.Annotation.class))
+								&& sharedSetupServesHiddenTestsOnly(testClass);
+					} catch (ClassNotFoundException noClassTemplates) {
+						return false;
+					}
+				}
+
+				/** Whether a context is that of one invocation of a template test. */
+				private static boolean isInvocation(ExtensionContext context) {
+					return context.getParent().flatMap(ExtensionContext::getTestMethod).isPresent();
 				}
 
 				/** The hidden tests, as {@code pkg.Class} or {@code pkg.Class#method}. */
@@ -964,8 +1000,13 @@ final class HiddenTestsSources {
 					}
 				}
 
-				/** Discards standard streams while a hidden invocation runs, unless told to keep them. */
-				private static final class OutputCapture implements AutoCloseable {
+				/**
+				 * Discards standard streams while a hidden invocation runs, unless told to keep
+				 * them. In a context's store, JUnit closes it with the context: JUnit 5.12 only
+				 * as a CloseableResource, which newer versions call deprecated.
+				 */
+				@SuppressWarnings("deprecation")
+				private static final class OutputCapture implements AutoCloseable, ExtensionContext.Store.CloseableResource {
 					/** Streams to restore after the invocation. */
 					private final PrintStream previousOut = System.out;
 					private final PrintStream previousErr = System.err;

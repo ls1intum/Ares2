@@ -12,6 +12,7 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.MulticastSocket;
+import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketAddress;
 import java.net.URI;
@@ -19,14 +20,23 @@ import java.net.URL;
 import java.net.URLConnection;
 import java.net.UnixDomainSocketAddress;
 import java.net.UnknownHostException;
+import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
+import java.nio.channels.AsynchronousServerSocketChannel;
+import java.nio.channels.AsynchronousSocketChannel;
+import java.nio.channels.CompletionHandler;
 import java.nio.channels.DatagramChannel;
 import java.nio.channels.NetworkChannel;
+import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
 import java.nio.file.Path;
 import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -37,6 +47,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockMakers;
@@ -132,7 +143,7 @@ public abstract class NetworkSystemContract {
 	 * @param hosts the allowed hosts
 	 * @param ports the allowed ports, one per host
 	 */
-	private void allow(String[] hosts, int[] ports) {
+	protected void allow(String[] hosts, int[] ports) {
 		set("aopMode", networkMode().name());
 		set("restrictedPackage", "example.student");
 		set("allowedListedClasses", new String[0]);
@@ -150,7 +161,7 @@ public abstract class NetworkSystemContract {
 	 * @param name  the setting
 	 * @param value its value
 	 */
-	private void set(String name, Object value) {
+	protected void set(String name, Object value) {
 		JavaAOPTestCase.setJavaAdviceSettingValue(name, value, "ARCHUNIT", networkMode().name());
 	}
 
@@ -165,7 +176,7 @@ public abstract class NetworkSystemContract {
 	 * @param arguments      the arguments
 	 * @return the call, to run inside an assertion
 	 */
-	private ThrowingCallable call(String action, Class<?> owner, String method, Class<?>[] parameterTypes,
+	protected ThrowingCallable call(String action, Class<?> owner, String method, Class<?>[] parameterTypes,
 			Object instance, Object... arguments) {
 		return () -> NetworkAdviceProbe.check(networkMode(), action, owner, method, parameterTypes, instance,
 				arguments);
@@ -190,7 +201,7 @@ public abstract class NetworkSystemContract {
 	 * @param reasonKey the key of the expected reason
 	 * @param details   the values the reason names, if any
 	 */
-	private static void assertRefused(ThrowingCallable call, String target, String reasonKey, Object... details) {
+	protected static void assertRefused(ThrowingCallable call, String target, String reasonKey, Object... details) {
 		assertThatThrownBy(call).isInstanceOf(SecurityException.class)
 				.hasMessageMatching("(?s).*(?<![\\w.:-])" + Pattern.quote(target) + "(?!\\d).*")
 				.hasMessageContaining(Messages.localized(reasonKey, details));
@@ -218,6 +229,216 @@ public abstract class NetworkSystemContract {
 		allow(new String[] { "good.example.org" }, new int[] { 443 });
 		assertRefused(connectTo(InetSocketAddress.createUnresolved("good.example.org", 80)), "good.example.org:80",
 				NOT_ALLOWED);
+	}
+
+	/** The ways to open a connection and to accept one. */
+	private enum Form {
+
+		/** A socket and a server socket. */
+		SOCKET,
+
+		/** A socket channel and a server socket channel. */
+		CHANNEL,
+
+		/** The socket views of the two channels. */
+		ADAPTOR,
+
+		/** An asynchronous channel whose accept returns a future. */
+		FUTURE,
+
+		/** An asynchronous channel whose accept calls a handler. */
+		HANDLER
+	}
+
+	/**
+	 * Both ends of a connection inside this JVM. The server only exists to get an
+	 * accepted connection to judge; nothing is supervised yet when it runs.
+	 *
+	 * @param port     the port the server listens on
+	 * @param accepted the connection the server accepted
+	 * @param client   the connection the code opened itself
+	 */
+	private record Connection(int port, Object accepted, Object client) implements AutoCloseable {
+
+		/**
+		 * Connects a client to a new server.
+		 *
+		 * @param form the way to open and accept the connection
+		 * @return both ends
+		 * @throws Exception if the connection cannot be made
+		 */
+		private static Connection open(Form form) throws Exception {
+			InetSocketAddress anyPort = new InetSocketAddress(LOOPBACK, 0);
+			switch (form) {
+			case SOCKET:
+				try (ServerSocket server = new ServerSocket(0, 1, LOOPBACK)) {
+					Socket client = new Socket(LOOPBACK, server.getLocalPort());
+					return new Connection(server.getLocalPort(), server.accept(), client);
+				}
+			case CHANNEL, ADAPTOR:
+				try (ServerSocketChannel server = ServerSocketChannel.open().bind(anyPort)) {
+					SocketChannel client = SocketChannel.open(server.getLocalAddress());
+					int port = server.socket().getLocalPort();
+					return form == Form.CHANNEL ? new Connection(port, server.accept(), client)
+							: new Connection(port, server.socket().accept(), client.socket());
+				}
+			default:
+				try (AsynchronousServerSocketChannel server = AsynchronousServerSocketChannel.open().bind(anyPort)) {
+					AsynchronousSocketChannel client = AsynchronousSocketChannel.open();
+					client.connect(server.getLocalAddress()).get();
+					int port = ((InetSocketAddress) server.getLocalAddress()).getPort();
+					return new Connection(port, form == Form.FUTURE ? server.accept().get() : acceptByHandler(server),
+							client);
+				}
+			}
+		}
+
+		/**
+		 * Accepts a connection through a handler and waits for it.
+		 *
+		 * @param server the server channel
+		 * @return the accepted connection
+		 * @throws Exception if none arrives
+		 */
+		private static Object acceptByHandler(AsynchronousServerSocketChannel server) throws Exception {
+			CompletableFuture<AsynchronousSocketChannel> accepted = new CompletableFuture<>();
+			server.accept("note", new CompletionHandler<AsynchronousSocketChannel, String>() {
+
+				/** Keeps the connection and checks that the note came back. */
+				@Override
+				public void completed(AsynchronousSocketChannel connection, String note) {
+					assertThat(note).isEqualTo("note");
+					accepted.complete(connection);
+				}
+
+				/** Keeps the failure. */
+				@Override
+				public void failed(Throwable failure, String note) {
+					accepted.completeExceptionally(failure);
+				}
+			});
+			return accepted.get(10, TimeUnit.SECONDS);
+		}
+
+		/** Closes both ends. */
+		@Override
+		public void close() throws Exception {
+			((AutoCloseable) accepted).close();
+			((AutoCloseable) client).close();
+		}
+	}
+
+	/**
+	 * Enters the check for sending through a socket or channel.
+	 *
+	 * @param connection the socket or channel
+	 * @return the call, to run inside an assertion
+	 */
+	private ThrowingCallable sendThrough(Object connection) {
+		return connection instanceof Socket ? call("send", Socket.class, "getOutputStream", NO_TYPES, connection)
+				: call("send", channelType(connection), "write", new Class<?>[] { ByteBuffer.class }, connection,
+						ByteBuffer.allocate(1));
+	}
+
+	/**
+	 * Enters the check for receiving through a socket or channel.
+	 *
+	 * @param connection the socket or channel
+	 * @return the call, to run inside an assertion
+	 */
+	private ThrowingCallable receiveThrough(Object connection) {
+		return connection instanceof Socket ? call("receive", Socket.class, "getInputStream", NO_TYPES, connection)
+				: call("receive", channelType(connection), "read", new Class<?>[] { ByteBuffer.class }, connection,
+						ByteBuffer.allocate(1));
+	}
+
+	/**
+	 * Names the public type of a channel.
+	 *
+	 * @param channel the channel
+	 * @return its type
+	 */
+	private static Class<?> channelType(Object channel) {
+		return channel instanceof SocketChannel ? SocketChannel.class : AsynchronousSocketChannel.class;
+	}
+
+	/**
+	 * An accepted connection is judged by the port the code listens on, for sending
+	 * and receiving on their own, however it was accepted.
+	 *
+	 * @param form the way it was accepted
+	 * @throws Exception if the connection cannot be made
+	 */
+	@ParameterizedTest
+	@EnumSource(Form.class)
+	void anAcceptedConnectionIsJudgedByTheOwnPort(Form form) throws Exception {
+		try (Connection connection = Connection.open(form)) {
+			String own = LOOPBACK_TEXT + ":" + connection.port();
+			allow(new String[] { LOOPBACK_TEXT }, new int[] { connection.port() });
+			assertThatCode(sendThrough(connection.accepted())).doesNotThrowAnyException();
+			assertThatCode(receiveThrough(connection.accepted())).doesNotThrowAnyException();
+			set("portsAllowedToBeSentTo", new int[] { connection.port() == 9 ? 10 : 9 });
+			assertRefused(sendThrough(connection.accepted()), own, NOT_ALLOWED);
+			assertThatCode(receiveThrough(connection.accepted())).doesNotThrowAnyException();
+			set("portsAllowedToBeReceivedFrom", new int[] { connection.port() == 9 ? 10 : 9 });
+			assertRefused(receiveThrough(connection.accepted()), own, NOT_ALLOWED);
+		}
+	}
+
+	/**
+	 * A connection the code opened itself is judged by its peer, even when its own
+	 * end is on the allowed port.
+	 *
+	 * @param form the way it was opened
+	 * @throws Exception if the connection cannot be made
+	 */
+	@ParameterizedTest
+	@EnumSource(Form.class)
+	void anOpenedConnectionIsJudgedByItsPeer(Form form) throws Exception {
+		try (Connection connection = Connection.open(form)) {
+			String peer = LOOPBACK_TEXT + ":" + connection.port();
+			allow(new String[] { LOOPBACK_TEXT }, new int[] { connection.port() });
+			assertThatCode(sendThrough(connection.client())).doesNotThrowAnyException();
+			assertThatCode(receiveThrough(connection.client())).doesNotThrowAnyException();
+			int ownPort = connection.client() instanceof Socket socket ? socket.getLocalPort()
+					: ((InetSocketAddress) ((NetworkChannel) connection.client()).getLocalAddress()).getPort();
+			allow(new String[] { LOOPBACK_TEXT }, new int[] { ownPort });
+			assertRefused(sendThrough(connection.client()), peer, NOT_ALLOWED);
+			assertRefused(receiveThrough(connection.client()), peer, NOT_ALLOWED);
+		}
+	}
+
+	/**
+	 * A closed accepted connection is not refused, so the code sees the error of
+	 * Java itself.
+	 *
+	 * @param form the way it was accepted
+	 * @throws Exception if the connection cannot be made
+	 */
+	@ParameterizedTest
+	@EnumSource(Form.class)
+	void aClosedAcceptedConnectionIsLeftToJava(Form form) throws Exception {
+		try (Connection connection = Connection.open(form)) {
+			((AutoCloseable) connection.accepted()).close();
+			allow(new String[] { LOOPBACK_TEXT }, new int[] { connection.port() });
+			assertThatCode(sendThrough(connection.accepted())).doesNotThrowAnyException();
+		}
+	}
+
+	/**
+	 * The note handed to a channel along with the bytes names no peer, whatever it
+	 * looks like.
+	 *
+	 * @throws Exception if the connection cannot be made
+	 */
+	@Test
+	void theNoteOfAChannelCallIsNoPeer() throws Exception {
+		try (Connection connection = Connection.open(Form.FUTURE)) {
+			allow(new String[] { LOOPBACK_TEXT }, new int[] { connection.port() });
+			assertThatCode(call("send", AsynchronousSocketChannel.class, "write",
+					new Class<?>[] { ByteBuffer.class, Object.class, CompletionHandler.class }, connection.client(),
+					ByteBuffer.allocate(1), "evil.example.org:80", null)).doesNotThrowAnyException();
+		}
 	}
 
 	/** Without any allow rule, every target is refused with that reason. */
@@ -467,6 +688,29 @@ public abstract class NetworkSystemContract {
 				"security.advice.denial.reason.no.action.rule.network", connect);
 		assertRefused(call("receive", URLConnection.class, "getInputStream", NO_TYPES, connection),
 				"good.example.org:80", "security.advice.denial.reason.no.action.rule.network", connect);
+	}
+
+	/**
+	 * Reading a web address sends the request first, so without a send rule it is
+	 * refused for sending, and with all three rules it passes.
+	 *
+	 * @throws Exception if the connection object cannot be built
+	 */
+	@Test
+	void readingAUrlAlsoNeedsSend() throws Exception {
+		URL url = URI.create("http://good.example.org/").toURL();
+		URLConnection connection = url.openConnection();
+		ThrowingCallable openStream = call("connect", URL.class, "openStream", NO_TYPES, url);
+		ThrowingCallable getInputStream = call("receive", URLConnection.class, "getInputStream", NO_TYPES, connection);
+		allow(new String[] { "good.example.org" }, new int[] { 80 });
+		assertThatCode(openStream).doesNotThrowAnyException();
+		assertThatCode(getInputStream).doesNotThrowAnyException();
+		set("hostsAllowedToBeSentTo", new String[0]);
+		set("portsAllowedToBeSentTo", new int[0]);
+		String send = Messages.localized("security.advice.action.send");
+		assertRefused(openStream, "good.example.org:80", "security.advice.denial.reason.no.action.rule.network", send);
+		assertRefused(getInputStream, "good.example.org:80", "security.advice.denial.reason.no.action.rule.network",
+				send);
 	}
 
 	/** A caller outside the supervised package is not checked. */
@@ -971,6 +1215,212 @@ public abstract class NetworkSystemContract {
 				assertThatCode(call("connect", owner, "bind", types, receiver, new Object[] { null }))
 						.doesNotThrowAnyException();
 			});
+		}
+	}
+
+	/**
+	 * A request of an HTTP client opens a connection as well, so without a connect
+	 * rule it is refused for connecting.
+	 *
+	 * @param method the way to send the request
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "send", "sendAsync" })
+	void aRequestAlsoNeedsConnect(String method) {
+		allow(new String[] { "good.example.org" }, new int[] { 80 });
+		ThrowingCallable request = request(HttpClient.Redirect.NEVER, method);
+		assertThatCode(request).doesNotThrowAnyException();
+		set("hostsAllowedToBeConnectedTo", new String[0]);
+		set("portsAllowedToBeConnectedTo", new int[0]);
+		assertRefused(request, "good.example.org:80", "security.advice.denial.reason.no.action.rule.network",
+				Messages.localized("security.advice.action.connect"));
+	}
+
+	/**
+	 * A client that follows redirects may end up at any address, so it needs a
+	 * policy that allows every host and port, whatever the first address is.
+	 *
+	 * @param redirect when the client follows redirects
+	 */
+	@ParameterizedTest
+	@EnumSource(value = HttpClient.Redirect.class, names = "NEVER", mode = EnumSource.Mode.EXCLUDE)
+	void aClientFollowingRedirectsNeedsEveryAddress(HttpClient.Redirect redirect) {
+		allow(new String[] { "good.example.org" }, new int[] { 80 });
+		assertThatThrownBy(request(redirect, "send")).isInstanceOf(SecurityException.class)
+				.hasMessageContaining("HttpClient.Redirect.NEVER");
+		assertThatThrownBy(request(redirect, "sendAsync")).isInstanceOf(SecurityException.class)
+				.hasMessageContaining("HttpClient.Redirect.NEVER");
+		allow(new String[] { "*" }, new int[] { 80 });
+		assertThatThrownBy(request(redirect, "send")).isInstanceOf(SecurityException.class);
+		allow(new String[] { "*" }, new int[] { 0 });
+		assertThatCode(request(redirect, "send")).doesNotThrowAnyException();
+	}
+
+	/**
+	 * Enters the check for a request to {@code good.example.org}.
+	 *
+	 * @param redirect when the client follows redirects
+	 * @param method   {@code send} or {@code sendAsync}
+	 * @return the call, to run inside an assertion
+	 */
+	private ThrowingCallable request(HttpClient.Redirect redirect, String method) {
+		HttpRequest request = HttpRequest.newBuilder(URI.create("http://good.example.org/")).build();
+		HttpResponse.BodyHandler<Void> discarding = HttpResponse.BodyHandlers.discarding();
+		return call("send", HttpClient.class, method,
+				new Class<?>[] { HttpRequest.class, HttpResponse.BodyHandler.class },
+				HttpClient.newBuilder().followRedirects(redirect).build(), request, discarding);
+	}
+
+	/**
+	 * A datagram socket that is not connected may receive only where the policy
+	 * allows the port it listens on, whatever address the packet handed over
+	 * carries.
+	 *
+	 * @throws IOException if an endpoint cannot be opened
+	 */
+	@Test
+	void anUnconnectedReceiveIsJudgedByWhereItListens() throws IOException {
+		try (DatagramSocket socket = new DatagramSocket(new InetSocketAddress(LOOPBACK, 0));
+				DatagramChannel channel = DatagramChannel.open().bind(new InetSocketAddress(LOOPBACK, 0))) {
+			int channelPort = ((InetSocketAddress) channel.getLocalAddress()).getPort();
+			DatagramPacket packet = new DatagramPacket(new byte[1], 1, LOOPBACK, 12345);
+			allow(new String[] { LOOPBACK_TEXT }, new int[] { 12345 });
+			assertRefused(receive(socket, packet), LOOPBACK_TEXT + ":" + socket.getLocalPort(), NOT_ALLOWED);
+			assertRefused(receive(channel), LOOPBACK_TEXT + ":" + channelPort, NOT_ALLOWED);
+			allow(new String[0], new int[0]);
+			assertRefused(receive(socket, new DatagramPacket(new byte[1], 1)),
+					LOOPBACK_TEXT + ":" + socket.getLocalPort(), "security.advice.denial.reason.no.rule.network");
+			allow(new String[] { LOOPBACK_TEXT, LOOPBACK_TEXT }, new int[] { socket.getLocalPort(), channelPort });
+			assertThatCode(receive(socket, packet)).doesNotThrowAnyException();
+			assertThatCode(receive(channel)).doesNotThrowAnyException();
+		}
+	}
+
+	/**
+	 * After a permitted send, the answer may be received, unless the policy allows
+	 * only sending there.
+	 *
+	 * @throws IOException if the socket cannot be opened
+	 */
+	@Test
+	void theAnswerToAPermittedSendMayBeReceived() throws IOException {
+		DatagramPacket packet = new DatagramPacket(new byte[1], 1, LOOPBACK, 12345);
+		try (DatagramSocket socket = new DatagramSocket(new InetSocketAddress(LOOPBACK, 0));
+				DatagramSocket other = new DatagramSocket(new InetSocketAddress(LOOPBACK, 0))) {
+			allow(new String[] { LOOPBACK_TEXT }, new int[] { 12345 });
+			assertThatCode(
+					call("send", DatagramSocket.class, "send", new Class<?>[] { DatagramPacket.class }, socket, packet))
+							.doesNotThrowAnyException();
+			assertThatCode(receive(socket, new DatagramPacket(new byte[1], 1))).doesNotThrowAnyException();
+			set("hostsAllowedToBeReceivedFrom", new String[0]);
+			set("portsAllowedToBeReceivedFrom", new int[0]);
+			assertThatThrownBy(receive(socket, packet)).isInstanceOf(SecurityException.class);
+			assertThatCode(
+					call("send", DatagramSocket.class, "send", new Class<?>[] { DatagramPacket.class }, other, packet))
+							.doesNotThrowAnyException();
+			allow(new String[] { ALLOWED_ADDRESS }, new int[] { 443 });
+			assertThatThrownBy(receive(other, packet)).isInstanceOf(SecurityException.class);
+		}
+	}
+
+	/**
+	 * Enters the check for receiving a datagram.
+	 *
+	 * @param end    the socket or channel
+	 * @param packet the packet handed over, if any
+	 * @return the call, to run inside an assertion
+	 */
+	private ThrowingCallable receive(Object end, Object... packet) {
+		return packet.length == 0
+				? call("receive", DatagramChannel.class, "receive", new Class<?>[] { ByteBuffer.class }, end,
+						ByteBuffer.allocate(1))
+				: call("receive", DatagramSocket.class, "receive", new Class<?>[] { DatagramPacket.class }, end,
+						packet);
+	}
+
+	/**
+	 * Looking up a host asks a name service about it, so only a host the policy
+	 * names for any action may be looked up. A complete address and the own host
+	 * need no question. A refusal shows no port, as a lookup has none.
+	 */
+	@Test
+	void onlyAHostNamedInThePolicyIsLookedUp() {
+		allow(new String[0], new int[0]);
+		set("hostsAllowedToBeSentTo", new String[] { "good.example.org" });
+		set("portsAllowedToBeSentTo", new int[] { 80 });
+		Class<?>[] text = { String.class };
+		Class<?>[] endpoint = { String.class, int.class };
+		assertThatCode(call("connect", InetAddress.class, "getByName", text, null, "good.example.org"))
+				.doesNotThrowAnyException();
+		assertThatCode(call("connect", InetAddress.class, "getByName", text, null, ALLOWED_ADDRESS))
+				.doesNotThrowAnyException();
+		assertThatCode(call("connect", InetAddress.class, "getAllByName", text, null, "localhost"))
+				.doesNotThrowAnyException();
+		assertThatCode(call("connect", InetSocketAddress.class, "<init>", endpoint, null, "good.example.org", 443))
+				.doesNotThrowAnyException();
+		for (String lookup : new String[] { "getByName", "getAllByName" }) {
+			assertRefused(call("connect", InetAddress.class, lookup, text, null, "evil.example.org"),
+					"evil.example.org", NOT_ALLOWED);
+		}
+		assertRefused(call("connect", InetSocketAddress.class, "<init>", endpoint, null, "evil.example.org", 80),
+				"evil.example.org", NOT_ALLOWED);
+		assertThatThrownBy(call("connect", InetAddress.class, "getByName", text, null, "evil.example.org"))
+				.hasMessageNotContaining(":-1");
+		assertThatThrownBy(call("connect", InetAddress.class, "getLocalHost", NO_TYPES, null))
+				.isInstanceOf(SecurityException.class);
+	}
+
+	/**
+	 * Asking whose address it is, or whether it answers, is judged by the address.
+	 * An address that carries its name already asks nobody for it, but it does for
+	 * the canonical name.
+	 *
+	 * @throws UnknownHostException never, as no name is looked up
+	 */
+	@Test
+	void anAddressIsAskedAboutOnlyIfAllowed() throws UnknownHostException {
+		InetAddress other = address(new byte[] { (byte) 192, 0, 2, 7 });
+		InetAddress allowed = address(new byte[] { (byte) 192, 0, 2, 1 });
+		InetAddress named = InetAddress.getByAddress("evil.example.org", new byte[] { (byte) 192, 0, 2, 7 });
+		allow(new String[] { ALLOWED_ADDRESS }, new int[] { 443 });
+		for (String question : new String[] { "getHostName", "getCanonicalHostName", "isReachable" }) {
+			assertThatThrownBy(call("connect", InetAddress.class, question, NO_TYPES, other))
+					.isInstanceOf(SecurityException.class).hasMessageContaining(other.getHostAddress());
+			assertThatCode(call("connect", InetAddress.class, question, NO_TYPES, allowed)).doesNotThrowAnyException();
+		}
+		assertThatThrownBy(
+				call("connect", InetSocketAddress.class, "getHostName", NO_TYPES, new InetSocketAddress(other, 80)))
+						.isInstanceOf(SecurityException.class);
+		assertThatCode(call("connect", InetAddress.class, "getHostName", NO_TYPES, named)).doesNotThrowAnyException();
+		assertThatThrownBy(call("connect", InetAddress.class, "getCanonicalHostName", NO_TYPES, named))
+				.isInstanceOf(SecurityException.class);
+	}
+
+	/**
+	 * A channel and the socket it hands out are one socket, so the answer to a
+	 * permitted send through one may be received through the other. Another socket
+	 * may not receive it.
+	 *
+	 * @throws IOException if a channel cannot be opened
+	 */
+	@Test
+	void aChannelAndItsSocketShareTheAnswer() throws IOException {
+		InetSocketAddress peer = new InetSocketAddress(LOOPBACK, 12345);
+		DatagramPacket packet = new DatagramPacket(new byte[1], 1, LOOPBACK, 12345);
+		InetSocketAddress anyPort = new InetSocketAddress(LOOPBACK, 0);
+		try (DatagramChannel first = DatagramChannel.open().bind(anyPort);
+				DatagramChannel second = DatagramChannel.open().bind(anyPort);
+				DatagramChannel silent = DatagramChannel.open().bind(anyPort)) {
+			allow(new String[] { LOOPBACK_TEXT }, new int[] { 12345 });
+			assertThatCode(call("send", DatagramChannel.class, "send",
+					new Class<?>[] { ByteBuffer.class, SocketAddress.class }, first, ByteBuffer.allocate(1), peer))
+							.doesNotThrowAnyException();
+			assertThatCode(receive(first.socket(), packet)).doesNotThrowAnyException();
+			assertThatCode(call("send", DatagramSocket.class, "send", new Class<?>[] { DatagramPacket.class },
+					second.socket(), packet)).doesNotThrowAnyException();
+			assertThatCode(receive(second)).doesNotThrowAnyException();
+			assertThatThrownBy(receive(silent)).isInstanceOf(SecurityException.class);
+			assertThatThrownBy(receive(silent.socket(), packet)).isInstanceOf(SecurityException.class);
 		}
 	}
 }

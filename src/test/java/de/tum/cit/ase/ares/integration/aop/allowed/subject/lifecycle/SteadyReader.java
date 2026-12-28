@@ -51,10 +51,15 @@ public final class SteadyReader extends Thread {
 		return outcome;
 	}
 
-	/** Reads at least once and until it is stopped or a read does not work. */
+	/**
+	 * Reads until it is stopped or a read does not work. The last read always
+	 * starts after the stop, also on a busy computer.
+	 */
 	@Override
 	public void run() {
+		boolean lastRead;
 		do {
+			lastRead = stopped;
 			try {
 				Files.readAllBytes(TRUSTED_FILE);
 				outcome = "read";
@@ -63,6 +68,6 @@ public final class SteadyReader extends Thread {
 			} catch (IOException failure) {
 				outcome = "failed: " + failure;
 			}
-		} while (!stopped && "read".equals(outcome));
+		} while (!lastRead && "read".equals(outcome));
 	}
 }

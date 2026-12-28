@@ -191,6 +191,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 			java.lang.ProcessBuilder.start() | None r = new ProcessBuilder("ls")::start;
 			java.net.Socket.<init>(java.lang.String, int) | Two<String, Integer> r = Socket::new;
 			java.net.ServerSocket.<init>(int) | One<Integer> r = ServerSocket::new;
+			java.net.InetSocketAddress.<init>(java.lang.String, int) | Two<String, Integer> r = InetSocketAddress::new;
 			java.net.ServerSocket.bind(java.net.SocketAddress) | Do<SocketAddress> r = new ServerSocket()::bind;
 			java.nio.channels.NetworkChannel.bind(java.net.SocketAddress) | Do<SocketAddress> r = ServerSocketChannel.open()::bind;
 			java.nio.channels.NetworkChannel.bind(java.net.SocketAddress) | Two<NetworkChannel, SocketAddress> r = NetworkChannel::bind;
@@ -199,7 +200,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 			java.lang.Thread.start() | List.of(thread).forEach(Thread::start);
 			java.lang.Thread.start() | Runnable r = (Runnable & Serializable) thread::start;
 			java.util.concurrent.Executor.execute(java.lang.Runnable) | Do<Runnable> r = ((Executor) pool)::execute;
-			java.util.concurrent.ExecutorCompletionService.submit(java.util.concurrent.Callable) | One<Callable<String>> r = new ExecutorCompletionService<String>(pool)::submit;
+			java.util.concurrent.CompletionService.submit(java.util.concurrent.Callable) | One<Callable<String>> r = new ExecutorCompletionService<String>(pool)::submit;
 			java.util.Collection.parallelStream() | One<Collection<String>> r = Collection::parallelStream;
 			""")
 	void aReferenceToACheckedMethodIsRefused(String reached, String statement) throws IOException {
@@ -227,7 +228,7 @@ class JavaAspectJUnobservableAccessCheckTest {
 			"One<String> r = StringReader::new;", "None r = StringWriter::new;", "None r = in::read;",
 			"One<OutputStream> r = PrintStream::new;", "Do<String> r = System.out::println;",
 			"One<String> r = URI::create;", "One<URI> r = URI::getHost;",
-			"Two<String, Integer> r = InetSocketAddress::new;", "None r = Socket::new;",
+			"Two<InetAddress, Integer> r = InetSocketAddress::new;", "None r = Socket::new;",
 			"Do<Socket> r = Socket::close;", "Two<SocketChannel, SocketAddress> r = SocketChannel::bind;",
 			"Runnable r = lock::notifyAll;", "One<String> r = String::length;",
 			"List.of(\"b\", \"a\").stream().map(String::toUpperCase).sorted(Comparator.naturalOrder()).forEach(System.out::println);" })

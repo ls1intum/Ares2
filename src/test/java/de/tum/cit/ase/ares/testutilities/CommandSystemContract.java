@@ -726,11 +726,14 @@ public abstract class CommandSystemContract {
 		assertThat((Boolean) commandHelper("argumentsMatch", types, null, new String[] { "a" })).isFalse();
 		assertThat((Boolean) commandHelper("argumentsMatch", types, new String[] { "a" }, null)).isFalse();
 		assertThat((Boolean) commandHelper("argumentsMatch", types, new String[] { "x.txt" },
-				new String[] { "/tmp/x.txt" })).isTrue();
-		assertThat((Boolean) commandHelper("argumentsMatch", types, new String[] { "x.txt" },
-				new String[] { "C:\\tmp\\x.txt" })).isTrue();
-		assertThat((Boolean) commandHelper("argumentsMatch", types, new String[] { "x.txt" },
-				new String[] { "/tmp/yx.txt" })).isFalse();
+				new String[] { Path.of("x.txt").toAbsolutePath().toString() })).isTrue();
+		for (String elsewhere : List.of("/tmp/x.txt", "C:\\tmp\\x.txt", "/tmp/yx.txt", "other/x.txt", "sub/../x.txt",
+				Path.of("other", "x.txt").toAbsolutePath().toString(), "\0x.txt")) {
+			assertThat((Boolean) commandHelper("argumentsMatch", types, new String[] { "x.txt" },
+					new String[] { elsewhere })).as(elsewhere).isFalse();
+		}
+		assertThat((Boolean) commandHelper("argumentsMatch", types, new String[] { "\0" }, new String[] { "x.txt" }))
+				.isFalse();
 		assertThat((Boolean) commandHelper("argumentsMatch", types, new String[] { "" }, new String[] { "/tmp/" }))
 				.isFalse();
 	}

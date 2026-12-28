@@ -319,6 +319,8 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
                     call(* java.nio.file.Files+.readAllLines(..)) ||
                     call(* java.nio.file.Files+.readString(..)) ||
                     call(* java.nio.file.spi.FileSystemProvider+.newDirectoryStream(..)) ||
+                    // Watching a folder reports the names of its entries.
+                    call(* java.nio.file.Watchable+.register(..)) ||
                     call(* javax.imageio.ImageIO+.createImageInputStream(..)) ||
                     call(* javax.imageio.ImageIO+.getImageReaders(..)) ||
                     call(* javax.imageio.ImageIO+.read(..)) ||
@@ -475,7 +477,9 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
 
     pointcut fileSystemsReadMethods():
             (call(* java.nio.file.FileSystems.newFileSystem(java.nio.file.Path, ..)) ||
-                    call(* java.nio.file.spi.FileSystemProvider+.newFileSystem(java.nio.file.Path, ..)));
+                    call(* java.nio.file.FileSystems.newFileSystem(java.net.URI, ..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.newFileSystem(java.nio.file.Path, ..)) ||
+                    call(* java.nio.file.spi.FileSystemProvider+.newFileSystem(java.net.URI, ..)));
 
     pointcut defaultFileSystemExecuteMethods(): if(false);
 

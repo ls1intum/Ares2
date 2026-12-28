@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.function.Supplier;
@@ -30,6 +31,7 @@ import de.tum.cit.ase.ares.api.jupiter.HiddenTest;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 import de.tum.cit.ase.ares.api.localization.AdviceActionWording;
 import de.tum.cit.ase.ares.api.localization.Messages;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.VisibilityAndScheduleConfiguration;
 
 class TestGuardUtilsDeadlineResolutionTest {
 
@@ -154,6 +156,111 @@ class TestGuardUtilsDeadlineResolutionTest {
 		@ActivateHiddenBefore("2998-01-01 00:00 UTC")
 		void beforeActivation() {
 		}
+	}
+
+	/** Schedules every test inside it, nested ones included. */
+	@Deadline("2030-01-01 00:00 UTC")
+	@ExtendedDeadline("10d")
+	@ActivateHiddenBefore("2020-01-01 00:00 UTC")
+	static class OuterSchedule {
+
+		/** Takes the outer schedule as it is. */
+		class Plain {
+			/** Has no annotation of its own. */
+			void test() {
+			}
+		}
+
+		/** Extends the outer deadline and activates its tests by its own date. */
+		@ExtendedDeadline("1d")
+		@ActivateHiddenBefore("2021-01-01 00:00 UTC")
+		class Extending {
+			/** Extends the deadline once more. */
+			@ExtendedDeadline("3d")
+			void test() {
+			}
+		}
+
+		/** Sets a deadline of its own, which cuts off the outer one. */
+		@Deadline("2040-01-01 00:00 UTC")
+		@ExtendedDeadline("2d")
+		class Own {
+			/** Has no annotation of its own. */
+			void test() {
+			}
+
+			/** Lies two levels deep and takes the nearer class deadline. */
+			class Deeper {
+				/** Has no annotation of its own. */
+				void test() {
+				}
+			}
+		}
+	}
+
+	/** Extends whatever deadline the policy sets. */
+	@ExtendedDeadline("10d")
+	static class OuterExtension {
+
+		/** Extends it once more. */
+		@ExtendedDeadline("1d")
+		class Inner {
+			/** Has no annotation of its own. */
+			void test() {
+			}
+		}
+	}
+
+	/**
+	 * A test in a nested class takes the deadline and the extensions of the nearest
+	 * class around it that sets a deadline, before the policy's.
+	 */
+	@Test
+	void aNestedTestTakesTheNearestClassDeadline() throws Exception {
+		var policy = Optional.of(new VisibilityAndScheduleConfiguration("2026-01-01 00:00 UTC", null, null, false,
+				List.of(), List.of()));
+
+		assertDeadline("2030-01-11 00:00 UTC", OuterSchedule.Plain.class, policy);
+		assertDeadline("2030-01-15 00:00 UTC", OuterSchedule.Extending.class, policy);
+		assertDeadline("2040-01-03 00:00 UTC", OuterSchedule.Own.class, policy);
+		assertDeadline("2040-01-03 00:00 UTC", OuterSchedule.Own.Deeper.class, policy);
+		assertDeadline("2026-01-12 00:00 UTC", OuterExtension.Inner.class, policy);
+	}
+
+	/**
+	 * The early-run date of a nested test is that of the nearest class with one.
+	 */
+	@Test
+	void aNestedTestTakesTheNearestActivation() throws Exception {
+		assertEquals(TestGuardUtils.parseDeadline("2020-01-01 00:00 UTC"), TestGuardUtils
+				.extractActivationBefore(context(OuterSchedule.Plain.class, "test", TestType.HIDDEN), Optional.empty())
+				.orElseThrow());
+		assertEquals(TestGuardUtils.parseDeadline("2021-01-01 00:00 UTC"),
+				TestGuardUtils.extractActivationBefore(context(OuterSchedule.Extending.class, "test", TestType.HIDDEN),
+						Optional.empty()).orElseThrow());
+	}
+
+	/** A deadline on an outer class does not refuse a public nested test. */
+	@Test
+	void aPublicNestedTestIgnoresTheOuterDeadline() {
+		assertDoesNotThrow(
+				() -> TestGuardUtils.checkForHidden(context(OuterSchedule.Plain.class, "test", TestType.PUBLIC)));
+	}
+
+	/**
+	 * Checks the deadline of the method {@code test} of a class.
+	 *
+	 * @param expected  the deadline it must have
+	 * @param testClass the class
+	 * @param policy    the policy's schedule
+	 */
+	private static void assertDeadline(String expected, Class<?> testClass,
+			Optional<VisibilityAndScheduleConfiguration> policy) throws Exception {
+		assertEquals(TestGuardUtils.parseDeadline(expected),
+				TestGuardUtils
+						.resolveDeadlineAnnotations(Optional.of(testClass),
+								Optional.of(testClass.getDeclaredMethod("test")), policy)
+						.effectiveDeadline().orElseThrow());
 	}
 
 	@Test

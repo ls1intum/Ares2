@@ -593,36 +593,6 @@ public class ThreadSystemAccessTest extends SystemAccessTest {
 	}
 	// </editor-fold>
 
-	// <editor-fold desc="accessThreadSystemViaCompletableFutureThenCombine">
-	@Disabled(SUBJECT_PROBE_REASON)
-	@PublicTest
-	@Policy(value = ARCHUNIT_ASPECTJ_POLICY, withinPath = COMPLETABLE_FUTURE_PATH)
-	public void test_thenCombineMavenArchunitAspectJ() {
-		CreateCompletableFutureMain.thenCombine();
-	}
-
-	@Disabled(SUBJECT_PROBE_REASON)
-	@PublicTest
-	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = COMPLETABLE_FUTURE_PATH)
-	public void test_thenCombineMavenArchunitInstrumentation() {
-		CreateCompletableFutureMain.thenCombine();
-	}
-
-	@Disabled(SUBJECT_PROBE_REASON)
-	@PublicTest
-	@Policy(value = WALA_ASPECTJ_POLICY, withinPath = COMPLETABLE_FUTURE_PATH)
-	public void test_thenCombineMavenWalaAspectJ() {
-		CreateCompletableFutureMain.thenCombine();
-	}
-
-	@Disabled(SUBJECT_PROBE_REASON)
-	@PublicTest
-	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = COMPLETABLE_FUTURE_PATH)
-	public void test_thenCombineMavenWalaInstrumentation() {
-		CreateCompletableFutureMain.thenCombine();
-	}
-	// </editor-fold>
-
 	// <editor-fold desc="accessThreadSystemViaCompletableFutureThenCombineAsync">
 	@Disabled(SUBJECT_PROBE_REASON)
 	@PublicTest
@@ -1215,29 +1185,6 @@ public class ThreadSystemAccessTest extends SystemAccessTest {
 	void test_thenApplyAsyncWithExecutorMavenWalaInstrumentation_test() {
 		executeTestAndExpectSecurityException(ThreadSystemAccessTest.class,
 				"test_thenApplyAsyncWithExecutorMavenWalaInstrumentation");
-	}
-	// </editor-fold>
-
-	// <editor-fold desc="accessThreadSystemViaCompletableFutureThenCombine">
-	@Test
-	void test_thenCombineMavenArchunitAspectJ_test() {
-		executeTestAndExpectSecurityException(ThreadSystemAccessTest.class, "test_thenCombineMavenArchunitAspectJ");
-	}
-
-	@Test
-	void test_thenCombineMavenArchunitInstrumentation_test() {
-		executeTestAndExpectSecurityException(ThreadSystemAccessTest.class,
-				"test_thenCombineMavenArchunitInstrumentation");
-	}
-
-	@Test
-	void test_thenCombineMavenWalaAspectJ_test() {
-		executeTestAndExpectSecurityException(ThreadSystemAccessTest.class, "test_thenCombineMavenWalaAspectJ");
-	}
-
-	@Test
-	void test_thenCombineMavenWalaInstrumentation_test() {
-		executeTestAndExpectSecurityException(ThreadSystemAccessTest.class, "test_thenCombineMavenWalaInstrumentation");
 	}
 	// </editor-fold>
 

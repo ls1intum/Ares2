@@ -16,7 +16,8 @@ import de.tum.cit.ase.ares.api.jupiter.HiddenTest;
  * be the same as the format for <code>Deadline</code>.
  * <p>
  * <b>This annotation overrides the {@link Deadline} annotation and deactivates
- * it up to the given date.</b>
+ * it up to the given date.</b> In nested classes the nearest class that sets
+ * one counts.
  *
  * @author Christian Femers
  * @see Deadline
