@@ -142,6 +142,36 @@ class PrecompileStaticDenialTest {
 	}
 
 	/**
+	 * The generated class-loading test of each engine passes an exercise that holds
+	 * one interface without any code, and refuses the same interface once a method
+	 * with a body loads a class by its name.
+	 *
+	 * @param analysis the engine, {@code ARCHUNIT} or {@code WALA}
+	 * @param testCase the generated test class
+	 * @param tempDir  the temporary directory
+	 * @throws Exception if a run fails to start
+	 */
+	@ParameterizedTest
+	@CsvSource({ "ARCHUNIT,architecture.java.archunit.JavaArchunitTestCase",
+			"WALA,architecture.java.wala.JavaWalaTestCase" })
+	void generatedTestJudgesAnInterfaceByItsCode(String analysis, String testCase, @TempDir Path tempDir)
+			throws Exception {
+		String exercise = PrecompileTypeAnnotationImportTest.EXERCISE_PACKAGE;
+		String source = "package " + exercise + "; public interface Main { int area(); %s }";
+		String empty = runExercise(analysis, testCase, tempDir.resolve("empty"),
+				Map.of(exercise + ".Main", String.format(source, "")), false, CLASS_LOADING_METHOD);
+		String loading = runExercise(analysis, testCase, tempDir.resolve("loading"),
+				Map.of(exercise + ".Main", String.format(source,
+						"default Class<?> load() throws Exception { return Class.forName(\"java.lang.String\"); }")),
+				false, CLASS_LOADING_METHOD);
+
+		assertTrue(empty.startsWith("0\n"), empty);
+		assertTrue(lineOf(empty, CLASS_LOADING_METHOD).equals(CLASS_LOADING_METHOD + " PASSED"), empty);
+		assertTrue(loading.startsWith("3\n"), loading);
+		assertRefused(loading, CLASS_LOADING_METHOD, "Main", "Class.forName");
+	}
+
+	/**
 	 * Generates an exercise whose student class widens a memory segment made for an
 	 * address, as a chained call, and runs the generated native-code test. The
 	 * foreign-memory API exists from Java 22 on; on older JDKs the class it names

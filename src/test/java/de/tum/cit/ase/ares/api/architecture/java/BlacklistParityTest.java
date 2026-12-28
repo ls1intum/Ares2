@@ -136,6 +136,8 @@ class BlacklistParityTest {
 	 * any permission allows them, so no list may name them.
 	 */
 	private static final List<String> HARMLESS_CALLS = List.of("java.lang.Class.getClassLoader()",
+			"java.lang.Class.getResource(java.lang.String)", "java.lang.System.getLogger(java.lang.String)",
+			"java.awt.Container.paint(java.awt.Graphics)", "java.awt.Container.print(java.awt.Graphics)",
 			"java.io.BufferedInputStream.<init>(java.io.InputStream)",
 			"java.io.BufferedOutputStream.<init>(java.io.OutputStream)",
 			"java.io.BufferedWriter.<init>(java.io.Writer)", "java.io.BufferedWriter.<init>(java.io.Writer, int)",
@@ -221,6 +223,13 @@ class BlacklistParityTest {
 					"java.lang.ClassLoader.setPackageAssertionStatus(java.lang.String, boolean)",
 					"java.net.URLClassLoader.<init>(java.net.URL[])",
 					"java.net.URLClassLoader.newInstance(java.net.URL[])",
+					"java.sql.DriverManager.deregisterDriver(java.sql.Driver)", "java.sql.DriverManager.drivers()",
+					"java.sql.DriverManager.getConnection(java.lang.String)",
+					"java.sql.DriverManager.getConnection(java.lang.String, java.lang.String, java.lang.String)",
+					"java.sql.DriverManager.getConnection(java.lang.String, java.util.Properties)",
+					"java.sql.DriverManager.getDriver(java.lang.String)", "java.sql.DriverManager.getDrivers()",
+					"java.util.ResourceBundle.clearCache()", "java.util.ResourceBundle.getBundle(java.lang.String)",
+					"java.util.ResourceBundle.getBundle(java.lang.String, java.util.Locale, java.lang.ClassLoader)",
 					"java.util.ServiceLoader.load(java.lang.Class)",
 					"java.util.ServiceLoader.loadInstalled(java.lang.Class)",
 					"javax.script.ScriptEngineManager.<init>()",
@@ -255,13 +264,19 @@ class BlacklistParityTest {
 					"javax.xml.parsers.SAXParser.parse(org.xml.sax.InputSource, org.xml.sax.HandlerBase)",
 					"javax.xml.parsers.SAXParser.parse(org.xml.sax.InputSource, org.xml.sax.helpers.DefaultHandler)",
 					"org.xml.sax.XMLReader.parse(org.xml.sax.InputSource)"),
-			FileHandlerConstants.ARCHUNIT_NETWORK_METHODS,
+			FileHandlerConstants.ARCHUNIT_JVM_TERMINATION_METHODS,
+			List.of("javax.swing.JFrame.setDefaultCloseOperation(int)"), FileHandlerConstants.ARCHUNIT_NETWORK_METHODS,
 			List.of("java.net.Inet4Address.getCanonicalHostName()", "java.net.Inet4Address.getHostName()",
 					"java.net.Inet4Address.isReachable(int)",
 					"java.net.Inet4Address.isReachable(java.net.NetworkInterface, int, int)",
 					"java.net.Inet6Address.getCanonicalHostName()", "java.net.Inet6Address.getHostName()",
 					"java.net.Inet6Address.isReachable(int)",
 					"java.net.Inet6Address.isReachable(java.net.NetworkInterface, int, int)"),
+			FileHandlerConstants.ARCHUNIT_REFLECTION_METHODS,
+			List.of("java.lang.Class.getResourceAsStream(java.lang.String)",
+					"java.lang.System.getLogger(java.lang.String, java.util.ResourceBundle)",
+					"java.lang.reflect.Array.get(java.lang.Object, int)",
+					"java.lang.reflect.Array.set(java.lang.Object, int, java.lang.Object)"),
 			FileHandlerConstants.ARCHUNIT_THREAD_MANIPULATION_METHODS,
 			List.of("java.lang.Thread$Builder", "java.lang.Thread.ofPlatform()", "java.lang.Thread.ofVirtual()",
 					"java.lang.Thread.resume()", "java.lang.Thread.stop()", "java.lang.Thread.suspend()"));
@@ -305,6 +320,8 @@ class BlacklistParityTest {
 			if (!pair.get(0).equals(FileHandlerConstants.ARCHUNIT_CLASSLOADER_METHODS)) {
 				assertThat(ForbiddenMethodMatcher.effectiveMethods(pair.get(0))).as("%s", pair.get(0).getFileName())
 						.noneMatch(policyEntry -> policyEntry.startsWith("java.net.URLClassLoader")
+								|| policyEntry.startsWith("java.sql.DriverManager")
+								|| policyEntry.startsWith("java.util.ResourceBundle.")
 								|| policyEntry.startsWith("java.util.ServiceLoader")
 								|| policyEntry.startsWith("javax.script.ScriptEngineManager"));
 			}

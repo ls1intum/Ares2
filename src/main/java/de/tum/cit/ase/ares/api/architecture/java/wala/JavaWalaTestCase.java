@@ -26,6 +26,7 @@ import javax.annotation.Nullable;
 import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaModifier;
 
 import de.tum.cit.ase.ares.api.architecture.java.FileHandlerConstants;
 import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase;
@@ -881,6 +882,20 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 	}
 
 	/**
+	 * Tells whether classes were found but none of them holds any code, as with
+	 * interfaces that only declare methods. They can call nothing, and WALA finds
+	 * no entry point in them. No class at all is not meant: the scope may then be
+	 * wrong.
+	 *
+	 * @param classes the analysed classes
+	 * @return whether there are classes, all without code
+	 */
+	private static boolean declaresOnly(@Nonnull JavaClasses classes) {
+		return !classes.isEmpty() && classes.stream().flatMap(javaClass -> javaClass.getCodeUnits().stream())
+				.allMatch(codeUnit -> codeUnit.getModifiers().contains(JavaModifier.ABSTRACT));
+	}
+
+	/**
 	 * Builds the call graph a rule needs, or returns {@code null} for the rules
 	 * that work on the classes alone or hand over to ArchUnit. It runs before any
 	 * outcome is captured, so a graph that cannot be built fails this run and is
@@ -891,13 +906,22 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 	 */
 	@Nullable
 	private CallGraph callGraphFor(@Nonnull JavaArchitectureTestCaseSupported supported) {
-		boolean needsCallGraph = !(supported == JavaArchitectureTestCaseSupported.PACKAGE_IMPORT
+		return needsCallGraph(supported) ? callGraphSupplier.get() : null;
+	}
+
+	/**
+	 * Tells whether a rule follows calls through WALA's call graph.
+	 *
+	 * @param supported the rule
+	 * @return whether it needs the call graph
+	 */
+	private static boolean needsCallGraph(@Nonnull JavaArchitectureTestCaseSupported supported) {
+		return !(supported == JavaArchitectureTestCaseSupported.PACKAGE_IMPORT
 				|| supported == JavaArchitectureTestCaseSupported.NATIVE_CODE
 				|| supported == JavaArchitectureTestCaseSupported.AGENT_ATTACH
 				|| supported == JavaArchitectureTestCaseSupported.ENVIRONMENT_ACCESS
 				|| supported == JavaArchitectureTestCaseSupported.MODULE_SYSTEM
 				|| supported == JavaArchitectureTestCaseSupported.JNDI_INJECTION);
-		return needsCallGraph ? callGraphSupplier.get() : null;
 	}
 
 	/**
@@ -938,11 +962,15 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 
 	/**
 	 * Run the WALA rule for this case and translate the AssertionError outcome (if
-	 * any) into a {@link SecurityException} so it can be cached uniformly.
+	 * any) into a {@link SecurityException} so it can be cached uniformly. A rule
+	 * that follows calls passes classes without any code.
 	 */
 	@Nonnull
 	private Optional<SecurityException> runRuleAndCapture(@Nonnull String architectureMode, @Nonnull String aopMode) {
 		JavaArchitectureTestCaseSupported supported = (JavaArchitectureTestCaseSupported) this.architectureTestCaseSupported;
+		if (needsCallGraph(supported) && declaresOnly(javaClasses)) {
+			return Optional.empty();
+		}
 		CallGraph cg = callGraphFor(supported);
 		try {
 			Set<ClassPermission> exemptClasses = getAllowedClasses();

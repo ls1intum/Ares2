@@ -58,13 +58,13 @@ abstract class AresSourceRootArguments implements CommandLineArgumentProvider {
         found
     }
 
-    /** Whether a folder holds a class file anywhere below it. */
+    /** Whether a folder holds a class file, in either letter case, anywhere below it. */
     static boolean holdsClassFiles(File folder) {
         if (!folder.isDirectory()) {
             return false
         }
         def any = false
-        folder.eachFileRecurse { if (it.isFile() && it.name.endsWith('.class')) any = true }
+        folder.eachFileRecurse { if (it.isFile() && it.name.toLowerCase(Locale.ROOT).endsWith('.class')) any = true }
         any
     }
 

@@ -78,15 +78,15 @@ These have no policy field. There is no syntax for permitting them, narrowly or 
 
 | Category | What it covers |
 | --- | --- |
-| Reflection | `java.lang.reflect.*`, `java.lang.invoke.*`, `java.lang.constant.*`, `Method.invoke`, `Field.set`, `Proxy`, `setAccessible` |
+| Reflection | `java.lang.reflect.*`, `java.lang.invoke.*`, `java.lang.constant.*`, `Method.invoke`, `Field.set`, `Proxy`, `setAccessible`. Creating an array with `Array.newInstance` is allowed, because a generic collection needs it |
 | Native code | `System.loadLibrary`, `System.load`, `sun.misc.Unsafe`, and the foreign function entry points `Linker.nativeLinker`, `Linker.downcallHandle`, `Linker.upcallStub` and `SymbolLookup.libraryLookup`, and the raw memory access of `MemorySegment.reinterpret` and `AddressLayout.withTargetLayout` |
-| Class loading | `Class.forName` and dynamic loading through `ClassLoader` and its subclasses |
-| Java Virtual Machine (JVM) termination | `System.exit`, `Runtime.exit`, `Runtime.halt` |
+| Class loading | `Class.forName` and dynamic loading through `ClassLoader` and its subclasses, and what loads a class by its name for the caller: `ResourceBundle.getBundle`, `ServiceLoader`, `ScriptEngineManager` and `DriverManager` |
+| Java Virtual Machine (JVM) termination | `System.exit`, `Runtime.exit`, `Runtime.halt`, and `JFrame.setDefaultCloseOperation`, unless the call names `DO_NOTHING_ON_CLOSE`, `HIDE_ON_CLOSE` or `DISPOSE_ON_CLOSE` directly |
 | Agent attach | `Instrumentation` access, class redefinition, `VirtualMachine.attach` |
 | Module system | `implAddOpens`, `implAddExports`, `privateLookupIn` |
 | Serialisation | `ObjectInputStream` and `ObjectOutputStream` |
 | JNDI | Lookups through `InitialContext` and `InitialDirContext` |
-| Environment access | `System.getenv`, `System.getProperty` and `setProperty`, `ProcessHandle` metadata, `java.lang.management.*` |
+| Environment access | `System.getenv`, `System.getProperty` and `setProperty`, `System.setOut`, `setErr` and `setIn`, `ProcessBuilder.environment`, `ProcessHandle` metadata, `java.lang.management.*`. For a line break, `System.lineSeparator()` is allowed |
 
 ### Why these are not grantable
 
