@@ -18,7 +18,10 @@ import java.lang.reflect.Array;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Properties;
+import java.util.concurrent.CompletableFuture;
 import java.util.logging.ConsoleHandler;
+import java.util.logging.Level;
+import java.util.logging.LogRecord;
 import java.util.logging.Logger;
 
 /**
@@ -67,6 +70,30 @@ public final class StaticAllowedMain {
 				+ current.getName().isEmpty() + ":" + current.isInterrupted() + ":"
 				+ (current.getState() == Thread.State.RUNNABLE) + ":" + named + ":"
 				+ (StaticAllowedMain.class.getClassLoader() != null);
+	}
+
+	/**
+	 * Uses calls that start no thread and reach no other one: a value kept per
+	 * thread, a formatted line, a short wait on an object of its own, a log record
+	 * and the sum of two finished futures.
+	 *
+	 * @return a summary of what the calls returned
+	 * @throws InterruptedException if the wait is interrupted
+	 */
+	public static String useCallsWithoutThreads() throws InterruptedException {
+		ThreadLocal<String> value = new ThreadLocal<>();
+		value.set("kept");
+		String kept = value.get();
+		value.remove();
+		System.out.format("%s%n", kept);
+		Object lock = new Object();
+		synchronized (lock) {
+			lock.wait(1);
+		}
+		String logged = new LogRecord(Level.INFO, "logged").getMessage();
+		int sum = CompletableFuture.completedFuture(1).thenCombine(CompletableFuture.completedFuture(2), Integer::sum)
+				.join();
+		return kept + ":" + value.get() + ":" + logged + ":" + sum;
 	}
 
 	/**

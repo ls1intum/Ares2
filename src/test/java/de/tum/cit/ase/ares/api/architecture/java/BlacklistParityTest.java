@@ -209,9 +209,15 @@ class BlacklistParityTest {
 			"java.lang.Thread.getName()", "java.lang.Thread.getPriority()", "java.lang.Thread.getState()",
 			"java.lang.Thread.isAlive()", "java.lang.Thread.isDaemon()", "java.lang.Thread.isInterrupted()",
 			"java.lang.Thread.threadId()", "java.lang.Thread.toString()", "java.lang.Thread.currentThread()",
-			"java.lang.Thread.interrupted()", "java.net.BindException.<init>()",
-			"java.net.BindException.<init>(java.lang.String)", "java.net.ConnectException.<init>()",
-			"java.net.ConnectException.<init>(java.lang.String)",
+			"java.lang.Thread.interrupted()", "java.lang.ThreadLocal.get()", "java.lang.ThreadLocal.remove()",
+			"java.lang.ThreadLocal.set(java.lang.Object)",
+			"java.io.PrintStream.format(java.lang.String, java.lang.Object[])",
+			"java.io.PrintStream.format(java.util.Locale, java.lang.String, java.lang.Object[])",
+			"java.lang.Object.wait(long)",
+			"java.util.logging.LogRecord.<init>(java.util.logging.Level, java.lang.String)",
+			"java.util.concurrent.CompletableFuture.thenCombine(java.util.concurrent.CompletionStage, java.util.function.BiFunction)",
+			"java.net.BindException.<init>()", "java.net.BindException.<init>(java.lang.String)",
+			"java.net.ConnectException.<init>()", "java.net.ConnectException.<init>(java.lang.String)",
 			"java.net.HttpRetryException.<init>(java.lang.String, int)",
 			"java.net.HttpRetryException.<init>(java.lang.String, int, java.lang.String)",
 			"java.net.HttpRetryException.getLocation()", "java.net.HttpRetryException.responseCode()",
@@ -311,7 +317,9 @@ class BlacklistParityTest {
 					"java.lang.reflect.Array.set(java.lang.Object, int, java.lang.Object)"),
 			FileHandlerConstants.ARCHUNIT_THREAD_MANIPULATION_METHODS,
 			List.of("java.lang.Thread$Builder", "java.lang.Thread.ofPlatform()", "java.lang.Thread.ofVirtual()",
-					"java.lang.Thread.resume()", "java.lang.Thread.stop()", "java.lang.Thread.suspend()"));
+					"java.lang.Thread.resume()", "java.lang.Thread.stop()", "java.lang.Thread.suspend()",
+					"java.lang.Thread.join(long)", "java.lang.Thread.sleep(long)",
+					"java.util.concurrent.CompletableFuture.thenCombineAsync(java.util.concurrent.CompletionStage, java.util.function.BiFunction)"));
 
 	/**
 	 * No list of either engine forbids a harmless call.

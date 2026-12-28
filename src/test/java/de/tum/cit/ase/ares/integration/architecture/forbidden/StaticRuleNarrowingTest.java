@@ -1,6 +1,5 @@
 package de.tum.cit.ase.ares.integration.architecture.forbidden;
 
-import java.io.IOException;
 import java.net.URL;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -27,15 +26,13 @@ import de.tum.cit.ase.ares.integration.aop.forbidden.subject.staticNarrowing.xml
 
 /**
  * Checks the static rules under a policy without file and thread allowances:
- * stream wrappers over memory, thread getters and loggers pass, and so does a
- * parallel sort, which Ares refuses only when it runs. A panel that paints
- * itself and a window that disposes of itself pass too. In contrast, a file
- * opened under a wrapper, renaming a thread, switching assertions, a new
- * {@code System.out}, a thread started while painting and a window that ends
- * the program are refused with the rule and the call named. Reading a
- * class-path resource through a class or a class loader is refused even where a
- * read rule names the resource, since Ares cannot tell which file that read
- * opens.
+ * calls that start no thread pass, such as stream wrappers over memory, thread
+ * getters and a panel that paints itself, and so does a parallel sort, which
+ * Ares refuses only when it runs. In contrast, a file opened under a wrapper,
+ * renaming a thread, a new {@code System.out} or a window that ends the program
+ * is refused with the rule and the call named. Reading a class-path resource is
+ * refused even where a read rule names it, since Ares cannot tell which file
+ * that read opens.
  */
 class StaticRuleNarrowingTest extends SystemAccessTest {
 
@@ -198,12 +195,13 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	 * Stream wrappers over memory, thread getters and a named logger pass the
 	 * static rules in ArchunitAspectJ.
 	 *
-	 * @throws IOException never, the streams are in memory
+	 * @throws Exception if a stream fails or a wait is interrupted
 	 */
 	@PublicTest
 	@Policy(value = POLICY_ARCHUNITASPECTJ, withinPath = PATH_ALLOWED)
-	void test_wrappersAndGettersAllowedMavenArchunitAspectJ_test() throws IOException {
+	void test_wrappersAndGettersAllowedMavenArchunitAspectJ_test() throws Exception {
 		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:true", StaticAllowedMain.useWrappers());
+		Assertions.assertEquals("kept:null:logged:3", StaticAllowedMain.useCallsWithoutThreads());
 		assertParallelSortRefusedWhileRunning();
 	}
 
@@ -211,12 +209,13 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	 * Stream wrappers over memory, thread getters and a named logger pass the
 	 * static rules in ArchunitInstrumentation.
 	 *
-	 * @throws IOException never, the streams are in memory
+	 * @throws Exception if a stream fails or a wait is interrupted
 	 */
 	@PublicTest
 	@Policy(value = POLICY_ARCHUNITINSTRUMENTATION, withinPath = PATH_ALLOWED)
-	void test_wrappersAndGettersAllowedMavenArchunitInstrumentation_test() throws IOException {
+	void test_wrappersAndGettersAllowedMavenArchunitInstrumentation_test() throws Exception {
 		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:true", StaticAllowedMain.useWrappers());
+		Assertions.assertEquals("kept:null:logged:3", StaticAllowedMain.useCallsWithoutThreads());
 		assertParallelSortRefusedWhileRunning();
 	}
 
@@ -224,12 +223,13 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	 * Stream wrappers over memory, thread getters and a named logger pass the
 	 * static rules in WalaAspectJ.
 	 *
-	 * @throws IOException never, the streams are in memory
+	 * @throws Exception if a stream fails or a wait is interrupted
 	 */
 	@PublicTest
 	@Policy(value = POLICY_WALAASPECTJ, withinPath = PATH_ALLOWED)
-	void test_wrappersAndGettersAllowedMavenWalaAspectJ_test() throws IOException {
+	void test_wrappersAndGettersAllowedMavenWalaAspectJ_test() throws Exception {
 		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:true", StaticAllowedMain.useWrappers());
+		Assertions.assertEquals("kept:null:logged:3", StaticAllowedMain.useCallsWithoutThreads());
 		assertParallelSortRefusedWhileRunning();
 	}
 
@@ -237,12 +237,13 @@ class StaticRuleNarrowingTest extends SystemAccessTest {
 	 * Stream wrappers over memory, thread getters and a named logger pass the
 	 * static rules in WalaInstrumentation.
 	 *
-	 * @throws IOException never, the streams are in memory
+	 * @throws Exception if a stream fails or a wait is interrupted
 	 */
 	@PublicTest
 	@Policy(value = POLICY_WALAINSTRUMENTATION, withinPath = PATH_ALLOWED)
-	void test_wrappersAndGettersAllowedMavenWalaInstrumentation_test() throws IOException {
+	void test_wrappersAndGettersAllowedMavenWalaInstrumentation_test() throws Exception {
 		Assertions.assertEquals("97:2:97:120:value:false:false:true:97:true", StaticAllowedMain.useWrappers());
+		Assertions.assertEquals("kept:null:logged:3", StaticAllowedMain.useCallsWithoutThreads());
 		assertParallelSortRefusedWhileRunning();
 	}
 

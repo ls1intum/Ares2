@@ -39,7 +39,6 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
             call(* java.util.concurrent.CompletableFuture+.supplyAsync(..)) ||
             call(* java.util.concurrent.CompletableFuture+.thenApplyAsync(..)) ||
             call(* java.util.concurrent.CompletableFuture+.thenCombineAsync(..)) ||
-            call(* java.util.concurrent.CompletableFuture+.thenCombine(..)) ||
             call(* java.util.concurrent.ThreadFactory+.newThread(..)) ||
             call(* java.util.concurrent.Executors$DelegatedExecutorService+.submit(..)) ||
             call(* java.util.concurrent.Executors$DelegatedExecutorService+.invokeAll(..)) ||
