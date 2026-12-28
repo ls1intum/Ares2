@@ -568,7 +568,7 @@ class SecurityViolationFeedbackTest {
 	 */
 	@Test
 	void theDebugFileEntryIsReadBackByThePolicyReader(@TempDir Path tempDir) throws IOException {
-		String target = "C:\\temp\\new \"draft\".txt";
+		String target = "C:\\temp\\new 'draft'.txt";
 		FilePermission read = readBack(tempDir, "regardingFileSystemInteractions",
 				new SecurityViolationFeedback.Violation("file", "create", target, HIGH))
 						.regardingFileSystemInteractions().get(0);

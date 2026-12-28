@@ -5347,7 +5347,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 		for (Object variable : observed) {
 			@Nullable
 			String name = unreadableName(variable, true);
-			if (name != null && !isJdkMethodActingWithoutStudentCode(restrictedPackage, CLASS_PATH_LOOKUPS)) {
+			if (name != null && !isJdkMethodActingWithoutStudentCode(restrictedPackage, CLASS_PATH_LOOKUPS)
+					&& !isCheckedFileSystemViewAskingWithoutStudentCode()) {
 				refuseUnreadableName("inspect", name, inspectablePaths, fileSystemMethodToCheck, studentCalledMethod,
 						fullMethodSignature);
 			}
