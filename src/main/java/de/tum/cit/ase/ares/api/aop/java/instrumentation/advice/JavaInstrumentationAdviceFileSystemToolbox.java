@@ -1370,8 +1370,8 @@ public final class JavaInstrumentationAdviceFileSystemToolbox extends JavaInstru
 			return IgnoreValues.allExcept(0);
 		}
 		if ("write".equals(methodName) && instance instanceof java.nio.file.attribute.UserDefinedFileAttributeView
-				&& instance.getClass().getClassLoader() == null && parameters.length == 2
-				&& parameters[0] instanceof String && parameters[1] instanceof java.nio.ByteBuffer) {
+				&& instance.getClass().getClassLoader() == null && parameters.length > 1
+				&& parameters[0] instanceof String) {
 			return IgnoreValues.ALL;
 		}
 		return null;

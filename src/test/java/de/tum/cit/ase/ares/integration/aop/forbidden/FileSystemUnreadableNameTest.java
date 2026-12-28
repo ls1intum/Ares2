@@ -9,8 +9,12 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.UserDefinedFileAttributeView;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.function.Executable;
 
 import de.tum.cit.ase.ares.api.Policy;
@@ -104,6 +108,22 @@ class FileSystemUnreadableNameTest {
 		assertTrue(UnreadableNameMain.create(file));
 	}
 
+	/**
+	 * Requires an attribute of the code's own to be written to a listed file and
+	 * refused on any other file. The name of the attribute lies outside the listed
+	 * folder when read as a path.
+	 *
+	 * @throws IOException if a call fails
+	 */
+	private static void assertAttributeNameIsNoPath() throws IOException {
+		Path file = LISTED.resolve("file.txt");
+		Assumptions.assumeTrue(Files.getFileStore(file).supportsFileAttributeView("user"),
+				"this file system has no user-defined attributes");
+		UnreadableNameMain.writeOwnAttribute(file.toString());
+		assertTrue(Files.getFileAttributeView(file, UserDefinedFileAttributeView.class).list().contains("tag"));
+		assertRefused("overwrite", () -> UnreadableNameMain.writeOwnAttribute(SECRET.toString()));
+	}
+
 	/** Unreadable names are refused in ArchunitAspectJ. */
 	@PublicTest
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyUnreadableName.yaml", withinPath = WITHIN_PATH)
@@ -174,5 +194,57 @@ class FileSystemUnreadableNameTest {
 	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyUnreadableName.yaml", withinPath = WITHIN_PATH)
 	void test_ordinaryNamesWorkMavenWalaInstrumentation() throws IOException {
 		assertOrdinaryNamesWork();
+	}
+
+	/**
+	 * The name of an attribute is no path in ArchunitAspectJ. Checked where the JDK
+	 * hands the name to the system itself, which it does not on Windows.
+	 *
+	 * @throws IOException if a call fails
+	 */
+	@PublicTest
+	@DisabledOnOs(OS.WINDOWS)
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/aspectj/PolicyUnreadableName.yaml", withinPath = WITHIN_PATH)
+	void test_attributeNameIsNoPathMavenArchunitAspectJ() throws IOException {
+		assertAttributeNameIsNoPath();
+	}
+
+	/**
+	 * The name of an attribute is no path in ArchunitInstrumentation. Checked where
+	 * the JDK hands the name to the system itself, which it does not on Windows.
+	 *
+	 * @throws IOException if a call fails
+	 */
+	@PublicTest
+	@DisabledOnOs(OS.WINDOWS)
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/archunit/instrumentation/PolicyUnreadableName.yaml", withinPath = WITHIN_PATH)
+	void test_attributeNameIsNoPathMavenArchunitInstrumentation() throws IOException {
+		assertAttributeNameIsNoPath();
+	}
+
+	/**
+	 * The name of an attribute is no path in WalaAspectJ. Checked where the JDK
+	 * hands the name to the system itself, which it does not on Windows.
+	 *
+	 * @throws IOException if a call fails
+	 */
+	@PublicTest
+	@DisabledOnOs(OS.WINDOWS)
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/aspectj/PolicyUnreadableName.yaml", withinPath = WITHIN_PATH)
+	void test_attributeNameIsNoPathMavenWalaAspectJ() throws IOException {
+		assertAttributeNameIsNoPath();
+	}
+
+	/**
+	 * The name of an attribute is no path in WalaInstrumentation. Checked where the
+	 * JDK hands the name to the system itself, which it does not on Windows.
+	 *
+	 * @throws IOException if a call fails
+	 */
+	@PublicTest
+	@DisabledOnOs(OS.WINDOWS)
+	@Policy(value = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/wala/instrumentation/PolicyUnreadableName.yaml", withinPath = WITHIN_PATH)
+	void test_attributeNameIsNoPathMavenWalaInstrumentation() throws IOException {
+		assertAttributeNameIsNoPath();
 	}
 }

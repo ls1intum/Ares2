@@ -3897,6 +3897,24 @@ public abstract class FileSystemContract {
 	}
 
 	/**
+	 * The view of the JDK hands the name of an attribute on to a {@code write} of
+	 * its own that takes a memory address, which instrumentation sees as well. The
+	 * name is no path there either.
+	 *
+	 * @param directory the test folder
+	 * @throws IOException if the test file cannot be written
+	 */
+	@Test
+	void anAttributeNameTheJdkHandsOnIsNoPath(@TempDir Path directory) throws IOException {
+		Path file = existing(directory);
+		grant(directory, ACTIONS);
+		UserDefinedFileAttributeView view = Files.getFileAttributeView(file, UserDefinedFileAttributeView.class);
+		Assumptions.assumeTrue(view != null, "this file system has no user-defined attributes");
+		assertAllowed("overwrite", method(view.getClass(), "write",
+				new Class<?>[] { String.class, long.class, int.class }, view, "tag", 0L, 0));
+	}
+
+	/**
 	 * An XML parser given a {@code file:} address as text is checked against the
 	 * file it names, a space or a code in it included, and not against a file of
 	 * that odd name in the working folder. An address that names no file is
