@@ -130,7 +130,7 @@ Access is **BLOCKED** 🔴 when **ALL** conditions are true:
 
 ## 2. Ares Monitors Thread Methods
 
-Each analysis mode loads its forbidden thread methods from its own template file. The two lists overlap in their core (Thread.start, executors, parallel streams) but differ substantially in size and content: the ArchUnit list contains **372 entries**, the WALA list contains **91 entries** (see [Section 3](#3-monitored-thread-system-methods)).
+Each analysis mode loads its forbidden thread methods from its own template file. The two lists overlap in their core (Thread.start, executors, parallel streams) but differ substantially in size and content: the ArchUnit list contains **370 entries**, the WALA list contains **91 entries** (see [Section 3](#3-monitored-thread-system-methods)).
 
 **Template Locations:**
 - **ArchUnit**: `src/main/resources/de/tum/cit/ase/ares/api/templates/architecture/java/archunit/methods/thread-manipulation-methods.txt`
@@ -303,7 +303,7 @@ With classification:
 Each mode loads its forbidden methods from its own template file:
 
 **Template Locations:**
-- **ArchUnit**: `src/main/resources/de/tum/cit/ase/ares/api/templates/architecture/java/archunit/methods/thread-manipulation-methods.txt` (372 entries)
+- **ArchUnit**: `src/main/resources/de/tum/cit/ase/ares/api/templates/architecture/java/archunit/methods/thread-manipulation-methods.txt` (370 entries)
 - **WALA**: `src/main/resources/de/tum/cit/ase/ares/api/templates/architecture/java/wala/methods/thread-manipulation-methods.txt` (91 entries)
 
 The lists are **not identical**: the WALA list is a focused set of thread creation and manipulation entry points, while the ArchUnit list covers a large number of thread-adjacent JDK APIs (see the grouped overview in [3.2](#32-thread-system---create-operations-without-parameters)). The entries below are annotated where they are present in only one of the two files.
@@ -412,7 +412,7 @@ The lists are **not identical**: the WALA list is a focused set of thread creati
 **java.util.stream.BaseStream:**
 - `BaseStream.parallel()`
 
-**Further ArchUnit-only coverage (grouped overview of the 372-entry list):**
+**Further ArchUnit-only coverage (grouped overview of the 370-entry list):**
 
 The ArchUnit list goes far beyond thread *creation* and flags thread *manipulation* and thread-adjacent APIs:
 - **Thread lifecycle**: `Thread.sleep(...)`, `Thread.join(...)`, `Thread.yield()`, `Thread.interrupt()`, `Thread.run()`, `Thread.ofPlatform()` / `ofVirtual()`, priority/daemon/name setters, `Thread.getStackTrace()` / `getAllStackTraces()`, `Object.wait(long)`. Getters that only read one thread's state, such as `getName()`, `isAlive()` and `isInterrupted()`, are not listed, and neither is `Thread.interrupted()`. `Thread.interrupt()` stays listed, but `CurrentThreadInterrupt` lets `Thread.currentThread().interrupt()` pass in both engines: in the class file the two calls follow each other directly, so no other thread can be meant. A stored thread, a method reference and `super.interrupt()` stay refused
