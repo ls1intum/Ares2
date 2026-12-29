@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
@@ -191,8 +190,8 @@ class JavaInstrumentationAgentActivationTest {
 	}
 
 	/**
-	 * The first activation registers the pointcut transformer and the thread
-	 * call-site transformer; a second one registers nothing.
+	 * The first activation registers the pointcut transformer; a second one
+	 * registers nothing. The one for application calls is there from the start.
 	 *
 	 * @throws ReflectiveOperationException If the agent state cannot be set.
 	 */
@@ -204,7 +203,34 @@ class JavaInstrumentationAgentActivationTest {
 		JavaInstrumentationAgent.activate();
 		JavaInstrumentationAgent.activate();
 
-		verify(instrumentation, times(2)).addTransformer(any(ClassFileTransformer.class), anyBoolean());
+		verify(instrumentation, times(1)).addTransformer(any(ClassFileTransformer.class), anyBoolean());
+	}
+
+	/**
+	 * A JVM that cannot change loaded classes refuses the transformer for
+	 * application calls. Ares starts there all the same, for AspectJ policies, and
+	 * refuses instrumentation only when a policy asks for it.
+	 *
+	 * @throws ReflectiveOperationException If the agent state cannot be set.
+	 */
+	@Test
+	void aJvmThatCannotChangeLoadedClassesStillStarts() throws ReflectiveOperationException {
+		Object transformer = field("callSiteTransformer").get(null);
+		Method installation = JavaInstrumentationAgent.class.getDeclaredMethod("installCallSiteTransformer",
+				Instrumentation.class, Factory.class);
+		installation.setAccessible(true);
+		try {
+			Instrumentation limited = standIn(false);
+			installation.invoke(null, limited, mock(Factory.class));
+			verify(limited, times(0)).addTransformer(any(ClassFileTransformer.class), anyBoolean());
+			Instrumentation able = standIn(true);
+			installation.invoke(null, able, mock(Factory.class));
+			verify(able, times(1)).addTransformer(any(ClassFileTransformer.class), anyBoolean());
+			deactivate(limited);
+			assertThrows(SecurityException.class, JavaInstrumentationAgent::activate);
+		} finally {
+			field("callSiteTransformer").set(null, transformer);
+		}
 	}
 
 	/**
@@ -237,7 +263,7 @@ class JavaInstrumentationAgentActivationTest {
 		} finally {
 			executor.shutdownNow();
 		}
-		verify(instrumentation, times(2)).addTransformer(any(ClassFileTransformer.class), anyBoolean());
+		verify(instrumentation, times(1)).addTransformer(any(ClassFileTransformer.class), anyBoolean());
 	}
 
 	/**
@@ -330,19 +356,18 @@ class JavaInstrumentationAgentActivationTest {
 	@Test
 	void failureConsumedByAnotherTestStillFailsActivation() throws Exception {
 		Instrumentation instrumentation = standIn(true);
-		when(instrumentation.getAllLoadedClasses()).thenReturn(new Class<?>[] { java.io.File.class });
 		when(instrumentation.isModifiableClass(any())).thenReturn(true);
 		doThrow(new UnmodifiableClassException("deliberate test failure")).when(instrumentation)
 				.retransformClasses(any());
 		AtomicBoolean consumed = new AtomicBoolean();
-		doAnswer(invocation -> {
+		when(instrumentation.getAllLoadedClasses()).thenAnswer(invocation -> {
 			try {
 				JavaInstrumentationAgent.throwIfTransformationFailed();
 			} catch (SecurityException consumedByAnotherTest) {
 				consumed.set(true);
 			}
-			return null;
-		}).when(instrumentation).addTransformer(any(ClassFileTransformer.class), anyBoolean());
+			return new Class<?>[] { java.io.File.class };
+		});
 		deactivate(instrumentation);
 
 		assertThrows(SecurityException.class, JavaInstrumentationAgent::activate);
