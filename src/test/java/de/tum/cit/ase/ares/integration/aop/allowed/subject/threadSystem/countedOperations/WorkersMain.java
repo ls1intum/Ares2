@@ -6,6 +6,7 @@ import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.RecursiveAction;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntSupplier;
 
 /**
  * Supervised code whose fork-join pool starts further workers on its own.
@@ -109,6 +110,31 @@ public final class WorkersMain {
 		}
 	}
 
+	/** A worker that lives on after its pool has given it up. */
+	public static final class Lingering extends ForkJoinWorkerThread {
+
+		/** What it waits for. */
+		private final CompletableFuture<?> end;
+
+		/**
+		 * Creates the worker.
+		 *
+		 * @param pool its pool
+		 * @param end  what it waits for
+		 */
+		Lingering(ForkJoinPool pool, CompletableFuture<?> end) {
+			super(pool);
+			this.end = end;
+		}
+
+		/** Works for the pool, then waits. */
+		@Override
+		public void run() {
+			super.run();
+			end.join();
+		}
+	}
+
 	/** A worker class that overrides how it starts. */
 	public static final class OwnStart extends ForkJoinWorkerThread {
 
@@ -150,28 +176,43 @@ public final class WorkersMain {
 	}
 
 	/**
-	 * Lets the workers of a pool wait, for which the pool wants others instead, and
-	 * counts them. Then lets all tasks end.
+	 * Lets the workers of a pool wait and asks the pool how many it has.
 	 *
 	 * @param pool  the pool
 	 * @param tasks how many tasks wait
-	 * @return the largest number of workers seen
+	 * @return the number of workers
 	 * @throws Exception if a task does not end
 	 */
 	public static int waitInside(ForkJoinPool pool, int tasks) throws Exception {
+		return waitInside(pool, tasks, pool::getPoolSize);
+	}
+
+	/**
+	 * Lets the workers of a pool wait, for which the pool wants others instead, and
+	 * counts them once their number stays the same. Then lets all tasks end.
+	 *
+	 * @param pool    the pool
+	 * @param tasks   how many tasks wait
+	 * @param counter counts the workers
+	 * @return the number of workers
+	 * @throws Exception if a task does not end
+	 */
+	public static int waitInside(ForkJoinPool pool, int tasks, IntSupplier counter) throws Exception {
 		CompletableFuture<Void> gate = new CompletableFuture<>();
 		ForkJoinTask<?>[] left = new ForkJoinTask<?>[tasks];
 		pool.invoke(new Waiting(gate, left));
-		int most = 0;
-		for (int i = 0; i < 50; i++) {
-			most = Math.max(most, pool.getPoolSize());
+		int workers = counter.getAsInt();
+		for (int same = 0; same < 50; same++) {
 			Thread.sleep(10);
+			int now = counter.getAsInt();
+			same = now == workers ? same : 0;
+			workers = now;
 		}
 		gate.complete(null);
 		for (ForkJoinTask<?> task : left) {
 			task.get(10, TimeUnit.SECONDS);
 		}
-		return most;
+		return workers;
 	}
 
 	/**
@@ -231,6 +272,28 @@ public final class WorkersMain {
 
 	/** Uses the pool that all code shares. */
 	public static void useTheCommonPool() {
-		ForkJoinPool.commonPool().invoke(new Waiting(CompletableFuture.completedFuture(null), new ForkJoinTask<?>[1]));
+		ForkJoinPool.commonPool().invoke(new Busy(CompletableFuture.completedFuture(null)));
+	}
+
+	/**
+	 * Returns a pool that keeps many workers, which changes how it counts them.
+	 *
+	 * @param kept how many it keeps
+	 * @return a new pool
+	 */
+	public static ForkJoinPool poolThatKeeps(int kept) {
+		return new ForkJoinPool(1, ForkJoinPool.defaultForkJoinWorkerThreadFactory, null, false, kept, 256, 1, null, 60,
+				TimeUnit.SECONDS);
+	}
+
+	/**
+	 * Returns a pool whose workers live on after the pool has given them up.
+	 *
+	 * @param end what they wait for
+	 * @return a new pool
+	 */
+	public static ForkJoinPool poolOfLingeringWorkers(CompletableFuture<?> end) {
+		return new ForkJoinPool(1, pool -> new Lingering(pool, end), null, false, 0, 1, 0, null, 20,
+				TimeUnit.MILLISECONDS);
 	}
 }

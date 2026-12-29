@@ -1228,60 +1228,47 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	private static String[] allowancesOfCountedWorkers = null;
 
 	/**
-	 * A weak reference to its pool for each worker withheld, until the pool has
-	 * taken back what it counted for that worker.
+	 * The workers of limited pools that Ares let start, held weakly. Workers of an
+	 * earlier test stay in it. {@link #COUNTED_WORKERS} is its lock too.
 	 */
-	private static final List<WeakReference<Object>> POOLS_TAKING_BACK_A_WORKER = new ArrayList<>();
+	private static final List<WeakReference<ForkJoinWorkerThread>> KNOWN_WORKERS = new ArrayList<>();
 
 	/**
-	 * Notes that a pool has taken back what it counted for a withheld worker.
+	 * Lets the only worker of a pool start without a unit, so that the tasks of the
+	 * pool run. Any worker that has not ended counts, even if the pool has given it
+	 * up, so there is never more than one such worker at a time.
 	 *
-	 * @param pool the pool
+	 * @param worker the new worker
+	 * @param ending a worker that is about to end, or {@code null}
+	 * @return whether it is the only one
 	 */
-	public static void endWithholding(@Nonnull Object pool) {
+	private static boolean startsAsTheOnlyOne(@Nonnull ForkJoinWorkerThread worker, @Nullable Thread ending) {
+		Object pool = poolOf(worker);
 		synchronized (COUNTED_WORKERS) {
-			for (int i = 0; i < POOLS_TAKING_BACK_A_WORKER.size(); i++) {
-				if (POOLS_TAKING_BACK_A_WORKER.get(i).get() == pool) {
-					POOLS_TAKING_BACK_A_WORKER.remove(i);
-					return;
+			for (WeakReference<ForkJoinWorkerThread> known : KNOWN_WORKERS) {
+				ForkJoinWorkerThread other = known.get();
+				if (other != null && other != ending && poolOf(other) == pool && !hasEnded(other)) {
+					return false;
 				}
 			}
-		}
-	}
-
-	/**
-	 * Withholds a worker, unless the pool would then have none to run its tasks.
-	 * The pool counts the worker already, and others that are withheld but not
-	 * taken back yet.
-	 *
-	 * @param pool the pool
-	 * @return whether the worker must not start
-	 */
-	private static boolean isWithheldFrom(@Nonnull Object pool) {
-		synchronized (COUNTED_WORKERS) {
-			POOLS_TAKING_BACK_A_WORKER.removeIf(waiting -> waiting.get() == null);
-			long withheld = POOLS_TAKING_BACK_A_WORKER.stream().filter(waiting -> waiting.get() == pool).count();
-			if (workersOf(pool) - withheld <= 1) {
-				return false;
-			}
-			POOLS_TAKING_BACK_A_WORKER.add(new WeakReference<>(pool));
+			rememberKnownWorker(worker);
 			return true;
 		}
 	}
 
 	/**
-	 * Reads how many workers a pool counts from its fields, since the supervised
-	 * code may override the method that tells it. Up to Java 18 the pool counts
-	 * from its parallelism, which is in the field {@code mode}.
+	 * Remembers a worker of a limited pool that is about to start.
 	 *
-	 * @param pool the pool
-	 * @return the number
+	 * @param worker the worker
 	 */
-	private static int workersOf(@Nonnull Object pool) {
-		int counted = (short) (((Number) readJdkField(ForkJoinPool.class, "ctl", pool)).longValue() >>> 32);
-		return Arrays.stream(ForkJoinPool.class.getDeclaredFields()).anyMatch(field -> "mode".equals(field.getName()))
-				? counted + (((Number) readJdkField(ForkJoinPool.class, "mode", pool)).intValue() & 0xffff)
-				: counted;
+	private static void rememberKnownWorker(@Nonnull ForkJoinWorkerThread worker) {
+		synchronized (COUNTED_WORKERS) {
+			KNOWN_WORKERS.removeIf(known -> {
+				Thread other = known.get();
+				return other == null || other == worker || hasEnded(other);
+			});
+			KNOWN_WORKERS.add(new WeakReference<>(worker));
+		}
 	}
 
 	/**
@@ -1372,6 +1359,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 					.add(new Object[] { new WeakReference<>(pool), new WeakReference<Thread>(worker), workerClass });
 			POOLS_WITH_COUNTED_WORKERS.removeIf(limited -> limited.get() == null || limited.get() == pool);
 			POOLS_WITH_COUNTED_WORKERS.add(new WeakReference<>(pool));
+			rememberKnownWorker(worker);
 		}
 	}
 
@@ -1395,6 +1383,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 				boolean free = owner == null || owner == ending || hasEnded(owner);
 				if (free && ((WeakReference<?>) place[0]).get() == pool && workerClass.equals(place[2])) {
 					place[1] = new WeakReference<Thread>(worker);
+					rememberKnownWorker(worker);
 					return true;
 				}
 			}
@@ -1452,22 +1441,29 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			return;
 		}
 		Object pool = poolOf(worker);
-		if (!isLimited(pool, allowedThreadClasses) || !isWantedByThePoolItself(pool)) {
+		if (!isLimited(pool, allowedThreadClasses)) {
+			return;
+		}
+		if (!isWantedByThePoolItself(pool)) {
+			rememberKnownWorker(worker);
 			return;
 		}
 		String workerClass = variableToClassname(worker);
 		Thread ending = Thread.currentThread() instanceof ForkJoinWorkerThread && isStartedByItsPool("deregisterWorker")
 				? Thread.currentThread()
 				: null;
-		if (takesAFreePlace(worker, ending, allowedThreadClasses)
-				|| ending != null && workerClass.equals(variableToClassname(ending))) {
+		if (takesAFreePlace(worker, ending, allowedThreadClasses)) {
+			return;
+		}
+		if (ending != null && workerClass.equals(variableToClassname(ending))) {
+			rememberKnownWorker(worker);
 			return;
 		}
 		if (checkIfThreadIsForbidden(new ThreadTarget(workerClass), allowedThreadClasses, allowedThreadNumbers, true)) {
-			if (isWithheldFrom(pool)) {
-				throw WORKER_WITHHELD;
+			if (startsAsTheOnlyOne(worker, ending)) {
+				return;
 			}
-			return;
+			throw WORKER_WITHHELD;
 		}
 		rememberCountedWorker(worker, allowedThreadClasses);
 	}
@@ -2709,8 +2705,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 * Returns {@code null} only when a successful read yields null. Failure of both
 	 * mechanisms is denied rather than being confused with an empty field.
 	 *
-	 * @param field the field to read, of type {@code int}, {@code long} or an
-	 *              object
+	 * @param field the field to read, of type {@code int} or an object
 	 * @param owner the instance to read it from
 	 * @return the field value, or {@code null} if the field contains null
 	 * @throws SecurityException if neither access mechanism can read the field
@@ -2732,9 +2727,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			Method objectFieldOffset = unsafeClass.getMethod("objectFieldOffset", Field.class);
 			long offset = (Long) objectFieldOffset.invoke(unsafe, field);
 			Class<?> type = field.getType();
-			Method get = unsafeClass.getMethod(
-					type == long.class ? "getLong" : type == int.class ? "getInt" : "getObject", Object.class,
-					long.class);
+			Method get = unsafeClass.getMethod(type == int.class ? "getInt" : "getObject", Object.class, long.class);
 			return get.invoke(unsafe, owner, offset);
 		} catch (ClassNotFoundException | NoSuchFieldException | NoSuchMethodException | IllegalAccessException
 				| InvocationTargetException | InaccessibleObjectException | NullPointerException e) {

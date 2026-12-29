@@ -10,6 +10,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
+import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.MethodOrderer;
@@ -77,6 +78,51 @@ class ThreadWorkerLimitTest {
 	}
 
 	/**
+	 * A pool that keeps many workers is limited like any other.
+	 *
+	 * @throws Exception if a task does not end
+	 */
+	private static void manyKept() throws Exception {
+		ForkJoinPool pool = WorkersMain.poolThatKeeps(20);
+		assertEquals(2, WorkersMain.waitInside(pool, 40, () -> livingWorkersOf(pool)));
+		assertTrue(WorkersMain.end(pool));
+	}
+
+	/**
+	 * A worker that lives on without its pool keeps its place, whoever hands the
+	 * pool a task.
+	 *
+	 * @throws Exception if a task fails
+	 */
+	private static void lingering() throws Exception {
+		CompletableFuture<Void> end = new CompletableFuture<>();
+		ForkJoinPool pool = WorkersMain.poolOfLingeringWorkers(end);
+		try {
+			WorkersMain.runUntilTheWorkerEnds(pool);
+			for (int i = 0; i < 5; i++) {
+				CompletableFuture.delayedExecutor(10, TimeUnit.MILLISECONDS, pool).execute(() -> {
+				});
+				Thread.sleep(100);
+			}
+			assertEquals(1, livingWorkersOf(pool));
+		} finally {
+			end.complete(null);
+			pool.shutdownNow();
+		}
+	}
+
+	/**
+	 * Counts the threads of a pool, not what the pool says.
+	 *
+	 * @param pool the pool
+	 * @return how many are alive
+	 */
+	private static int livingWorkersOf(ForkJoinPool pool) {
+		return (int) Thread.getAllStackTraces().keySet().stream()
+				.filter(thread -> thread instanceof ForkJoinWorkerThread worker && worker.getPool() == pool).count();
+	}
+
+	/**
 	 * A third worker the supervised code's own call wants is refused, though the
 	 * others claim to have ended.
 	 */
@@ -125,8 +171,8 @@ class ThreadWorkerLimitTest {
 	 * @throws Exception if a task does not end
 	 */
 	private static void beforeTheNextTest() throws Exception {
-		WorkersMain.useTheCommonPool();
 		WorkersMain.runUntilTheWorkerEnds(EMPTY);
+		WorkersMain.useTheCommonPool();
 	}
 
 	/**
@@ -385,5 +431,49 @@ class ThreadWorkerLimitTest {
 	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
 	void walaEmptyPoolNextMavenWalaInstrumentation() throws Exception {
 		nextTestWithoutUnits();
+	}
+
+	/**
+	 * See {@link #manyKept()}.
+	 *
+	 * @throws Exception if a task does not end
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void manyKeptMavenArchunitInstrumentation() throws Exception {
+		manyKept();
+	}
+
+	/**
+	 * See {@link #lingering()}.
+	 *
+	 * @throws Exception if a task does not end
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void lingeringMavenArchunitInstrumentation() throws Exception {
+		lingering();
+	}
+
+	/**
+	 * See {@link #manyKept()}.
+	 *
+	 * @throws Exception if a task does not end
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void manyKeptMavenWalaInstrumentation() throws Exception {
+		manyKept();
+	}
+
+	/**
+	 * See {@link #lingering()}.
+	 *
+	 * @throws Exception if a task does not end
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void lingeringMavenWalaInstrumentation() throws Exception {
+		lingering();
 	}
 }
