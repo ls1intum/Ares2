@@ -731,13 +731,15 @@ for (Object observedVariable : filteredVariables) {
 
 **Command Conversion Logic:**
 
-The `variableToCommand()` method converts different command representations into a `CommandTarget` record (a pair of command name + argument array):
+The `variableToCommand()` method converts different command representations into a `CommandTarget` record (command name, argument array and the folder the command runs in, `null` for the folder the tests start in):
 
 ```java
 private static CommandTarget variableToCommand(Object variableValue) {
     String[] parts = null;
     if (variableValue == null) {
         return null;
+    } else if (variableValue instanceof CommandTarget target) {
+        return target;  // Already holds the other folder it runs in
     } else if (variableValue instanceof String[] && ((String[]) variableValue).length != 0) {
         parts = (String[]) variableValue;  // Already an array (empty arrays are rejected)
     } else if (variableValue instanceof List<?>) {
@@ -784,7 +786,8 @@ private static boolean checkIfCommandIsForbidden(
     // each with a different allowed argument list, and any matching entry allows
     for (int i = 0; i < allowedCommands.length; i++) {
         if (commandMatches(actual.command(), allowedCommands[i])
-                && argumentsMatch(allowedArguments[i], actual.arguments())) {
+                && argumentsMatch(allowedArguments[i], actual.arguments())
+                && (actual.folder() == null || allowsAnyArguments(allowedArguments[i]))) {
             return false;  // Explicitly allowed
         }
     }
@@ -794,6 +797,8 @@ private static boolean checkIfCommandIsForbidden(
 
 Argument matching (`argumentsMatch`) requires the same number of arguments, where each must be an **exact** match or the absolute form of an allowed relative path, seen from the folder the tests start in (e.g. allowed `src/main/file.sh` matches actual `/home/user/project/src/main/file.sh` when the tests run in `/home/user/project`). Ares compares the texts without normalising, so a file of the same name in another folder does not match. Substring ("contains") matching is deliberately not used, since it would let a student append arbitrary content to an allowed argument.
 
+**The folder of the command:** `inItsFolder` adds the folder to a command when that is not the folder the tests start in. The folder comes from `ProcessBuilder.directory()`, read again for each member of a pipeline, or from the `File` given to `Runtime.exec`. Ares compares the absolute texts and follows no link, so `src/..` counts as another folder. Ares refuses a `File` of a class from outside the JDK, because it can answer differently when the JDK reads it. In another folder only an entry with the single argument `*` allows the command. When nothing but the folder is wrong, the refusal gives the reason `security.advice.denial.reason.command.other.folder`.
+
 **3. Used variables**
 
 - **`parameters`** (Object[]): From section 4.3 - all method parameters
@@ -801,7 +806,7 @@ Argument matching (`argumentsMatch`) requires the same number of arguments, wher
 - **`filteredVariables`** (Object[]): From 5.3.2 - subset of parameters to validate
 - **`commandsAllowedToBeExecuted`** (String[]): From 5.3.1 - list of allowed command names
 - **`argumentsAllowedToBePassed`** (String[][]): From 5.3.1 - allowed arguments for each command
-- **`CommandTarget`** (record): Extracted command as a pair of command name and argument array
+- **`CommandTarget`** (record): Extracted command: its name, its arguments and the other folder it runs in, if any
 - **`variableToCommand()`** (method): Helper that converts various types (String, String[], List<String>) to a `CommandTarget`
 
 **4. Result**
@@ -826,7 +831,7 @@ if (pathViolation != null) {
 ```
 
 - **Opt-in narrowing:** If `pathsAllowedToBeExecuted` is null or empty, this layer allows everything - the command-name allow-list alone governs. It never turns into a deny-all. The entry `"*"` allows every executable as well, a command Ares finds on no path included.
-- **Executable resolution (`resolveExecutable`):** A command token containing a path separator is resolved literally. A **bare command name** (e.g. `git`) is looked up on the `PATH` environment variable, mirroring the operating system's search (on Windows trying the `PATHEXT` extensions) and skipping non-executable matches.
+- **Executable resolution (`resolveExecutable`):** A command token containing a path separator is resolved literally. A relative one starts at the folder the command runs in, or on Windows at the folder the tests start in, as the operating system does. A **bare command name** (e.g. `git`) is looked up on the `PATH` environment variable, mirroring the operating system's search (on Windows trying the `PATHEXT` extensions) and skipping non-executable matches.
 - **Fail-closed for unresolvable commands:** If an execute-path list IS configured but the command resolves to no existing executable file (including a bare name not found on `PATH`), it cannot be proven to be on the list and is **denied** rather than silently passed.
 - **Path matching:** The resolved executable path is allowed if it equals an allowed path or lies below an allowed directory (paths are normalised and symlinks resolved for existing files).
 - **Precise error message:** Reaching this check means the command-name check already passed, so the violation is reported with the dedicated key `security.advice.illegal.file.execution` and the denial reason "The command is allow-listed, but its executable file path is not in the execute allow-list."

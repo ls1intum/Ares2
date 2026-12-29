@@ -107,8 +107,8 @@ A task handed to a `CompletionService` counts by its class as well.
 
 Under instrumentation a few calls need a further entry, for the class the refusal names:
 
-- A recursive task on a `ForkJoinPool` needs `java.util.concurrent.ForkJoinWorkerThread`. With
-  AspectJ, `invoke`, `submit` and `execute` need the class of the task instead.
+- A recursive task given to `ForkJoinPool.invoke` needs `java.util.concurrent.ForkJoinWorkerThread`.
+  The table at the end of this page compares both modes.
 - `prestartCoreThread` and `prestartAllCoreThreads` need the class of the pool's worker.
 - On some Java versions `orTimeout` and `completeOnTimeout` need the class of the timer's thread as well.
 - A pool whose thread factory returns a `Thread` subclass needs
@@ -183,7 +183,8 @@ Keeping a value for each thread in a `ThreadLocal` and pausing with `wait` on an
 no entry either. Calling `wait` on a thread stays an operation on that thread.
 
 An item given to `submit` or `offer` of a `SubmissionPublisher` counts once, by the token of that
-method. Delivering it to the subscribers is part of it, as long as the publisher uses the threads of
+method. That holds for a publisher class the student wrote as well, even when it overrides the method
+and calls the one it overrides. Delivering it to the subscribers is part of it, as long as the publisher uses the threads of
 the Java runtime. An executor the student wrote is still checked.
 
 A policy can name the classes of a publisher's threads instead. `java.lang.Thread` then pays for an item
@@ -203,3 +204,22 @@ One interruption needs no entry: `Thread.currentThread().interrupt()`, which cod
 Ares refuses a thread kept in a variable first and the method reference
 `Thread.currentThread()::interrupt`, because either can be another thread when the call runs. Ares
 refuses the accepted call too in a class that interrupts another thread elsewhere.
+
+The number of an entry limits two things: tasks the student hands to a pool, and threads the Java
+runtime starts for a pool. The two runtime modes look at different places, so some calls need another
+entry in each of them:
+
+| Call | With AspectJ | With instrumentation |
+| --- | --- | --- |
+| `submit` or `execute` of a `ForkJoinPool` | each task, by its class | each task, by its class |
+| `invoke` of a `ForkJoinPool` | each task, by its class | each new worker, as `java.util.concurrent.ForkJoinWorkerThread` |
+| `ForkJoinTask.fork()` and the static `ForkJoinTask.invokeAll(...)` | each task, by its class | each new worker, as `java.util.concurrent.ForkJoinWorkerThread` |
+| The same two calls inside a task the student handed over | nothing | each new worker, as `java.util.concurrent.ForkJoinWorkerThread` |
+| `submit` of a task from `ForkJoinTask.adapt(...)` | by the class of what it wraps | by the wrapping class, such as `java.util.concurrent.ForkJoinTask$AdaptedRunnableAction` |
+| `submit` or `offer` of a publisher class the student wrote | each item, by its token | each item, by its token |
+
+A pool that already has an idle worker needs no new one, so with instrumentation a second `invoke` on
+the same pool can need no unit.
+
+With AspectJ a recursive algorithm therefore needs one unit for its first task, however often that task
+splits. A task that the student runs with its own `invoke()` is not handed over, so the tasks it forks count.

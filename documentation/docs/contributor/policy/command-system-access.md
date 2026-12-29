@@ -30,6 +30,9 @@ about how the domain is enforced.
 The executable and its argument list are validated separately, so a permitted executable
 does not imply permitted arguments.
 
+The folder a command runs in belongs to the check as well. An entry permits its command in the folder where the Java Virtual Machine (JVM)
+starts, and in every other folder only if its arguments are the single `"*"`.
+
 ## What it generates
 
 Architecture and aspect-oriented programming (AOP) test cases. Unlike the file-system and network domains, this one has
@@ -52,6 +55,6 @@ Matched against `command-execution-methods.txt`.
 
 ## Known gaps
 
-No Phobos section exists for this domain, so a subprocess started outside the Java Virtual Machine (JVM) is not
+No Phobos section exists for this domain, so a subprocess started outside the JVM is not
 constrained by the policy even when the Phobos wrapper is active. The filesystem and network
 sandboxes still apply to it.

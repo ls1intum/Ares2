@@ -790,6 +790,7 @@ return ArchRuleDefinition.noClasses().that(isNotAllowedClass(allowedClasses))
 **Rule Components:**
 - **DescribedPredicate**: Tests if a method access is forbidden; matching uses `startsWith` on the target's full name after `convertArrayNotation`
 - **`ForbiddenMethodMatcher.matchesInheritedTarget`**: Finds a listed method that the code calls through a subclass inheriting it, for an entry with a parameter list. Both engines use it. Ares refuses a call on a class it cannot classify
+- **`ForbiddenMethodMatcher.matchesInheritedImplementation`**: Finds a listed method that runs behind a type the student wrote. Example: an interface of the student declares `setDefaultCloseOperation(int)`, and a class of the student takes that method from `JFrame`. The check covers entries with and without a parameter list. Both engines use it on every direct call and method reference. A method the student overrides does not count
 - **isNotAllowedClass**: `.that(...)` predicate excluding allow-listed classes (`ClassPermission`) from the rule
 - **TransitivelyAccessesMethodsCondition**: Finds transitive access paths
 - **ArchRule**: Complete rule that can be checked against JavaClasses; named via `.as(ruleName)` with the localised "Accesses file system"

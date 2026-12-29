@@ -249,19 +249,19 @@ jobs:
       - name: Architecture unit tests
         run: mvn test -Punit-architecture-tests,coverage,use-compiled-classes -f pom.xml
 
-      # Exercises may run on Java 17, which loads classes at other moments than Java 25. The
-      # classes compiled above are tested on it, without a cache of its own to restore.
-      - name: Set up JDK 17 for the class-loading tests
+      # Exercises may run on Java 17, whose class loading, clients, pools and tasks differ from those
+      # of Java 25. The classes compiled above are tested on it, without a cache of its own to restore.
+      - name: Set up JDK 17 for the tests that depend on the Java version
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: '17.0.21+100000002'
           distribution: 'temurin'
 
       # The reports get a suffix of their own, so they do not replace those of the steps above.
-      - name: Class-loading tests on JDK 17
+      - name: Version-dependent tests on JDK 17
         run: >-
           mvn test -f pom.xml -Puse-compiled-classes
-          -Dtest='EarlyClassesTest,CallSiteTransformerTest'
+          -Dtest=ThreadForkingAndPublishingTest,JavaAspectJCheckedCallsTest,EarlyClassesTest,CallSiteTransformerTest
           -DfailIfNoTests=true
           -Dsurefire.reportNameSuffix=jdk17
 
