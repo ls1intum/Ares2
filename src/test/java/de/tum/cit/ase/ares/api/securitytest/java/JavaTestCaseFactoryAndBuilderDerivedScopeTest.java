@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -169,7 +170,7 @@ class JavaTestCaseFactoryAndBuilderDerivedScopeTest {
 
 		assertTrue(refusal.getMessage().contains("theSupervisedCodeUsesTheFollowingPackage"), refusal.getMessage());
 		verify(writer, never()).writeTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(),
-				anyList(), anyList(), anyList(), any(), any());
+				anyList(), anyList(), anyList(), any(), any(), anyInt(), any());
 	}
 
 	/**
@@ -190,7 +191,7 @@ class JavaTestCaseFactoryAndBuilderDerivedScopeTest {
 		verify(executer).executeTestCases(eq(BuildMode.GRADLE), eq(analysis), eq(aop), anyList(), anyList(), anyList(),
 				eq("de.tum.cit.aet.part"), any(), anyList(), anyList());
 		verify(writer).writeTestCases(eq(BuildMode.GRADLE), eq(analysis), eq(aop), anyList(), anyList(), anyList(),
-				eq("de.tum.cit.aet.part"), any(), anyList(), anyList(), anyList(), any(), any());
+				eq("de.tum.cit.aet.part"), any(), anyList(), anyList(), anyList(), any(), any(), anyInt(), any());
 	}
 
 	/**

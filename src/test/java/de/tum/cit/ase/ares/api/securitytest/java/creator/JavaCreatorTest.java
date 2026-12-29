@@ -372,8 +372,9 @@ public class JavaCreatorTest {
 			when(resourceAccesses.regardingPackageImports()).thenReturn(List.of());
 			when(resourceAccesses.regardingFileSystemInteractions()).thenReturn(permissionsUnless(
 					unpermitted.contains(JavaAOPTestCaseSupported.FILESYSTEM_INTERACTION), fileAccesses));
-			when(resourceAccesses.regardingNetworkConnections()).thenReturn(permissionsUnless(
-					unpermitted.contains(JavaAOPTestCaseSupported.NETWORK_CONNECTION), networkAccesses));
+			when(resourceAccesses.everyNetworkPermission())
+					.thenReturn(permissionsUnless(unpermitted.contains(JavaAOPTestCaseSupported.NETWORK_CONNECTION),
+							List.<Record>copyOf(networkAccesses)));
 			when(resourceAccesses.regardingCommandExecutions()).thenReturn(permissionsUnless(
 					unpermitted.contains(JavaAOPTestCaseSupported.COMMAND_EXECUTION), commandAccesses));
 			when(resourceAccesses.regardingThreadCreations()).thenReturn(

@@ -202,7 +202,7 @@ When you define a security policy file, you start with maximum security (everyth
 | Resource Type | What It Controls | Example |
 |---------------|------------------|---------|
 | File System | Reading, writing, creating, executing, and deleting files | Allow reading `input.txt` |
-| Network | Opening connections, sending data, and receiving data | Allow connecting to `api.example.com:443` |
+| Network | Opening connections, sending data, receiving data, and waiting for connections | Allow connecting to `api.example.com:443` |
 | Commands | Executing system commands with specific arguments | Allow running `python --version` |
 | Threads | Which thread classes can be created and how many of each | Allow up to 10 `java.lang.Thread` instances |
 | Packages | Importing Java packages | Allow `java.util` (including subpackages via prefix match) |
@@ -238,8 +238,9 @@ Security policies are written in YAML format. YAML uses indentation (spaces, not
 
 ```yaml
 # REQUIRED: The policy format version, 1 or 2. Version 2 is needed as soon as
-# any category under theFollowingTestBehaviorIsConfigured is set; any other
-# value, or omitting the key, causes the policy to be rejected on load.
+# any category under theFollowingTestBehaviorIsConfigured is set, and for
+# regardingNetworkListeners; any other value, or omitting the key, causes the
+# policy to be rejected on load.
 thisPolicyFileCompliesToThePolicyVersion: 2
 
 regardingTheSupervisedCode:
@@ -267,13 +268,18 @@ regardingTheSupervisedCode:
         executeAllFiles: false                        # REQUIRED
         deleteAllFiles: false                         # REQUIRED
     
-    # REQUIRED list: Network connections (can be empty array)
+    # REQUIRED list: Network connections (can be empty array). A version 1 file
+    # also needs openConnections, sendData and receiveData here, see 8.2.
     regardingNetworkConnections:
       - onTheHost: "api.example.com"                  # REQUIRED
         onThePort: 443                                # REQUIRED
-        openConnections: true                         # REQUIRED
-        sendData: true                                # REQUIRED
-        receiveData: true                             # REQUIRED
+
+    # OPTIONAL list, version 2 only: Ports to wait on for connections
+    regardingNetworkListeners:
+      - listenOnThePort: 8080                         # REQUIRED
+        exposeOnThePort: 18080                        # OPTIONAL, with the next field
+        acceptConnectionsFrom:                        # OPTIONAL, with the field above
+          - "192.0.2.0/24"
     
     # REQUIRED list: Command executions (can be empty array)
     regardingCommandExecutions:
@@ -476,7 +482,7 @@ The feedback level decides every action Ares blocks at run time. In a precompile
 
 | Level | What the student sees, for a blocked read of `/etc/passwd` |
 |---|---|
-| `DEBUG` | The `HIGH` message and a hint. For a blocked read, the hint reads `Allow it by granting the read permission on /etc/passwd in the security policy SecurityPolicy1.yml as:`. The entry to paste follows on the next lines.<br/>`- onThisPathAndAllPathsBelow: "/etc/passwd"`<br/>`  readAllFiles: true`<br/>`  overwriteAllFiles: false`<br/>`  createAllFiles: false`<br/>`  executeAllFiles: false`<br/>`  deleteAllFiles: false`<br/>The policy reader accepts the entry as written, and it grants only that action, with the scope below. Network, command and package-import entries look the same way. For a blocked import in a postcompile exercise the hint holds one entry per blocked class. Each allows only that class and the classes nested in it. There a blocked use of a test class gets no hint, because no entry can allow it. In a precompile exercise the hint for a blocked import names only the category. For an action the architecture analysis blocks, whose exact target is not known, the hint names only the category. More cases get only the category: a command run with arguments, a target that is the wildcard `*`, and a file path holding a `${...}` placeholder. In a postcompile exercise, so does a command holding one. So do port zero and a value the policy reader refuses, such as a path holding a `*`. The reader rewrites a placeholder, and a policy reads port zero as every port. A file entry names `onThisPathAndAllPathsBelow`, so for a blocked directory the pasted entry allows the same action on every path below it as well. A blocked thread gets only the category as well. When no more of its limit is left, the hint says `Raise the number of the entry` instead, since one more entry changes nothing. A fixed architecture rule, such as using reflection, gets no hint, and so does an executable that does not resolve or a command Ares could not read: no entry lets such a call run. A network entry for a host name allows the same action on every subdomain as well, such as `api.example.org` for `example.org`; in a postcompile exercise the hint says so. Review a pasted entry's scope before you apply it. A policy built in code has no file name, so the hint says only "the security policy". |
+| `DEBUG` | The `HIGH` message and a hint. For a blocked read, the hint reads `Allow it by granting the read permission on /etc/passwd in the security policy SecurityPolicy1.yml as:`. The entry to paste follows on the next lines.<br/>`- onThisPathAndAllPathsBelow: "/etc/passwd"`<br/>`  readAllFiles: true`<br/>`  overwriteAllFiles: false`<br/>`  createAllFiles: false`<br/>`  executeAllFiles: false`<br/>`  deleteAllFiles: false`<br/>The policy reader accepts the entry as written, and it grants only that action, with the scope below. Network, command and package-import entries look the same way. Under policy version 2, a network hint shows the host and port to connect to, or the port to wait on, without flags. For a blocked import in a postcompile exercise the hint holds one entry per blocked class. Each allows only that class and the classes nested in it. There a blocked use of a test class gets no hint, because no entry can allow it. In a precompile exercise the hint for a blocked import names only the category. For an action the architecture analysis blocks, whose exact target is not known, the hint names only the category. More cases get only the category: a command run with arguments, a target that is the wildcard `*`, and a file path holding a `${...}` placeholder. In a postcompile exercise, so does a command holding one. So do port zero and a value the policy reader refuses, such as a path holding a `*`. The reader rewrites a placeholder, and a policy reads port zero as every port. A file entry names `onThisPathAndAllPathsBelow`, so for a blocked directory the pasted entry allows the same action on every path below it as well. A blocked thread gets only the category as well. When no more of its limit is left, the hint says `Raise the number of the entry` instead, since one more entry changes nothing. A fixed architecture rule, such as using reflection, gets no hint, and so does an executable that does not resolve or a command Ares could not read: no entry lets such a call run. A network entry for a host name allows the same action on every subdomain as well, such as `api.example.org` for `example.org`; in a postcompile exercise the hint says so. Review a pasted entry's scope before you apply it. A policy built in code has no file name, so the hint says only "the security policy". |
 | `HIGH` (default) | The full message: `Ares Security Error (Reason: Student-Code; Stage: Execution): com.student.Main.run tried to illegally read the file /etc/passwd via java.io.FileInputStream.<init> (called by com.student.MainTest.runTest), but was blocked by Ares, because no rule in the policy allows this file.` |
 | `MEDIUM` | `Ares Security Error (Reason: Student-Code; Stage: Execution): Supervised code tried to illegally read a File, but was blocked by Ares.` Only the kind of action: reading, overwriting, creating, executing or deleting a file, opening a network connection, sending or receiving data over it, executing a command or creating a thread. A precompile exercise names manipulating a thread as well. No target or caller, and no stack. An action the architecture analysis blocks shows the `LOW` text. |
 | `LOW` | `Ares Security Error (Reason: Student-Code; Stage: Execution): Supervised code tried to illegally violate a policy, but was blocked by Ares.` No action, target or caller, and no stack. |
@@ -641,7 +647,10 @@ regardingFileSystemInteractions:
 
 ### 8.2 Network Permissions
 
-Controls network connections.
+Controls network connections. This section shows version 1, whose entries have three flags. In a
+version 2 file an entry has only `onTheHost` and `onThePort` and allows all three actions, and waiting
+for connections has a list of its own, `regardingNetworkListeners`. The
+[network reference](/instructor/policy-reference/network-system-access) describes both.
 
 ```yaml
 regardingNetworkConnections:

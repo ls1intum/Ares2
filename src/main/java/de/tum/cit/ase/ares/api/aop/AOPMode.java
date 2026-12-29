@@ -18,8 +18,11 @@ import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSupported;
 import de.tum.cit.ase.ares.api.aop.java.javaAOPModeData.JavaCSVFileLoader;
 import de.tum.cit.ase.ares.api.aop.java.javaAOPModeData.JavaFileLoader;
+import de.tum.cit.ase.ares.api.aop.networkSystem.java.JavaNetworkSystemExtractor;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.CommandPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.FilePermission;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.NetworkConnectionPermission;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.NetworkListenerPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.NetworkPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ThreadPermission;
 import de.tum.cit.ase.ares.api.util.FileTools;
@@ -321,15 +324,18 @@ public enum AOPMode {
 			@Nonnull List<JavaAOPTestCase> javaAOPTestCases) {
 		List<FilePermission> filePermissions = extractPermissions(javaAOPTestCases,
 				JavaAOPTestCaseSupported.FILESYSTEM_INTERACTION);
-		List<NetworkPermission> networkPermissions = extractPermissions(javaAOPTestCases,
-				JavaAOPTestCaseSupported.NETWORK_CONNECTION);
+		List<Object> networkEntries = extractPermissions(javaAOPTestCases, JavaAOPTestCaseSupported.NETWORK_CONNECTION);
 		List<CommandPermission> commandPermissions = extractPermissions(javaAOPTestCases,
 				JavaAOPTestCaseSupported.COMMAND_EXECUTION);
 		List<ThreadPermission> threadPermissions = extractPermissions(javaAOPTestCases,
 				JavaAOPTestCaseSupported.THREAD_CREATION);
 
 		return JavaAOPTestCase.writeAOPTestCaseFile(aopMode, restrictedPackage, allowedListedPackages,
-				allowedListedClasses, filePermissions, networkPermissions, commandPermissions, threadPermissions);
+				allowedListedClasses, filePermissions,
+				JavaNetworkSystemExtractor.entriesOf(networkEntries, NetworkPermission.class), commandPermissions,
+				threadPermissions,
+				JavaNetworkSystemExtractor.entriesOf(networkEntries, NetworkConnectionPermission.class),
+				JavaNetworkSystemExtractor.entriesOf(networkEntries, NetworkListenerPermission.class));
 	}
 
 	/**

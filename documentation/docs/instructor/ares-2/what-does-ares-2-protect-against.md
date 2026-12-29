@@ -53,7 +53,7 @@ test class by its fully qualified name, with `$` before a nested class, as in
 | Category | Policy field | What you grant, and how narrowly |
 | --- | --- | --- |
 | File system | `regardingFileSystemInteractions` | Named paths, and per path any of read, overwrite, create, execute and delete as five separate permissions |
-| Network | `regardingNetworkConnections` | A named host and port, and separately whether the code may connect, send and receive |
+| Network | `regardingNetworkConnections` | A named host and port, and in policy version 1 separately whether the code may connect, send and receive; from version 2 on, `regardingNetworkListeners` names the ports to wait on |
 | Command execution | `regardingCommandExecutions` | Named executables together with the exact arguments they may be given |
 | Thread creation | `regardingThreadCreations` | Which class of worker may be started, and how many at most |
 | Package imports | `regardingPackageImports` | Which packages the submission may import. An entry naming a package covers the packages beneath it, but never a reserved namespace it does not name. Only `*` permits every package |

@@ -115,6 +115,32 @@ class AddressResolverTrustTest {
 	}
 
 	/**
+	 * A student resolver chosen first does not widen a rule either when a version 2
+	 * policy builds on a version 1 one: the name rule of one of them is skipped,
+	 * and the address and wildcard rules of the other still match.
+	 */
+	@ParameterizedTest
+	@EnumSource(value = ProgrammingLanguageConfiguration.class, names = { "JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ",
+			"JAVA_USING_MAVEN_ARCHUNIT_AND_INSTRUMENTATION", "JAVA_USING_MAVEN_WALA_AND_ASPECTJ",
+			"JAVA_USING_MAVEN_WALA_AND_INSTRUMENTATION" })
+	void aStudentResolverWidensNoRuleOfEitherVersion(ProgrammingLanguageConfiguration mode, @TempDir Path folder)
+			throws Exception {
+		Path provider = StudentResolverFixture.compile(folder);
+		Assumptions.assumeTrue(provider != null, "a resolver can only be supplied from Java 18 on");
+		boolean aspectJ = mode.name().endsWith("ASPECTJ");
+		String others = LITERAL_RULE + WILDCARD_RULE;
+		for (Path policy : List.of(layeredPolicy(folder, mode, NAME_RULE, others),
+				layeredPolicy(folder, mode, others, NAME_RULE))) {
+			Map<String, String> outcomes = runProbe(mode, "providerFirst", policy, provider, null, true);
+			assertEquals("ALLOWED", outcomes.get("loopback"), outcomes.toString());
+			assertEquals("ALLOWED", outcomes.get("wildcard"), outcomes.toString());
+			assertTrue(outcomes.get("forbidden").startsWith("REFUSED"), outcomes.toString());
+			assertEquals(aspectJ, outcomes.get("forbidden").contains(UNTRUSTED), outcomes.toString());
+			assertEquals(aspectJ, outcomes.get("byName").contains(UNTRUSTED), outcomes.toString());
+		}
+	}
+
+	/**
 	 * A rule naming the loopback address admits the name localhost with the JDK's
 	 * resolver. That it does not without a readable resolver is checked where the
 	 * other rules are.
@@ -209,6 +235,25 @@ class AddressResolverTrustTest {
 				"""
 				.formatted(mode.name(), rules);
 		return Files.writeString(Files.createTempFile(folder, "policy", ".yaml"), policy);
+	}
+
+	/**
+	 * Writes a version 2 policy that builds on a version 1 one.
+	 *
+	 * @param folder     the folder to write into
+	 * @param mode       the mode of both
+	 * @param versionOne the network rules of the version 1 policy
+	 * @param versionTwo those of the version 2 policy, whose flags are left out
+	 * @return the version 2 policy file
+	 * @throws IOException if one cannot be written
+	 */
+	private static Path layeredPolicy(Path folder, ProgrammingLanguageConfiguration mode, String versionOne,
+			String versionTwo) throws IOException {
+		Path base = policy(folder, mode, versionOne);
+		Path extending = policy(folder, mode, versionTwo.replaceAll(" +\\w+: true\n", ""));
+		String content = Files.readString(extending).replace("ThePolicyVersion: 1\n",
+				"ThePolicyVersion: 2\nextendsThePolicyFile: \"" + base.getFileName() + "\"\n");
+		return Files.writeString(extending, content);
 	}
 
 	/**

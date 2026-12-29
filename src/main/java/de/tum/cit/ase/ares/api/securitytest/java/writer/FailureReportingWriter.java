@@ -7,6 +7,7 @@ import java.util.Optional;
 
 import javax.annotation.Nonnull;
 
+import de.tum.cit.ase.ares.api.AresConstants;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.FailureFeedbackConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedbackLevel;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfiguration;
@@ -48,7 +49,8 @@ final class FailureReportingWriter {
 	@Nonnull
 	GeneratedHookFiles.Contribution write(@Nonnull TestBehaviorConfiguration configuration, @Nonnull String packageName,
 			@Nonnull Path testFolderPath) {
-		return write(configuration, packageName, testFolderPath, Optional.empty());
+		return write(configuration, packageName, testFolderPath, Optional.empty(),
+				AresConstants.MINIMUM_POLICY_VERSION);
 	}
 
 	/**
@@ -59,12 +61,14 @@ final class FailureReportingWriter {
 	 * @param testFolderPath the test source root.
 	 * @param policyFile     the policy's file name, which the DEBUG hints name;
 	 *                       empty when it is not known.
+	 * @param policyVersion  the version of the policy format, which the hints
+	 *                       follow.
 	 * @return what was written and which hook to register; nothing when the setting
 	 *         is absent or switched off
 	 */
 	@Nonnull
 	GeneratedHookFiles.Contribution write(@Nonnull TestBehaviorConfiguration configuration, @Nonnull String packageName,
-			@Nonnull Path testFolderPath, @Nonnull Optional<String> policyFile) {
+			@Nonnull Path testFolderPath, @Nonnull Optional<String> policyFile, int policyVersion) {
 		if (!contributes(configuration)) {
 			hookFiles.deleteGenerated(testFolderPath, FailureReportingSources.JUPITER_HOOK);
 			hookFiles.deleteGenerated(testFolderPath, FailureReportingSources.JUPITER_SENTINEL);
@@ -76,7 +80,8 @@ final class FailureReportingWriter {
 				hookFiles.writeSource(testFolderPath, FailureReportingSources.JUPITER_HOOK,
 						FailureReportingSources.jupiterHook(messagesClass, policyFile,
 								configuration.regardingTheFailureFeedbackForTheTestCases()
-										.theFailureMessageForOtherExceptionsIs())),
+										.theFailureMessageForOtherExceptionsIs(),
+								policyVersion)),
 				hookFiles.writeSource(testFolderPath, FailureReportingSources.JUPITER_SENTINEL,
 						FailureReportingSources.jupiterSentinel(messagesClass)));
 		return new GeneratedHookFiles.Contribution(written, List.of(FailureReportingSources.JUPITER_HOOK));

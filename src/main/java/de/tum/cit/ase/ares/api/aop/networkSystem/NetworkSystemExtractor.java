@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.api.aop.networkSystem;
 
 import java.util.List;
+import java.util.Map;
 
 import javax.annotation.Nonnull;
 
@@ -29,4 +30,15 @@ public interface NetworkSystemExtractor {
 	 */
 	@Nonnull
 	List<Integer> getPermittedNetworkPorts(@Nonnull String networkPermission);
+
+	/**
+	 * Lists the settings of the checks that hold the network rules of policy
+	 * version 2, by name. An extractor that knows no such rules returns none.
+	 *
+	 * @return each setting's {@code String[]} or {@code int[]}.
+	 */
+	@Nonnull
+	default Map<String, Object> getVersionTwoSettings() {
+		return Map.of();
+	}
 }

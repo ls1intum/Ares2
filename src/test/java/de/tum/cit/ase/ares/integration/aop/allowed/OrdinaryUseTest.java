@@ -38,6 +38,7 @@ import org.xml.sax.XMLFilter;
 
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
+import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.commandPipeline.CommandPipelineMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.ordinaryUse.OrdinaryUseMain;
 import de.tum.cit.ase.ares.integration.aop.allowed.subject.ordinaryUse.OwnClasses;
@@ -190,6 +191,17 @@ class OrdinaryUseTest {
 		} finally {
 			ProxySelector.setDefault(before);
 		}
+	}
+
+	/**
+	 * Expects a refusal that says no rule names this address, and not that the
+	 * policy has no rule for the network.
+	 */
+	private static void refuseXmlFromAnotherHostWithItsReason() throws Exception {
+		File file = ROOT.resolve("data.xml").toFile();
+		Files.writeString(file.toPath(), "<!DOCTYPE a SYSTEM \"http://127.0.0.1:47125/a.dtd\"><a>x</a>");
+		assertRefused(Messages.localized("security.advice.denial.reason.target.not.allowed.network"),
+				() -> OrdinaryUseMain.readXml(file));
 	}
 
 	/**
@@ -524,6 +536,40 @@ class OrdinaryUseTest {
 	void test_xmlFromOneHostIsAllowedMavenWalaInstrumentation() throws Exception {
 		readXmlFromElsewhere();
 		readXmlFromOneHost();
+	}
+
+	/** Checks a permitted host with a version 2 policy in ArchunitAspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/aspectj/PolicyXmlFromOneHostVersionTwo.yaml", withinPath = OWN_PROXY)
+	void test_xmlFromOneHostIsAllowedInVersionTwoMavenArchunitAspectJ() throws Exception {
+		readXmlFromOneHost();
+		refuseXmlFromAnotherHostWithItsReason();
+	}
+
+	/**
+	 * Checks a permitted host with a version 2 policy in ArchunitInstrumentation.
+	 */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/instrumentation/PolicyXmlFromOneHostVersionTwo.yaml", withinPath = OWN_PROXY)
+	void test_xmlFromOneHostIsAllowedInVersionTwoMavenArchunitInstrumentation() throws Exception {
+		readXmlFromOneHost();
+		refuseXmlFromAnotherHostWithItsReason();
+	}
+
+	/** Checks a permitted host with a version 2 policy in WalaAspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/aspectj/PolicyXmlFromOneHostVersionTwo.yaml", withinPath = OWN_PROXY)
+	void test_xmlFromOneHostIsAllowedInVersionTwoMavenWalaAspectJ() throws Exception {
+		readXmlFromOneHost();
+		refuseXmlFromAnotherHostWithItsReason();
+	}
+
+	/** Checks a permitted host with a version 2 policy in WalaInstrumentation. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/instrumentation/PolicyXmlFromOneHostVersionTwo.yaml", withinPath = OWN_PROXY)
+	void test_xmlFromOneHostIsAllowedInVersionTwoMavenWalaInstrumentation() throws Exception {
+		readXmlFromOneHost();
+		refuseXmlFromAnotherHostWithItsReason();
 	}
 
 	/** Checks other files an XML file names in ArchunitAspectJ. */

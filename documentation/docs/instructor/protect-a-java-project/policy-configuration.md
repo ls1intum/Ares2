@@ -81,13 +81,14 @@ regardingTheSupervisedCode:
 
 | Field | Meaning |
 | --- | --- |
-| `thisPolicyFileCompliesToThePolicyVersion` | The policy format the file is written against. A root field rather than a member of `regardingTheSupervisedCode`. Must be exactly `1`; a file that omits it is rejected on load. |
+| `thisPolicyFileCompliesToThePolicyVersion` | The policy format the file is written against. A root field rather than a member of `regardingTheSupervisedCode`. Must be `1` or `2`; Ares refuses a file that omits it. Version `2` adds [other network rules](/instructor/policy-reference/network-system-access#the-two-formats) and settings for the behaviour of the tests. |
 | `theFollowingProgrammingLanguageConfigurationIsUsed` | Selects the processing pipeline (build system, static analysis tool and dynamic analysis backend). See the table below. |
 | `theSupervisedCodeUsesTheFollowingPackage` | The root package containing all student code to be supervised. It must hold every class below the `withinPath` of `@Policy`, and `withinPath` must hold every compiled student class of this package. Ares refuses a run where the two differ, since one of its two checks then sees nothing. It refuses a compiled class outside this package as well, see [below](#classes-outside-the-supervised-package). |
 | `theMainClassInsideThisPackageIs` | The simple name of the main class of the student code. Ares checks only that it is a valid Java type name, and no check reads it: the call graph starts from every method of the student classes. A name that matches no class therefore changes nothing. |
 | `theFollowingClassesAreTestClasses` | Test classes that execute student code. These are trusted and not sandboxed. Ares sandboxes an unlisted test class, helper class or superclass inside the supervised package like student code, constructor and setup and teardown methods included. |
 | `regardingFileSystemInteractions` | Which paths the student code may interact with, and which operations (read, create, overwrite, execute, delete) are allowed. |
 | `regardingNetworkConnections` | Hosts and ports the student program may connect to. |
+| `regardingNetworkListeners` | Ports the student program can wait on for connections. Optional, and only in version `2`. |
 | `regardingCommandExecutions` | System commands the supervised program may execute. |
 | `regardingThreadCreations` | Thread creation limits and allowed thread classes. |
 | `regardingPackageImports` | External packages the supervised code may import, including the packages of its type annotations such as `@NonNull`. |

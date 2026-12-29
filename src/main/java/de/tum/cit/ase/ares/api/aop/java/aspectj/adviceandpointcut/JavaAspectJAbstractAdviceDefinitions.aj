@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
 
 //<editor-fold desc="imports">
+import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.InaccessibleObjectException;
 import java.lang.reflect.InvocationTargetException;
@@ -70,7 +71,8 @@ public abstract aspect JavaAspectJAbstractAdviceDefinitions {
 	private static final Map<String, List<String>> RULE_SETTINGS_BY_RESOURCE_TYPE = Map.of("file",
 			List.of("pathsAllowedToBeRead", "pathsAllowedToBeOverwritten", "pathsAllowedToBeCreated",
 					"pathsAllowedToBeExecuted", "pathsAllowedToBeDeleted"),
-			"network", List.of("hostsAllowedToBeConnectedTo", "hostsAllowedToBeSentTo", "hostsAllowedToBeReceivedFrom"));
+			"network", List.of("hostsAllowedToBeConnectedTo", "hostsAllowedToBeSentTo", "hostsAllowedToBeReceivedFrom",
+					"portsAllowedToBeReached", "portsAllowedToBeListenedOn"));
 
 	/**
 	 * The primitive element types of JVM array names, such as {@code I} in
@@ -412,8 +414,8 @@ public abstract aspect JavaAspectJAbstractAdviceDefinitions {
 		for (@Nonnull
 		String settingsField : RULE_SETTINGS_BY_RESOURCE_TYPE.getOrDefault(resourceType, List.of())) {
 			@Nullable
-			String[] rules = getValueFromSettings(settingsField);
-			if (rules != null && rules.length > 0) {
+			Object rules = getValueFromSettings(settingsField);
+			if (rules != null && Array.getLength(rules) > 0) {
 				return true;
 			}
 		}

@@ -23,6 +23,7 @@ import de.tum.cit.ase.ares.api.policy.PolicyValueValidator;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.InputOutputManagerKind;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.LanguageNameRules;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.NetworkListenerPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.PolicyDuration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ProgrammingLanguageConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
@@ -68,16 +69,27 @@ public final class SecurityPolicySchemaValidator {
 	private static final Set<String> SUPERVISED_CODE_REQUIRED_FIELDS = Set.of(
 			"theFollowingProgrammingLanguageConfigurationIsUsed", "theFollowingClassesAreTestClasses",
 			"theFollowingResourceAccessesArePermitted");
-	/** The fields allowed, and required, under the permitted resource accesses. */
+	/** The list of ports to wait on, which came with the split network rules. */
+	private static final String LISTENERS_FIELD = "regardingNetworkListeners";
+	/** The fields required under the permitted resource accesses. */
 	private static final Set<String> RESOURCE_ACCESS_FIELDS = Set.of("regardingFileSystemInteractions",
 			"regardingNetworkConnections", "regardingCommandExecutions", "regardingThreadCreations",
+			"regardingPackageImports", "regardingTimeouts");
+	/** The fields allowed there; the list of ports to wait on may be left out. */
+	private static final Set<String> RESOURCE_ACCESS_FIELDS_WITH_LISTENERS = Set.of("regardingFileSystemInteractions",
+			"regardingNetworkConnections", LISTENERS_FIELD, "regardingCommandExecutions", "regardingThreadCreations",
 			"regardingPackageImports", "regardingTimeouts");
 	/** The fields of one file permission. */
 	private static final Set<String> FILE_FIELDS = Set.of("onThisPathAndAllPathsBelow", "readAllFiles",
 			"overwriteAllFiles", "createAllFiles", "executeAllFiles", "deleteAllFiles");
-	/** The fields of one network permission. */
+	/** The fields of one network permission before the network rules were split. */
 	private static final Set<String> NETWORK_FIELDS = Set.of("onTheHost", "onThePort", "openConnections", "sendData",
 			"receiveData");
+	/** The fields of one computer to connect to. */
+	private static final Set<String> CONNECTION_FIELDS = Set.of("onTheHost", "onThePort");
+	/** The fields of one port to wait on. */
+	private static final Set<String> LISTENER_FIELDS = Set.of("listenOnThePort", "exposeOnThePort",
+			"acceptConnectionsFrom");
 	/** The fields of one command permission. */
 	private static final Set<String> COMMAND_FIELDS = Set.of("executeTheCommand", "withTheseArguments");
 	/** The fields of one thread permission. */
@@ -153,10 +165,22 @@ public final class SecurityPolicySchemaValidator {
 				SUPERVISED_CODE_REQUIRED_FIELDS);
 		LanguageNameRules nameRules = validateSupervisedCode(supervisedCode);
 		JsonNode resources = supervisedCode.get("theFollowingResourceAccessesArePermitted");
-		requireObject(resources, "theFollowingResourceAccessesArePermitted", TOP, RESOURCE_ACCESS_FIELDS,
+		boolean splitsNetworkRules = root.get("thisPolicyFileCompliesToThePolicyVersion")
+				.intValue() >= AresConstants.NETWORK_LISTENER_POLICY_VERSION;
+		if (!splitsNetworkRules && resources.has(LISTENERS_FIELD)) {
+			fail("policy.schema.listeners.version", LISTENERS_FIELD,
+					String.valueOf(AresConstants.NETWORK_LISTENER_POLICY_VERSION));
+		}
+		requireObject(resources, "theFollowingResourceAccessesArePermitted", TOP,
+				splitsNetworkRules ? RESOURCE_ACCESS_FIELDS_WITH_LISTENERS : RESOURCE_ACCESS_FIELDS,
 				RESOURCE_ACCESS_FIELDS);
 		validateFilePermissions(resources.get("regardingFileSystemInteractions"));
-		validateNetworkPermissions(resources.get("regardingNetworkConnections"));
+		if (splitsNetworkRules) {
+			validateConnections(resources.get("regardingNetworkConnections"));
+			validateListeners(resources.get(LISTENERS_FIELD));
+		} else {
+			validateNetworkPermissions(resources.get("regardingNetworkConnections"));
+		}
 		validateCommandArray(resources.get("regardingCommandExecutions"));
 		validateThreadPermissions(resources.get("regardingThreadCreations"), nameRules);
 		validatePackagePermissions(resources.get("regardingPackageImports"), nameRules);
@@ -551,6 +575,86 @@ public final class SecurityPolicySchemaValidator {
 			requirePattern(permission, "onTheHost", path, PolicyValueValidator.HOST_PATTERN, "policy.schema.host");
 			requireWholeNumberWithin(permission, "onThePort", path, 0L, MAXIMUM_PORT, "policy.schema.port");
 			requireBooleans(permission, NETWORK_FIELDS, Set.of("onTheHost", "onThePort"), path);
+		}
+	}
+
+	/**
+	 * Validates the computers to connect to. A flag of the earlier format gets a
+	 * message of its own, since an entry now allows more than one flag did.
+	 *
+	 * @param connections the regardingNetworkConnections node.
+	 * @throws MismatchedInputException if an entry is invalid.
+	 */
+	private static void validateConnections(JsonNode connections) throws MismatchedInputException {
+		String list = "regardingNetworkConnections";
+		int index = 0;
+		for (JsonNode connection : connections) {
+			String path = entry(list, index++);
+			for (String flag : List.of("openConnections", "sendData", "receiveData")) {
+				if (connection.has(flag)) {
+					fail("policy.schema.network.flag", path, flag,
+							String.valueOf(AresConstants.NETWORK_LISTENER_POLICY_VERSION), LISTENERS_FIELD);
+				}
+			}
+		}
+		validateObjectArray(connections, list, CONNECTION_FIELDS, CONNECTION_FIELDS);
+		index = 0;
+		for (JsonNode connection : connections) {
+			String path = entry(list, index++);
+			requireText(connection, "onTheHost", path);
+			requirePattern(connection, "onTheHost", path, PolicyValueValidator.HOST_PATTERN, "policy.schema.host");
+			requireWholeNumberWithin(connection, "onThePort", path, 0L, MAXIMUM_PORT, "policy.schema.port");
+		}
+	}
+
+	/**
+	 * Validates the ports to wait on. The list may be left out. How the parts of an
+	 * entry and the entries fit together is checked when the records are built.
+	 *
+	 * @param listeners the regardingNetworkListeners node, or null when absent.
+	 * @throws MismatchedInputException if an entry is invalid.
+	 */
+	private static void validateListeners(@Nullable JsonNode listeners) throws MismatchedInputException {
+		if (listeners == null) {
+			return;
+		}
+		if (listeners.isNull()) {
+			fail("policy.schema.null.list", LISTENERS_FIELD);
+		}
+		validateObjectArray(listeners, LISTENERS_FIELD, LISTENER_FIELDS, Set.of("listenOnThePort"));
+		int index = 0;
+		for (JsonNode listener : listeners) {
+			String path = entry(LISTENERS_FIELD, index++);
+			requireWholeNumberWithin(listener, "listenOnThePort", path, 0L, MAXIMUM_PORT,
+					"policy.schema.port.listened");
+			if (listener.has("exposeOnThePort")) {
+				requireWholeNumberWithin(listener, "exposeOnThePort", path,
+						NetworkListenerPermission.LOWEST_EXPOSED_PORT, MAXIMUM_PORT, "policy.schema.port.exposed");
+			}
+			if (listener.has("acceptConnectionsFrom")) {
+				validateSources(listener.get("acceptConnectionsFrom"), child(path, "acceptConnectionsFrom"));
+			}
+		}
+	}
+
+	/**
+	 * Validates the addresses and ranges a port is opened for.
+	 *
+	 * @param sources the acceptConnectionsFrom node.
+	 * @param path    the short path of that node.
+	 * @throws MismatchedInputException if it is not a list of such texts.
+	 */
+	private static void validateSources(JsonNode sources, String path) throws MismatchedInputException {
+		if (!sources.isArray()) {
+			fail("policy.schema.text.list", path, quote(sources), "\"192.0.2.0/24\"");
+		}
+		int index = 0;
+		for (JsonNode source : sources) {
+			if (!source.isTextual()
+					|| !PolicyValueValidator.matches(source.textValue(), PolicyValueValidator.ADDRESS_RANGE_PATTERN)) {
+				fail("policy.schema.address.range", entry(path, index), quote(source));
+			}
+			index++;
 		}
 	}
 
