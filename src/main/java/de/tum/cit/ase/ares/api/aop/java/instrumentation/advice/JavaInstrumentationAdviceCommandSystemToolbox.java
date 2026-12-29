@@ -2,6 +2,7 @@ package de.tum.cit.ase.ares.api.aop.java.instrumentation.advice;
 
 //<editor-fold desc="imports">
 
+import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
@@ -114,8 +115,8 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 		for (int i = 0; i < allowedCommands.length; i++) {
 			String allowedCommand = allowedCommands[i];
 			String[] allowedArgument = allowedArguments[i];
-			if (commandMatches(actual.command(), allowedCommand)
-					&& argumentsMatch(allowedArgument, actual.arguments())) {
+			if (commandMatches(actual.command(), allowedCommand) && argumentsMatch(allowedArgument, actual.arguments())
+					&& (actual.folder() == null || allowsAnyArguments(allowedArgument))) {
 				return false;
 			}
 		}
@@ -155,7 +156,7 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 	 * @author Markus Paulsen
 	 */
 	private static boolean argumentsMatch(@Nullable String[] allowedArguments, @Nullable String[] actualArguments) {
-		if (allowedArguments != null && allowedArguments.length == 1 && "*".equals(allowedArguments[0])) {
+		if (allowsAnyArguments(allowedArguments)) {
 			return true;
 		}
 		if (allowedArguments == null && actualArguments == null) {
@@ -184,6 +185,16 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 			}
 		}
 		return true;
+	}
+
+	/**
+	 * Tells whether an entry allows every argument list, with a sole {@code *}.
+	 *
+	 * @param allowedArguments the arguments of the entry, or {@code null}
+	 * @return whether it does
+	 */
+	private static boolean allowsAnyArguments(@Nullable String[] allowedArguments) {
+		return allowedArguments != null && allowedArguments.length == 1 && "*".equals(allowedArguments[0]);
 	}
 
 	/**
@@ -227,6 +238,8 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 		String[] parts = null;
 		if (variableValue == null) {
 			return null;
+		} else if (variableValue instanceof CommandTarget target) {
+			return target;
 		} else if (variableValue instanceof String[] && ((String[]) variableValue).length != 0) {
 			parts = (String[]) variableValue;
 		} else if (variableValue instanceof List<?>) {
@@ -276,6 +289,113 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 	// <editor-fold desc="Violation analysis">
 
 	/**
+	 * Adds the folder a command runs in to it, unless that is the folder the JVM
+	 * was started in. The texts are compared, so a link is another folder. A folder
+	 * of a class of the student code is refused, since it can answer differently
+	 * later.
+	 *
+	 * @param command the command as the call holds it
+	 * @param folder  the folder given for it, or {@code null}
+	 * @return the command, or a {@link CommandTarget} with the other folder
+	 */
+	@Nullable
+	private static Object inItsFolder(@Nullable Object command, @Nullable File folder) {
+		if (folder == null) {
+			return command;
+		}
+		requireTrustedRuntimeType(folder);
+		Path path = folder.toPath().toAbsolutePath();
+		Path startFolder = Path.of("").toAbsolutePath();
+		if (path.equals(startFolder) || path.equals(startFolder.resolve("."))) {
+			return command;
+		}
+		CommandTarget target = variableToCommand(command);
+		return target == null ? command : new CommandTarget(target.command(), target.arguments(), path);
+	}
+
+	/**
+	 * Adds the folder {@code Runtime.exec} is given as its third argument to the
+	 * command in its first.
+	 *
+	 * @param parameters the arguments of a call
+	 * @return the arguments to check
+	 */
+	@Nullable
+	private static Object[] withFolderOfExec(@Nullable Object[] parameters) {
+		if (parameters == null || parameters.length != 3 || !(parameters[2] instanceof File folder)) {
+			return parameters;
+		}
+		Object[] checked = parameters.clone();
+		checked[0] = inItsFolder(parameters[0], folder);
+		return checked;
+	}
+
+	/**
+	 * Adds the folder of a process builder to the command among its field values.
+	 *
+	 * @param attributes the field values of the receiver
+	 * @param instance   the receiver, or {@code null}
+	 * @return the values to check
+	 */
+	@Nullable
+	private static Object[] withFolderOfBuilder(@Nullable Object[] attributes, @Nullable Object instance) {
+		int command = findFieldIndex(ProcessBuilder.class, "command");
+		if (attributes == null || !(instance instanceof ProcessBuilder builder) || attributes.length <= command) {
+			return attributes;
+		}
+		Object[] checked = attributes.clone();
+		checked[command] = inItsFolder(attributes[command], builder.directory());
+		return checked;
+	}
+
+	/**
+	 * Tells why a command is refused. When the policy allows it in the folder the
+	 * tests start in, only its folder refused it, and the reason says so.
+	 *
+	 * @param observedVariables     the values the refused command was found in
+	 * @param allowedCommands       the allowed commands
+	 * @param allowedArguments      the allowed arguments per command
+	 * @param ignoreVariables       which values were not checked
+	 * @param action                the raw action
+	 * @param noAllowRuleConfigured whether the policy has no command entry
+	 * @return the reason
+	 */
+	@Nonnull
+	private static String commandDenialReason(@Nonnull Object[] observedVariables, @Nullable String[] allowedCommands,
+			@Nullable String[][] allowedArguments, @Nonnull IgnoreValues ignoreVariables, @Nonnull String action,
+			boolean noAllowRuleConfigured) {
+		boolean folderSeen = false;
+		for (Object observed : filterVariables(observedVariables, ignoreVariables)) {
+			for (Object command : startedCommands(observed)) {
+				CommandTarget target = command instanceof CommandTarget elsewhere ? elsewhere : null;
+				folderSeen |= target != null;
+				if (analyseViolation(target == null ? command : new CommandTarget(target.command(), target.arguments()),
+						allowedCommands, allowedArguments)) {
+					return buildDenialReason("command", action, noAllowRuleConfigured);
+				}
+			}
+		}
+		return folderSeen ? localize("security.advice.denial.reason.command.other.folder")
+				: buildDenialReason("command", action, noAllowRuleConfigured);
+	}
+
+	/**
+	 * Lists the commands a value holds: those of each builder of a pipeline, or the
+	 * value itself.
+	 *
+	 * @param observed the value
+	 * @return its commands
+	 */
+	@Nonnull
+	private static List<?> startedCommands(@Nullable Object observed) {
+		if (observed instanceof List<?> list && list.stream().anyMatch(o -> o instanceof ProcessBuilder)) {
+			List<Object> commands = extractPipelineCommands(list);
+			return commands == null ? List.of() : commands;
+		}
+		return java.util.Collections.singletonList(observed);
+	}
+
+	/**
 	 * Extracts each pipeline member's <em>current</em> command list from a
 	 * {@code ProcessBuilder.startPipeline(List&lt;ProcessBuilder&gt;)} argument.
 	 * <p>
@@ -287,23 +407,23 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 	 *
 	 * @param pipeline the {@code List<ProcessBuilder>} argument observed at the
 	 *                 join point
-	 * @return the current command list of every builder in the pipeline, or
-	 *         {@code null} if any element is not a {@code ProcessBuilder} (fail
-	 *         closed)
+	 * @return the current command of every builder in the pipeline, with its folder
+	 *         if that is another one, or {@code null} if any element is not a
+	 *         {@code ProcessBuilder} (fail closed)
 	 * @since 2.0.0
 	 * @author Markus Paulsen
 	 */
 	@Nullable
-	private static List<List<String>> extractPipelineCommands(@Nonnull List<?> pipeline) {
+	private static List<Object> extractPipelineCommands(@Nonnull List<?> pipeline) {
 		requireTrustedRuntimeType(pipeline);
-		List<List<String>> commands = new java.util.ArrayList<>();
+		List<Object> commands = new java.util.ArrayList<>();
 		for (Object element : pipeline) {
 			if (!(element instanceof ProcessBuilder)) {
 				return null;
 			}
 			ProcessBuilder builder = (ProcessBuilder) element;
 			requireTrustedRuntimeType(builder);
-			commands.add(builder.command());
+			commands.add(inItsFolder(builder.command(), builder.directory()));
 		}
 		return commands;
 	}
@@ -334,13 +454,13 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 			// independent command, re-read live (see extractPipelineCommands), not a flat
 			// (command, arg, arg, ...) sequence like the other List<?> shapes below.
 			if (list.stream().anyMatch(o -> o instanceof ProcessBuilder)) {
-				List<List<String>> pipelineCommands = extractPipelineCommands(list);
+				List<Object> pipelineCommands = extractPipelineCommands(list);
 				if (pipelineCommands == null) {
 					// Fail closed: a pipeline element that isn't a ProcessBuilder cannot be
 					// proven safe.
 					return true;
 				}
-				for (List<String> command : pipelineCommands) {
+				for (Object command : pipelineCommands) {
 					if (analyseViolation(command, allowedCommands, allowedArguments)) {
 						return true;
 					}
@@ -363,7 +483,7 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 			}
 		}
 		if (observedVariable.getClass().isArray() || observedVariable instanceof String
-				|| observedVariable instanceof List<?>) {
+				|| observedVariable instanceof List<?> || observedVariable instanceof CommandTarget) {
 			CommandTarget command = variableToCommand(observedVariable);
 			return checkIfCommandIsForbidden(command, allowedCommands, allowedArguments);
 		}
@@ -397,11 +517,11 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 			// Mirror analyseViolation's pipeline branch exactly, so a violation it reports
 			// is always resolvable to a display string here.
 			if (list.stream().anyMatch(o -> o instanceof ProcessBuilder)) {
-				List<List<String>> pipelineCommands = extractPipelineCommands(list);
+				List<Object> pipelineCommands = extractPipelineCommands(list);
 				if (pipelineCommands == null) {
 					return localize("security.advice.command.pipeline.element.invalid");
 				}
-				for (List<String> command : pipelineCommands) {
+				for (Object command : pipelineCommands) {
 					String violationPath = extractViolationPath(command, allowedCommands, allowedArguments);
 					if (violationPath != null) {
 						return violationPath;
@@ -422,7 +542,7 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 			}
 		}
 		if (observedVariable.getClass().isArray() || observedVariable instanceof String
-				|| observedVariable instanceof List<?>) {
+				|| observedVariable instanceof List<?> || observedVariable instanceof CommandTarget) {
 			CommandTarget observedCommand = variableToCommand(observedVariable);
 			if (checkIfCommandIsForbidden(observedCommand, allowedCommands, allowedArguments)) {
 				return observedCommand != null ? observedCommand.toDisplayString() : null;
@@ -449,11 +569,11 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 			// List is an interface; only call stream()/iterator() on trusted JDK lists.
 			requireTrustedRuntimeType(observedVariable);
 			if (list.stream().anyMatch(o -> o instanceof ProcessBuilder)) {
-				List<List<String>> pipelineCommands = extractPipelineCommands(list);
+				List<Object> pipelineCommands = extractPipelineCommands(list);
 				if (pipelineCommands == null) {
 					return localize("security.advice.command.pipeline.element.invalid");
 				}
-				for (List<String> command : pipelineCommands) {
+				for (Object command : pipelineCommands) {
 					String violationPath = extractExecutablePathViolation(command, pathsAllowedToExecute);
 					if (violationPath != null) {
 						return violationPath;
@@ -472,7 +592,7 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 			}
 		}
 		if (observedVariable.getClass().isArray() || observedVariable instanceof String
-				|| observedVariable instanceof List<?>) {
+				|| observedVariable instanceof List<?> || observedVariable instanceof CommandTarget) {
 			CommandTarget observedCommand = variableToCommand(observedVariable);
 			return extractExecutablePathViolation(observedCommand, pathsAllowedToExecute);
 		}
@@ -508,12 +628,12 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 			return null;
 		}
 		@Nullable
-		Path commandPath = resolveExecutable(observedCommand.command());
+		Path commandPath = resolveExecutable(observedCommand.command(), observedCommand.folder());
 		if (commandPath == null) {
 			// An execute-path list IS configured, but the command resolves to no existing
 			// executable file (including a bare name not found on PATH), so it cannot be
 			// proven to be on the list and is denied rather than silently passed.
-			return observedCommand.command();
+			return seenFrom(observedCommand.folder(), observedCommand.command());
 		}
 		for (String allowedPathAsString : pathsAllowedToExecute) {
 			@Nullable
@@ -534,7 +654,7 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 	 * @return the violation kind
 	 */
 	private static String executableKindOf(@Nonnull String path) {
-		return resolveExecutable(path) == null ? UNINSPECTABLE : "file";
+		return resolveExecutable(path, null) == null ? UNINSPECTABLE : "file";
 	}
 
 	/**
@@ -543,16 +663,17 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 	 * constrains commands invoked without an explicit path (e.g. {@code git}).
 	 *
 	 * @param command command token
+	 * @param folder  the other folder the command runs in, or {@code null}
 	 * @return the resolved existing path, or null if no executable file was found
 	 */
 	@Nullable
-	private static Path resolveExecutable(@Nonnull String command) {
+	private static Path resolveExecutable(@Nonnull String command, @Nullable Path folder) {
 		// A token containing a path separator is used by the OS directly (absolute or
 		// relative to the working directory); resolve it literally. A bare command name
 		// is NOT resolved against the working directory by the OS - it is looked up on
 		// PATH only - so we must not treat "git" as "./git" here.
 		if (command.indexOf('/') >= 0 || command.indexOf('\\') >= 0) {
-			return commandToExistingPath(command);
+			return commandToExistingPath(seenFrom(folder, command));
 		}
 		@Nullable
 		String pathEnvironment = System.getenv("PATH");
@@ -561,7 +682,7 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 		}
 		for (String directory : pathEnvironment.split(java.io.File.pathSeparator)) {
 			// A blank PATH entry denotes the current working directory on POSIX.
-			String searchDirectory = directory.isBlank() ? "." : directory;
+			String searchDirectory = seenFrom(folder, directory.isBlank() ? "." : directory);
 			for (String extension : executableExtensions()) {
 				@Nullable
 				Path candidate = commandToExistingPath(searchDirectory + java.io.File.separator + command + extension);
@@ -573,6 +694,28 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Gives a relative path as the started command sees it, with every link of the
+	 * folder followed. Only Windows looks for a program in the folder of the JVM,
+	 * whatever folder the command is given. A folder that cannot be read starts no
+	 * command.
+	 *
+	 * @param folder the other folder the command runs in, or {@code null}
+	 * @param path   the path
+	 * @return the path, absolute if it depends on that folder
+	 */
+	@Nonnull
+	private static String seenFrom(@Nullable Path folder, @Nonnull String path) {
+		if (folder == null || java.io.File.separatorChar == '\\') {
+			return path;
+		}
+		try {
+			return folder.toRealPath().resolve(path).toString();
+		} catch (InvalidPathException | java.io.IOException nothingToStart) {
+			return path;
+		}
 	}
 
 	/**
@@ -754,7 +897,7 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 		}
 		try {
 			checkCommandSystemInteractionImpl(action, declaringTypeName, methodName, methodSignature, attributes,
-					parameters);
+					parameters, instance);
 		} finally {
 			exitAdvice();
 		}
@@ -771,10 +914,11 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 	 * @param methodSignature   its signature
 	 * @param attributes        receiver fields, or {@code null}
 	 * @param parameters        call arguments, or {@code null}
+	 * @param instance          the receiver, or {@code null}
 	 */
 	private static void checkCommandSystemInteractionImpl(@Nonnull String action, @Nonnull String declaringTypeName,
 			@Nonnull String methodName, @Nonnull String methodSignature, @Nullable Object[] attributes,
-			@Nullable Object[] parameters) {
+			@Nullable Object[] parameters, @Nullable Object instance) {
 		// <editor-fold desc="Get information from settings">
 		@Nullable
 		final String aopMode = getValueFromSettings("aopMode");
@@ -822,20 +966,30 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 		// </editor-fold>
 		// <editor-fold desc="Check parameters">
 		@Nullable
-		String commandIllegallyExecutedThroughParameter = (parameters == null || parameters.length == 0) ? null
-				: checkIfVariableCriteriaIsViolated(parameters, commandsAllowedToBeExecuted, argumentsAllowedToBePassed,
-						COMMAND_SYSTEM_IGNORE_PARAMETERS_EXCEPT.getOrDefault(declaringTypeName + "." + methodName,
-								IgnoreValues.NONE));
+		final Object[] checkedParameters = withFolderOfExec(parameters);
+		@Nullable
+		final Object[] checkedAttributes = withFolderOfBuilder(attributes, instance);
+		@Nullable
+		String commandIllegallyExecutedThroughParameter = (checkedParameters == null || checkedParameters.length == 0)
+				? null
+				: checkIfVariableCriteriaIsViolated(checkedParameters, commandsAllowedToBeExecuted,
+						argumentsAllowedToBePassed, COMMAND_SYSTEM_IGNORE_PARAMETERS_EXCEPT
+								.getOrDefault(declaringTypeName + "." + methodName, IgnoreValues.NONE));
 		if (commandIllegallyExecutedThroughParameter != null) {
 			throw AresSecurityViolation.create("command", action, commandIllegallyExecutedThroughParameter,
 					localize("security.advice.illegal.command.execution", commandSystemMethodToCheck,
 							localizeAction(action), quoteCommand(commandIllegallyExecutedThroughParameter),
 							describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
-							buildDenialReason("command", action, noAllowRuleConfigured)));
+							commandDenialReason(checkedParameters, commandsAllowedToBeExecuted,
+									argumentsAllowedToBePassed,
+									COMMAND_SYSTEM_IGNORE_PARAMETERS_EXCEPT
+											.getOrDefault(declaringTypeName + "." + methodName, IgnoreValues.NONE),
+									action, noAllowRuleConfigured)));
 		}
 		@Nullable
-		String pathIllegallyExecutedThroughParameter = (parameters == null || parameters.length == 0) ? null
-				: checkIfExecutablePathCriteriaIsViolated(parameters, pathsAllowedToBeExecuted,
+		String pathIllegallyExecutedThroughParameter = (checkedParameters == null || checkedParameters.length == 0)
+				? null
+				: checkIfExecutablePathCriteriaIsViolated(checkedParameters, pathsAllowedToBeExecuted,
 						COMMAND_SYSTEM_IGNORE_PARAMETERS_EXCEPT.getOrDefault(declaringTypeName + "." + methodName,
 								IgnoreValues.NONE));
 		if (pathIllegallyExecutedThroughParameter != null) {
@@ -855,20 +1009,26 @@ public final class JavaInstrumentationAdviceCommandSystemToolbox extends JavaIns
 		// </editor-fold>
 		// <editor-fold desc="Check attributes">
 		@Nullable
-		String commandIllegallyExecutedThroughAttribute = (attributes == null || attributes.length == 0) ? null
-				: checkIfVariableCriteriaIsViolated(attributes, commandsAllowedToBeExecuted, argumentsAllowedToBePassed,
-						COMMAND_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT.getOrDefault(declaringTypeName + "." + methodName,
-								IgnoreValues.NONE));
+		String commandIllegallyExecutedThroughAttribute = (checkedAttributes == null || checkedAttributes.length == 0)
+				? null
+				: checkIfVariableCriteriaIsViolated(checkedAttributes, commandsAllowedToBeExecuted,
+						argumentsAllowedToBePassed, COMMAND_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT
+								.getOrDefault(declaringTypeName + "." + methodName, IgnoreValues.NONE));
 		if (commandIllegallyExecutedThroughAttribute != null) {
 			throw AresSecurityViolation.create("command", action, commandIllegallyExecutedThroughAttribute,
 					localize("security.advice.illegal.command.execution", commandSystemMethodToCheck,
 							localizeAction(action), quoteCommand(commandIllegallyExecutedThroughAttribute),
 							describeSignature(fullMethodSignature) + describeCaller(studentCalledMethod),
-							buildDenialReason("command", action, noAllowRuleConfigured)));
+							commandDenialReason(checkedAttributes, commandsAllowedToBeExecuted,
+									argumentsAllowedToBePassed,
+									COMMAND_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT
+											.getOrDefault(declaringTypeName + "." + methodName, IgnoreValues.NONE),
+									action, noAllowRuleConfigured)));
 		}
 		@Nullable
-		String pathIllegallyExecutedThroughAttribute = (attributes == null || attributes.length == 0) ? null
-				: checkIfExecutablePathCriteriaIsViolated(attributes, pathsAllowedToBeExecuted,
+		String pathIllegallyExecutedThroughAttribute = (checkedAttributes == null || checkedAttributes.length == 0)
+				? null
+				: checkIfExecutablePathCriteriaIsViolated(checkedAttributes, pathsAllowedToBeExecuted,
 						COMMAND_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT.getOrDefault(declaringTypeName + "." + methodName,
 								IgnoreValues.NONE));
 		if (pathIllegallyExecutedThroughAttribute != null) {

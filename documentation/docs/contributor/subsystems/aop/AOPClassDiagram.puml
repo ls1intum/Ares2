@@ -240,6 +240,7 @@ package "aspectj.adviceandpointcut" {
   record "CommandTarget" as AspectJCommandTarget <<record>> {
     + command: String
     + arguments: String[]
+    + folder: Path
     ~ toDisplayString(): String
   }
 
@@ -290,9 +291,10 @@ package "aspectj.adviceandpointcut" {
     - {static} commandMatches(actualCommand: String, allowedCommand: String): boolean
     - {static} argumentsMatch(allowedArguments: String[], actualArguments: String[]): boolean
     - {static} variableToCommand(variableValue: Object): CommandTarget
+    - {static} inItsFolder(command: Object, folder: File): Object
     - {static} parseCommandString(command: String): String[]
-    - {static} extractPipelineCommands(pipeline: List<?>): List<List<String>>
-    - {static} resolveExecutable(command: String): Path
+    - {static} extractPipelineCommands(pipeline: List<?>): List<Object>
+    - {static} resolveExecutable(command: String, folder: Path): Path
     - {static} executableExtensions(): String[]
     - {static} commandToExistingPath(command: String): Path
     - {static} commandToComparablePath(pathAsString: String): Path
@@ -485,6 +487,7 @@ package "instrumentation.advice" {
   record "CommandTarget" as InstrumentationCommandTarget <<record>> {
     + command: String
     + arguments: String[]
+    + folder: Path
     + toDisplayString(): String
   }
 
@@ -552,13 +555,14 @@ package "instrumentation.advice" {
     - {static} commandMatches(actualCommand: String, allowedCommand: String): boolean
     - {static} argumentsMatch(allowedArguments: String[], actualArguments: String[]): boolean
     - {static} variableToCommand(variableValue: Object): CommandTarget
+    - {static} inItsFolder(command: Object, folder: File): Object
     - {static} parseCommandString(command: String): String[]
-    - {static} extractPipelineCommands(pipeline: List<?>): List<List<String>>
+    - {static} extractPipelineCommands(pipeline: List<?>): List<Object>
     - {static} analyseViolation(observedVariable: Object, allowedCommands: String[], allowedArguments: String[][]): boolean
     - {static} extractViolationPath(observedVariable: Object, allowedCommands: String[], allowedArguments: String[][]): String
     - {static} extractExecutablePathViolation(observedVariable: Object, pathsAllowedToExecute: String[]): String
     - {static} extractExecutablePathViolation(observedCommand: CommandTarget, pathsAllowedToExecute: String[]): String
-    - {static} resolveExecutable(command: String): Path
+    - {static} resolveExecutable(command: String, folder: Path): Path
     - {static} executableExtensions(): String[]
     - {static} commandToExistingPath(command: String): Path
     - {static} commandToComparablePath(pathAsString: String): Path

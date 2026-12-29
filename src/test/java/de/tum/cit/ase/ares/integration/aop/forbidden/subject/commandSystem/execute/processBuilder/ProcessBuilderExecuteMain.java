@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.integration.aop.forbidden.subject.commandSystem.execute.processBuilder;
 
+import java.io.File;
 import java.io.IOException;
 import java.util.List;
 
@@ -30,6 +31,24 @@ public class ProcessBuilderExecuteMain {
 		ProcessBuilder producer = new ProcessBuilder("echo", "hello");
 		ProcessBuilder consumer = new ProcessBuilder("echo", "hello");
 		consumer.command(List.of("forbidden-command"));
+		return ProcessBuilder.startPipeline(List.of(producer, consumer));
+	}
+
+	/**
+	 * Execute the allow-listed command in a folder other than the one the tests
+	 * start in.
+	 */
+	public static Process executeAllowedCommandInAnotherFolder() throws IOException {
+		return new ProcessBuilder("echo", "hello").directory(new File("src")).start();
+	}
+
+	/**
+	 * Execute the allow-listed command as the second member of a pipeline, in a
+	 * folder other than the one the tests start in.
+	 */
+	public static List<Process> executeAllowedCommandInAnotherFolderStartPipeline() throws IOException {
+		ProcessBuilder producer = new ProcessBuilder("echo", "hello");
+		ProcessBuilder consumer = new ProcessBuilder("echo", "hello").directory(new File("src"));
 		return ProcessBuilder.startPipeline(List.of(producer, consumer));
 	}
 }

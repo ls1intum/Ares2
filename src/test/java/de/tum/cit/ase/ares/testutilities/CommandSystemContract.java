@@ -44,6 +44,9 @@ public abstract class CommandSystemContract {
 	/** Key of the reason given when an allowed command's executable file is not. */
 	private static final String FILE_NOT_ALLOWED = "security.advice.denial.reason.command.executable.path.not.allowed";
 
+	/** Key of the reason given when only the folder of a command is not allowed. */
+	private static final String OTHER_FOLDER = "security.advice.denial.reason.command.other.folder";
+
 	/** A rule list that admits every command line. */
 	private static final String[] ANY_COMMAND = { "*" };
 
@@ -627,6 +630,139 @@ public abstract class CommandSystemContract {
 				.doesNotThrowAnyException();
 		assertFileRefused(runAll(List.of(new String[] { inside.toString() }, List.of(outside.toString()))),
 				shown(outside));
+	}
+
+	/**
+	 * Enters the check for {@code Runtime.exec(String[], String[], File)}.
+	 *
+	 * @param folder      the folder the command is to run in
+	 * @param commandLine the command and its arguments
+	 * @return the call, to run inside an assertion
+	 */
+	private ThrowingCallable execIn(File folder, String... commandLine) {
+		return call(Runtime.class, "exec", new Class<?>[] { String[].class, String[].class, File.class }, null,
+				new Object[] { commandLine, null, folder });
+	}
+
+	/**
+	 * An entry that names its arguments admits the command in the start folder
+	 * only. A command given as one text, a builder and each member of a pipeline
+	 * are held to that too.
+	 *
+	 * @param folder a fresh folder
+	 */
+	@Test
+	void namedArgumentsHoldTheCommandInTheStartFolder(@TempDir Path folder) {
+		allow(new String[] { "echo" }, new String[][] { { "hello" } });
+		File other = folder.toFile();
+		assertRefused(execIn(other, "echo", "hello"), "echo hello", OTHER_FOLDER);
+		assertRefused(call(Runtime.class, "exec", new Class<?>[] { String.class, String[].class, File.class }, null,
+				new Object[] { "echo hello", null, other }), "echo hello", OTHER_FOLDER);
+		assertRefused(start(new ProcessBuilder("echo", "hello").directory(other)), "echo hello", OTHER_FOLDER);
+		assertRefused(startPipeline(
+				List.of(new ProcessBuilder("echo", "hello"), new ProcessBuilder("echo", "hello").directory(other))),
+				"echo hello", OTHER_FOLDER);
+	}
+
+	/** Every plain way to name the start folder admits the command. */
+	@Test
+	void startFolderMayBeNamed() {
+		allow(new String[] { "echo" }, new String[][] { { "hello" } });
+		File start = new File("").getAbsoluteFile();
+		for (File folder : new File[] { null, new File("."), start, new File(start, ".") }) {
+			assertThatCode(execIn(folder, "echo", "hello")).doesNotThrowAnyException();
+			assertThatCode(start(new ProcessBuilder("echo", "hello").directory(folder))).doesNotThrowAnyException();
+		}
+		assertThatCode(startPipeline(
+				List.of(new ProcessBuilder("echo", "hello").directory(start), new ProcessBuilder("echo", "hello"))))
+						.doesNotThrowAnyException();
+	}
+
+	/** A way to the start folder through another one counts as another folder. */
+	@Test
+	void startFolderReachedThroughAnotherIsAnotherFolder() {
+		allow(new String[] { "echo" }, new String[][] { { "hello" } });
+		assertRefused(execIn(new File("src/.."), "echo", "hello"), "echo hello", OTHER_FOLDER);
+	}
+
+	/**
+	 * The sole argument {@code *} admits the command in every folder, while a
+	 * {@code *} beside another argument does not.
+	 *
+	 * @param folder a fresh folder
+	 */
+	@Test
+	void anyArgumentsAdmitEveryFolder(@TempDir Path folder) {
+		allow(new String[] { "echo" }, new String[][] { { "*" } });
+		File other = folder.toFile();
+		assertThatCode(execIn(other, "echo", "hello")).doesNotThrowAnyException();
+		assertThatCode(start(new ProcessBuilder("echo", "hello").directory(other))).doesNotThrowAnyException();
+		assertThatCode(startPipeline(List.of(new ProcessBuilder("echo", "hello").directory(other))))
+				.doesNotThrowAnyException();
+		allow(new String[] { "echo" }, new String[][] { { "-n", "*" } });
+		assertRefused(execIn(other, "echo", "-n", "hi"), "echo -n hi", OTHER_FOLDER);
+	}
+
+	/**
+	 * A command no entry allows keeps its reason in another folder.
+	 *
+	 * @param folder a fresh folder
+	 */
+	@Test
+	void forbiddenCommandKeepsItsReasonInAnotherFolder(@TempDir Path folder) {
+		allow(new String[] { "echo" }, new String[][] { { "hello" } });
+		assertRefused(execIn(folder.toFile(), "echo", "world"), "echo world", NOT_ALLOWED);
+		assertRefused(startPipeline(List.of(new ProcessBuilder("echo", "hello").directory(folder.toFile()),
+				new ProcessBuilder("echo", "world"))), "echo hello", NOT_ALLOWED);
+		allow(new String[0], new String[0][]);
+		assertRefused(execIn(folder.toFile(), "echo", "hello"), "echo hello",
+				"security.advice.denial.reason.no.rule.command");
+	}
+
+	/** A folder of a class from outside the JDK is refused, even with {@code *}. */
+	@Test
+	void folderOfAForeignClassIsRefused() {
+		allow(ANY_COMMAND, ANY_ARGUMENTS);
+		File foreign = new ForeignFolder();
+		assertThatThrownBy(execIn(foreign, "echo", "hello")).isInstanceOf(SecurityException.class)
+				.hasMessageContaining(ForeignFolder.class.getName());
+		assertThatThrownBy(start(new ProcessBuilder("echo", "hello").directory(foreign)))
+				.isInstanceOf(SecurityException.class).hasMessageContaining(ForeignFolder.class.getName());
+	}
+
+	/**
+	 * A relative program is looked up in the folder of the command, with the links
+	 * of that folder followed.
+	 *
+	 * @param folder a fresh folder
+	 * @throws IOException if the files cannot be created
+	 */
+	@Test
+	void relativeExecutableIsFoundFromTheCommandFolder(@TempDir Path folder) throws IOException {
+		assumeFalse(File.separatorChar == '\\', "Windows finds a relative program from the folder of the JVM");
+		Path inside = executable(folder.resolve("bin"));
+		Path outside = executable(folder.resolve("other"));
+		allowExecutables(inside.getParent().toString());
+		assertThatCode(execIn(inside.getParent().toFile(), "./tool")).doesNotThrowAnyException();
+		assertFileRefused(execIn(outside.getParent().toFile(), "./tool"), shown(outside));
+		assertFileRefused(start(new ProcessBuilder("./tool").directory(outside.getParent().toFile())), shown(outside));
+		Path deep = Files.createDirectories(outside.getParent().resolve("deep"));
+		Path link = Files.createSymbolicLink(inside.getParent().resolve("link"), deep);
+		assertFileRefused(execIn(link.resolve("..").toFile(), "./tool"), shown(outside));
+		assertFileRefused(execIn(outside.getParent().toFile(), "./missing"),
+				outside.toRealPath().resolveSibling("./missing").toString());
+	}
+
+	/** A folder type defined outside the JDK, which can change its answers. */
+	private static final class ForeignFolder extends File {
+
+		/** Version of the serialised form. */
+		private static final long serialVersionUID = 1L;
+
+		/** Creates the folder, naming the one the tests start in. */
+		ForeignFolder() {
+			super(".");
+		}
 	}
 
 	/**
