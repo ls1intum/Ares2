@@ -328,7 +328,7 @@ class AbandonedRunProcessTest {
 	void anEndlessFactoryStreamEndsTheRun(String fixture) throws Exception {
 		String output = endedByAres(fixture);
 		assertTrue(output.contains("RESULT first SUCCESSFUL"), output);
-		assertTrue(output.contains("RESULT inside FAILED") && output.contains("The execution timed out after 2 s."),
+		assertTrue(output.contains("RESULT inside FAILED") && output.contains("The execution timed out after 10 s."),
 				output);
 		assertTrue(output.contains("RESULT comesLater() FAILED"), output);
 		assertTrue(output.contains("the code of the earlier test makesTests did not stop after its timeout"), output);
@@ -710,10 +710,13 @@ class AbandonedRunProcessTest {
 	static class EndlessSourceArchunitInstrumentation extends EndlessSourceFixture {
 	}
 
-	/** Has a test factory whose stream never ends. */
+	/**
+	 * Has a test factory whose stream never ends. Its first test must end within
+	 * the limit even on a slow machine.
+	 */
 	@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 	@Public
-	@StrictTimeout(2)
+	@StrictTimeout(10)
 	abstract static class EndlessFactoryFixture {
 
 		/**

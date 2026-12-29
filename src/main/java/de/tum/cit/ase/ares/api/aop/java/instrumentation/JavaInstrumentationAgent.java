@@ -601,6 +601,8 @@ public final class JavaInstrumentationAgent {
 						JavaInstrumentationBindingDefinitions::createInspectPathMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_CREATE_THREADS,
 						JavaInstrumentationBindingDefinitions::createCreateThreadMethodBinding),
+				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_START_WORKERS,
+						JavaInstrumentationBindingDefinitions::createStartWorkerMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_EXECUTE_COMMANDS,
 						JavaInstrumentationBindingDefinitions::createExecuteCommandMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_ACCEPT_CONNECTIONS,
