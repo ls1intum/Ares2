@@ -1,0 +1,266 @@
+package de.tum.cit.ase.ares.integration.aop.allowed;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.lang.reflect.Method;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
+import java.net.ProxySelector;
+import java.net.http.HttpClient;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.function.Executable;
+
+import de.tum.cit.ase.ares.api.Policy;
+import de.tum.cit.ase.ares.api.jupiter.PublicTest;
+import de.tum.cit.ase.ares.integration.aop.allowed.subject.proxies.ProxiesMain;
+
+/**
+ * Checks in all four modes that a permitted address is reached only through
+ * proxies the policy allows. Nothing listens on any of the ports, so a way that
+ * is not refused fails with an {@code IOException}.
+ */
+class ProxyChoiceTest {
+
+	/** The folder of the policies. */
+	private static final String POLICIES = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/";
+
+	/** The folder of the student code. */
+	private static final String WITHIN = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/proxies";
+
+	/** A port the policy allows only to connect to. */
+	private static final int ONLY_CONNECT = 47125;
+
+	/** A port the policy does not name. */
+	private static final int FORBIDDEN = 47126;
+
+	/** A port the policy allows. */
+	private static final int ALLOWED = 47128;
+
+	/** The selector of the whole program. */
+	private ProxySelector before;
+
+	/** Remembers the selector of the whole program. */
+	@BeforeEach
+	void rememberTheSelector() {
+		before = ProxySelector.getDefault();
+	}
+
+	/** Puts the selector of the whole program back. */
+	@AfterEach
+	void restoreTheSelector() {
+		ProxySelector.setDefault(before);
+	}
+
+	/**
+	 * Expects a refusal that names a port.
+	 *
+	 * @param name the name of the way
+	 * @param port the port
+	 * @param call the way
+	 */
+	private static void assertRefused(String name, int port, Executable call) {
+		String message = assertThrows(SecurityException.class, call, name).getMessage();
+		assertTrue(message.contains(":" + port), message);
+	}
+
+	/**
+	 * Names a proxy.
+	 *
+	 * @param type its type
+	 * @param port its port
+	 * @return the proxy
+	 */
+	private static Proxy proxy(Proxy.Type type, int port) throws IOException {
+		return ProxiesMain.proxy(type, port);
+	}
+
+	/** Expects a refusal for each way through a proxy that is not allowed. */
+	private static void refuseForbiddenProxies() throws Exception {
+		for (int port : new int[] { FORBIDDEN, ONLY_CONNECT }) {
+			List<Proxy> http = List.of(proxy(Proxy.Type.HTTP, port), proxy(Proxy.Type.HTTP, ALLOWED));
+			List<Proxy> socks = List.of(proxy(Proxy.Type.SOCKS, port));
+			assertAll(Stream.concat(refusals(ProxiesMain.throughHttp(), http, port),
+					refusals(ProxiesMain.throughSocks(), socks, port)));
+		}
+	}
+
+	/**
+	 * Expects a refusal for each way.
+	 *
+	 * @param ways    the ways
+	 * @param proxies the proxies to choose
+	 * @param port    the port the refusals name
+	 * @return the checks
+	 */
+	private static Stream<Executable> refusals(Map<String, ProxiesMain.Way> ways, List<Proxy> proxies, int port) {
+		return ways.entrySet().stream()
+				.map(way -> () -> assertRefused(way.getKey(), port, () -> way.getValue().go(proxies)));
+	}
+
+	/**
+	 * Expects that each way through an allowed proxy is tried, and none after it
+	 * that is not allowed. A client ignores a SOCKS proxy and connects directly.
+	 */
+	private static void useAllowedProxies() throws Exception {
+		List<Proxy> http = List.of(proxy(Proxy.Type.HTTP, ALLOWED), proxy(Proxy.Type.HTTP, FORBIDDEN));
+		List<Proxy> socks = List.of(proxy(Proxy.Type.SOCKS, ALLOWED), proxy(Proxy.Type.SOCKS, FORBIDDEN));
+		assertAll(Stream.concat(attempts(ProxiesMain.throughHttp(), http), attempts(ProxiesMain.throughSocks(), socks)));
+		List<Proxy> ignored = List.of(proxy(Proxy.Type.SOCKS, FORBIDDEN));
+		assertThrows(IOException.class, () -> ProxiesMain.send(ProxiesMain.withOwn(ignored)));
+		assertThrows(IOException.class, () -> ProxiesMain.send(ProxiesMain.withOwn(List.of(Proxy.NO_PROXY))));
+		assertEquals(ignored, ProxiesMain.ask(ignored));
+		assertEquals(ignored, ProxiesMain.askOnAnotherThread(ignored));
+		assertTrue(ProxiesMain.keepsItsSelector());
+	}
+
+	/**
+	 * Expects that each way is tried.
+	 *
+	 * @param ways    the ways
+	 * @param proxies the proxies to choose
+	 * @return the checks
+	 */
+	private static Stream<Executable> attempts(Map<String, ProxiesMain.Way> ways, List<Proxy> proxies) {
+		return ways.entrySet().stream()
+				.map(way -> () -> assertThrows(IOException.class, () -> way.getValue().go(proxies), way.getKey()));
+	}
+
+	/**
+	 * Expects that a client built where Ares does not look is checked with AspectJ
+	 * when the code sends, and refused if it does not tell its proxies.
+	 */
+	private static void checkClientsOfALibrary() throws Exception {
+		Method choice = HttpClient.Builder.class.getMethod("proxy", ProxySelector.class);
+		for (int port : new int[] { FORBIDDEN, ALLOWED }) {
+			HttpClient.Builder builder = HttpClient.newBuilder();
+			choice.invoke(builder, ProxySelector.of((InetSocketAddress) proxy(Proxy.Type.HTTP, port).address()));
+			HttpClient client = builder.build();
+			if (port == ALLOWED) {
+				assertThrows(IOException.class, () -> ProxiesMain.send(client));
+			} else {
+				assertRefused("a client of a library", port, () -> ProxiesMain.send(client));
+			}
+		}
+		HttpClient silent = (HttpClient) HttpClient.class.getMethod("newHttpClient").invoke(null);
+		String message = assertThrows(SecurityException.class, () -> ProxiesMain.send(silent)).getMessage();
+		assertTrue(message.contains("cannot tell which proxy"), message);
+	}
+
+	/** Expects that a client the test built is checked when the code sends. */
+	private static void checkClientsOfTheTest() throws Exception {
+		InetSocketAddress forbidden = (InetSocketAddress) proxy(Proxy.Type.HTTP, FORBIDDEN).address();
+		InetSocketAddress allowed = (InetSocketAddress) proxy(Proxy.Type.HTTP, ALLOWED).address();
+		HttpClient refused = HttpClient.newBuilder().proxy(ProxySelector.of(forbidden)).build();
+		assertRefused("a client of the test", FORBIDDEN, () -> ProxiesMain.send(refused));
+		HttpClient used = HttpClient.newBuilder().proxy(ProxySelector.of(allowed)).build();
+		assertThrows(IOException.class, () -> ProxiesMain.send(used));
+		assertThrows(IOException.class, () -> ProxiesMain.send(HttpClient.newHttpClient()));
+	}
+
+	/** Checks the proxies with ArchUnit and AspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/aspectj/PolicyProxies.yaml", withinPath = WITHIN)
+	void test_forbiddenProxyIsRefusedMavenArchunitAspectJ() throws Exception {
+		refuseForbiddenProxies();
+	}
+
+	/** Checks the proxies with ArchUnit and instrumentation. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/instrumentation/PolicyProxies.yaml", withinPath = WITHIN)
+	void test_forbiddenProxyIsRefusedMavenArchunitInstrumentation() throws Exception {
+		refuseForbiddenProxies();
+	}
+
+	/** Checks the proxies with WALA and AspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/aspectj/PolicyProxies.yaml", withinPath = WITHIN)
+	void test_forbiddenProxyIsRefusedMavenWalaAspectJ() throws Exception {
+		refuseForbiddenProxies();
+	}
+
+	/** Checks the proxies with WALA and instrumentation. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/instrumentation/PolicyProxies.yaml", withinPath = WITHIN)
+	void test_forbiddenProxyIsRefusedMavenWalaInstrumentation() throws Exception {
+		refuseForbiddenProxies();
+	}
+
+	/** Checks the proxies with ArchUnit and AspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/aspectj/PolicyProxies.yaml", withinPath = WITHIN)
+	void test_allowedProxyIsUsedMavenArchunitAspectJ() throws Exception {
+		useAllowedProxies();
+	}
+
+	/** Checks the proxies with ArchUnit and instrumentation. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/instrumentation/PolicyProxies.yaml", withinPath = WITHIN)
+	void test_allowedProxyIsUsedMavenArchunitInstrumentation() throws Exception {
+		useAllowedProxies();
+	}
+
+	/** Checks the proxies with WALA and AspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/aspectj/PolicyProxies.yaml", withinPath = WITHIN)
+	void test_allowedProxyIsUsedMavenWalaAspectJ() throws Exception {
+		useAllowedProxies();
+	}
+
+	/** Checks the proxies with WALA and instrumentation. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/instrumentation/PolicyProxies.yaml", withinPath = WITHIN)
+	void test_allowedProxyIsUsedMavenWalaInstrumentation() throws Exception {
+		useAllowedProxies();
+	}
+
+	/** Checks the proxies with ArchUnit and AspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/aspectj/PolicyProxies.yaml", withinPath = WITHIN)
+	void test_clientOfTheTestIsCheckedMavenArchunitAspectJ() throws Exception {
+		checkClientsOfTheTest();
+	}
+
+	/** Checks the proxies with ArchUnit and instrumentation. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/instrumentation/PolicyProxies.yaml", withinPath = WITHIN)
+	void test_clientOfTheTestIsCheckedMavenArchunitInstrumentation() throws Exception {
+		checkClientsOfTheTest();
+	}
+
+	/** Checks the proxies with WALA and AspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/aspectj/PolicyProxies.yaml", withinPath = WITHIN)
+	void test_clientOfTheTestIsCheckedMavenWalaAspectJ() throws Exception {
+		checkClientsOfTheTest();
+	}
+
+	/** Checks the proxies with WALA and instrumentation. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/instrumentation/PolicyProxies.yaml", withinPath = WITHIN)
+	void test_clientOfTheTestIsCheckedMavenWalaInstrumentation() throws Exception {
+		checkClientsOfTheTest();
+	}
+
+	/** Checks clients of a library with ArchUnit and AspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/aspectj/PolicyProxies.yaml", withinPath = WITHIN)
+	void test_clientOfALibraryIsCheckedMavenArchunitAspectJ() throws Exception {
+		checkClientsOfALibrary();
+	}
+
+	/** Checks clients of a library with WALA and AspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/aspectj/PolicyProxies.yaml", withinPath = WITHIN)
+	void test_clientOfALibraryIsCheckedMavenWalaAspectJ() throws Exception {
+		checkClientsOfALibrary();
+	}
+}

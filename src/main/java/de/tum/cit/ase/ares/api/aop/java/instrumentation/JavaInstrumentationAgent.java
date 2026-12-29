@@ -593,6 +593,8 @@ public final class JavaInstrumentationAgent {
 						JavaInstrumentationBindingDefinitions::createAcceptNetworkMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_ACCEPT_CONNECTIONS,
 						JavaInstrumentationBindingDefinitions::createAcceptNetworkConstructorBinding),
+				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CHOOSE_PROXIES,
+						JavaInstrumentationBindingDefinitions::createChooseProxyMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_CONNECT_TO_NETWORK,
 						JavaInstrumentationBindingDefinitions::createConnectNetworkMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_SEND_TO_NETWORK,

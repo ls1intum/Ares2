@@ -8,6 +8,7 @@ import java.lang.invoke.MethodType;
 import java.lang.invoke.SerializedLambda;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.net.http.HttpClient;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -104,8 +105,8 @@ public final class JavaAspectJCallCheck {
 	private final boolean changesXmlParser;
 
 	/**
-	 * Whether the call may replace the proxy selector with which Ares watches the
-	 * connections of XML parsers.
+	 * Whether the call may replace the proxy selector with which Ares watches
+	 * proxies, or creates an HTTP client that keeps it.
 	 */
 	private final boolean changesProxies;
 
@@ -390,6 +391,9 @@ public final class JavaAspectJCallCheck {
 	 * @throws Throwable the refusal
 	 */
 	private void check(@Nonnull Object[] values) throws Throwable {
+		if (changesProxies) {
+			JavaAspectJNetworkSystemAdviceDefinitions.watchProxies();
+		}
 		if (!mayRunOtherCode) {
 			askAdvice(values);
 			if (changesXmlParser) {
@@ -412,8 +416,8 @@ public final class JavaAspectJCallCheck {
 
 	/**
 	 * Ends what {@link #check} holds, when the call returned or threw or was
-	 * refused. An XML parser gets its checking resolver back, and Ares watches its
-	 * connections again.
+	 * refused. An XML parser gets its checking resolver back, and Ares watches
+	 * proxies again.
 	 *
 	 * @param values not used
 	 */
@@ -425,7 +429,7 @@ public final class JavaAspectJCallCheck {
 			JavaAspectJFileSystemAdviceDefinitions.guardAgain(CHANGES.get().pop());
 		}
 		if (changesProxies) {
-			JavaAspectJNetworkSystemAdviceDefinitions.watchConnectionsOfXmlParsers();
+			JavaAspectJNetworkSystemAdviceDefinitions.watchProxies();
 		}
 	}
 
@@ -580,6 +584,9 @@ public final class JavaAspectJCallCheck {
 	 */
 	private void opened(@Nonnull Object[] values) {
 		CREATING.remove();
+		if (values[0] instanceof HttpClient client) {
+			JavaAspectJNetworkSystemAdviceDefinitions.rememberClient(client);
+		}
 		if (isEnforcing() && isAboutFiles()) {
 			JavaAspectJFileSystemAdviceDefinitions.rememberOpened(values[0], onObject);
 		}

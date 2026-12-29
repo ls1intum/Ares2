@@ -1064,6 +1064,20 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	}
 
 	/**
+	 * Names the JDK class that called the method being checked.
+	 *
+	 * @return the class, or {@code null} if other code called it
+	 */
+	@Nullable
+	static String jdkClassCallingTheCheckedMethod() {
+		String advice = JavaInstrumentationAdviceAbstractToolbox.class.getPackageName() + ".";
+		return STACK_WALKER_WITH_CLASS_REFERENCE
+				.walk(frames -> frames.dropWhile(frame -> frame.getClassName().startsWith(advice)).skip(1).findFirst()
+						.map(StackWalker.StackFrame::getDeclaringClass).filter(caller -> jdkModuleName(caller) != null)
+						.map(Class::getName).orElse(null));
+	}
+
+	/**
 	 * Skips the frames of this check at the top of a call stack.
 	 *
 	 * @param frames the stack, newest first

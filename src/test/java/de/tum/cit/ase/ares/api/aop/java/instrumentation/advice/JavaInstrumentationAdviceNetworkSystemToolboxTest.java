@@ -837,7 +837,7 @@ class JavaInstrumentationAdviceNetworkSystemToolboxTest {
 	@Test
 	void deriveActionChecks_checksBothRealActionsForTheFourCompositeNetworkMethods() throws Exception {
 		Method deriveActionChecks = JavaInstrumentationAdviceNetworkSystemToolbox.class
-				.getDeclaredMethod("deriveActionChecks", String.class, String.class, Object.class);
+				.getDeclaredMethod("deriveActionChecks", String.class, String.class, Object.class, Object[].class);
 		deriveActionChecks.setAccessible(true);
 
 		HttpClient httpClient = HttpClient.newHttpClient();
@@ -862,7 +862,7 @@ class JavaInstrumentationAdviceNetworkSystemToolboxTest {
 	private static void assertActionNames(Method deriveActionChecks, String defaultAction, String methodName,
 			Object instance, String... expectedActions) throws Exception {
 		List<Map.Entry<String, Boolean>> actionsToValidate = (List<Map.Entry<String, Boolean>>) deriveActionChecks
-				.invoke(null, defaultAction, methodName, instance);
+				.invoke(null, defaultAction, methodName, instance, null);
 		List<String> actualActions = actionsToValidate.stream().map(Map.Entry::getKey).toList();
 		assertEquals(List.of(expectedActions), actualActions);
 	}

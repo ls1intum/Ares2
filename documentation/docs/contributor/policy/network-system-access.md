@@ -47,6 +47,27 @@ consulted.
 Phobos is meant to apply the allow-list to the whole process, including anything the JVM shells
 out to; see [ls1intum/phobos](https://github.com/ls1intum/phobos).
 
+### Proxies
+
+The Java Development Kit (JDK) connects to a proxy itself. It names the address behind the proxy to the network, not the
+proxy, so Ares checks proxies on their own. A proxy needs all three permissions, because everything
+sent and received goes through it.
+
+- `deriveActionChecks()` of both modes checks a `Proxy` in a call, as in `new Socket(proxy)` or
+  `url.openConnection(proxy)`.
+- With instrumentation, `JavaInstrumentationChooseProxyMethodAdvice` runs when
+  `ProxySelector.select(URI)` returns. It covers every selector, including one the student code wrote.
+- With AspectJ, `CheckingProxySelector` stands before the default selector and before each one the
+  code gives to an `HttpClient.Builder`. `HttpClient.proxy()` still returns the selector of the code.
+
+Both look only at a call the JDK makes, since only then a connection follows. This happens on the
+thread that connects, so the student code is still on the call stack. `HttpClient` is stricter than the
+other classes: it takes the first proxy only, and ignores it unless it is an HTTP proxy.
+
+An `HttpClient` keeps the default selector it finds while it is built, and does not tell which one that is.
+The AspectJ aspect therefore remembers the clients built in woven code. `checkProxiesOfClient()`
+looks at any other client when the student code sends with it.
+
 ## Where the code lives
 
 - `policy/policySubComponents/NetworkPermission.java`

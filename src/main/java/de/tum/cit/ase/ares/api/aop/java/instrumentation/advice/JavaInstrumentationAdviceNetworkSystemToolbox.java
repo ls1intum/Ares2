@@ -6,6 +6,7 @@ import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketAddress;
@@ -1195,6 +1196,10 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 			int port = url.getPort() >= 0 ? url.getPort() : defaultPort;
 			return new NetworkTarget(url.getHost(), port >= 0 ? port : -1, null, isWebAddress(url.getProtocol()));
 		}
+		if (value instanceof Proxy proxy) {
+			requireTrustedRuntimeType(value);
+			return variableToTarget(proxy.address());
+		}
 		if (value instanceof URLConnection urlConnection) {
 			requireTrustedRuntimeType(value);
 			return variableToTarget(urlOfConnection(urlConnection));
@@ -1925,15 +1930,20 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	 * Lists the network actions one call has to be allowed to do. Most calls do
 	 * one, the default of their pointcut. A web request connects, sends and
 	 * receives, and so does reading a URL or its connection. Writing to a URL
-	 * connection connects and sends. Each is checked on its own.
+	 * connection connects and sends. So does a proxy, which also answers. Each is
+	 * checked on its own.
 	 *
 	 * @param defaultAction the action of the pointcut, such as {@code connect}
 	 * @param methodName    the method called
 	 * @param instance      the receiver, or {@code null}
+	 * @param parameters    the arguments, or {@code null}
 	 * @return the actions, each with {@code false}
 	 */
 	private static List<Map.Entry<String, Boolean>> deriveActionChecks(@Nonnull String defaultAction,
-			@Nonnull String methodName, @Nullable Object instance) {
+			@Nonnull String methodName, @Nullable Object instance, @Nullable Object[] parameters) {
+		if (parameters != null && Arrays.stream(parameters).anyMatch(Proxy.class::isInstance)) {
+			return List.of(Map.entry("connect", false), Map.entry("send", false), Map.entry("receive", false));
+		}
 		if (instance != null && ("send".equals(methodName) || "sendAsync".equals(methodName))) {
 			try {
 				Class<?> httpClientClass = Class.forName("java.net.http.HttpClient", false,
@@ -2554,6 +2564,58 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	}
 
 	/**
+	 * Checks the proxies a selector names, if the JDK asked for them and so is
+	 * about to connect. The JDK tries them in turn, so it gets those before the
+	 * first forbidden one. An {@code HttpClient} uses only the first one and only
+	 * for HTTP. The list may be of the student code, so it is copied before any
+	 * check and none of its methods runs during one.
+	 *
+	 * @param chosen what the selector returned
+	 * @return the proxies the JDK may connect to
+	 * @throws SecurityException if the first one is forbidden
+	 */
+	@Nullable
+	public static Object allowedProxies(@Nullable Object chosen) {
+		String asking = "INSTRUMENTATION".equals(getValueFromSettings("aopMode")) ? jdkClassCallingTheCheckedMethod()
+				: null;
+		if (asking == null || !(chosen instanceof List<?> proxies)) {
+			return chosen;
+		}
+		List<Proxy> candidates = new ArrayList<>();
+		for (Object proxy : proxies) {
+			candidates.add(copyOf((Proxy) proxy));
+		}
+		if (asking.startsWith("jdk.internal.net.http.")) {
+			candidates.removeIf(candidate -> candidate != candidates.get(0));
+			candidates.replaceAll(first -> first.type() == Proxy.Type.HTTP ? first : Proxy.NO_PROXY);
+		}
+		for (int i = 0; i < candidates.size(); i++) {
+			try {
+				checkNetworkSystemInteraction("connect", "java.net.ProxySelector", "select", "(java.net.URI)", null,
+						new Object[] { candidates.get(i) }, null);
+			} catch (SecurityException refusal) {
+				if (i == 0) {
+					throw refusal;
+				}
+				return candidates.subList(0, i);
+			}
+		}
+		return candidates;
+	}
+
+	/**
+	 * Copies a proxy, whose class may be of the student code.
+	 *
+	 * @param proxy the proxy
+	 * @return a proxy of the JDK's own class
+	 */
+	@Nonnull
+	private static Proxy copyOf(@Nonnull Proxy proxy) {
+		SocketAddress address = proxy.address();
+		return address == null ? Proxy.NO_PROXY : new Proxy(proxy.type(), address);
+	}
+
+	/**
 	 * Tells whether this call is the receive a datagram channel's connect makes to
 	 * throw away datagrams that arrived before it connected. That receive hands
 	 * nothing to the student, and the connect itself is checked as a connect.
@@ -2673,7 +2735,8 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 			return;
 		}
 		boolean onlyMovesBytes = onlyMovesBytes(action, instance);
-		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, methodName, instance);
+		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, methodName, instance,
+				parameters);
 		for (Map.Entry<String, Boolean> actionCheck : actionsToValidate) {
 			checkNetworkSystemInteractionForAction(actionCheck.getKey(), declaringTypeName, methodName,
 					onlyMovesBytes ? null : attributes, onlyMovesBytes ? null : parameters, instance,
