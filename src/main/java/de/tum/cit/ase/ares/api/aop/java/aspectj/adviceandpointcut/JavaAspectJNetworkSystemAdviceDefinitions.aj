@@ -2755,7 +2755,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	@Nullable
 	static Object withoutAres(@Nullable Object selector) {
 		return selector instanceof Optional<?> optional
-				&& optional.orElse(null) instanceof CheckingProxySelector checking ? Optional.of(checking.before)
+				&& optional.orElse(null) instanceof CheckingProxySelector checking ? Optional.ofNullable(checking.before)
 						: selector;
 	}
 

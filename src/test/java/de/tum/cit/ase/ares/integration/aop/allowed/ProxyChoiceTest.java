@@ -14,6 +14,7 @@ import java.net.ProxySelector;
 import java.net.http.HttpClient;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
@@ -157,7 +158,29 @@ class ProxyChoiceTest {
 		}
 		HttpClient silent = (HttpClient) HttpClient.class.getMethod("newHttpClient").invoke(null);
 		String message = assertThrows(SecurityException.class, () -> ProxiesMain.send(silent)).getMessage();
-		assertTrue(message.contains("cannot tell which proxy"), message);
+		assertTrue(message.contains("(*)") && message.contains("(0)"), message);
+		showNoSelectorWhereThereIsNone(choice);
+	}
+
+	/**
+	 * Expects that a client shows no selector if a library gave it the default one
+	 * while there was none.
+	 *
+	 * @param choice the method that gives a client its selector
+	 */
+	private static void showNoSelectorWhereThereIsNone(Method choice) throws Exception {
+		ProxySelector before = ProxySelector.getDefault();
+		ProxySelector.setDefault(null);
+		try {
+			Object chosen = ProxySelector.class.getMethod("getDefault").invoke(null);
+			HttpClient.Builder builder = HttpClient.newBuilder();
+			if (chosen != null) {
+				choice.invoke(builder, chosen);
+			}
+			assertEquals(Optional.empty(), builder.build().proxy());
+		} finally {
+			ProxySelector.setDefault(before);
+		}
 	}
 
 	/** Expects that a client the test built is checked when the code sends. */

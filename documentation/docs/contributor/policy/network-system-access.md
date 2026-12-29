@@ -53,8 +53,8 @@ The Java Development Kit (JDK) connects to a proxy itself. It names the address 
 proxy, so Ares checks proxies on their own. A proxy needs all three permissions, because everything
 sent and received goes through it.
 
-- `deriveActionChecks()` of both modes checks a `Proxy` in a call, as in `new Socket(proxy)` or
-  `url.openConnection(proxy)`.
+- `checkNetworkSystemInteraction()` of both modes checks a `Proxy` in a call for the three permissions, as
+  in `new Socket(proxy)` or `url.openConnection(proxy)`. The address behind it keeps its own check.
 - With instrumentation, `JavaInstrumentationChooseProxyMethodAdvice` runs when
   `ProxySelector.select(URI)` returns. It covers every selector, including one the student code wrote.
 - With AspectJ, `CheckingProxySelector` stands before the default selector and before each one the
