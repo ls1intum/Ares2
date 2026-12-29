@@ -233,7 +233,13 @@ entry in each of them:
 | A pool whose factory returns a `Thread` subclass without a `run` method | nothing | each new thread, as `java.util.concurrent.ThreadPoolExecutor$Worker` |
 
 A pool that already has an idle worker needs no new one, so with instrumentation a second `invoke` on
-the same pool can need no unit.
+the same pool can need no unit. A new worker needs none either if it replaces one that ended.
+
+A `ForkJoinPool` starts further workers on its own, for example when one waits for a result. Once Ares has
+counted a worker of a pool, instrumentation limits these workers with the same number. A pool that gets no
+further worker keeps running its tasks on those it has, and nobody sees a refusal. Tasks that wait for each
+other can then block until the time limit of the test. Workers that an earlier test started stay, and do not
+count again.
 
 With instrumentation, a thread that a pool starts without a task needs two units if the pool uses Java's own
 thread factory. Ares counts one when the factory makes the thread, and one when the pool starts it. With a

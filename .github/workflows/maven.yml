@@ -261,7 +261,7 @@ jobs:
       - name: Thread tests on JDK 17
         run: >-
           mvn test -f pom.xml -Puse-compiled-classes
-          -Dtest='ThreadForkingAndPublishingTest,ThreadFactoryTest,JavaAspectJCheckedCallsTest'
+          -Dtest='ThreadForkingAndPublishingTest,ThreadFactoryTest,ThreadWorkerLimitTest,JavaAspectJCheckedCallsTest'
           -DfailIfNoTests=true
           -Dsurefire.reportNameSuffix=jdk17
 

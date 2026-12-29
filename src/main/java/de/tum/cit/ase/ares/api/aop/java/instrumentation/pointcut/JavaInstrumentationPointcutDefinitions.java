@@ -938,6 +938,25 @@ public final class JavaInstrumentationPointcutDefinitions {
 			// java.lang
 			Map.entry("java.lang.Runtime", List.of("exec")),
 			Map.entry("java.lang.ProcessBuilder", List.of("start", "startPipeline")));
+
+	/**
+	 * The method with which a fork-join pool starts a worker. Nothing is refused
+	 * there, a pool that gets no further worker only goes on with those it has.
+	 */
+	public static final Map<String, List<String>> METHODS_WHICH_START_WORKERS = Map
+			.of("java.util.concurrent.ForkJoinPool", List.of("createWorker"));
+
+	/**
+	 * Selects the JDK's own method that starts a worker, but no method of the same
+	 * name in a pool of the supervised code.
+	 *
+	 * @return the matcher of that method
+	 */
+	static ElementMatcher.Junction<MethodDescription> getStartWorkerMatcher() {
+		return ElementMatchers.<MethodDescription>named("createWorker").and(ElementMatchers.takesNoArguments())
+				.and(ElementMatchers.returns(boolean.class)).and(ElementMatchers.isPrivate())
+				.and(ElementMatchers.isDeclaredBy(ElementMatchers.named("java.util.concurrent.ForkJoinPool")));
+	}
 	// </editor-fold>
 
 	// <editor-fold desc="Network accept">

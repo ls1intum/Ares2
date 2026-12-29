@@ -1195,6 +1195,197 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		return true;
 	}
 
+	/** The method with which a fork-join pool starts a worker. */
+	private static final String CREATE_WORKER = "createWorker";
+
+	/**
+	 * What stops a worker a pool wants on its own. The pool takes back what it
+	 * counted for that worker, then the agent drops the exception, so nobody sees
+	 * it.
+	 */
+	private static final SecurityException WORKER_WITHHELD = new SecurityException(CREATE_WORKER);
+
+	/**
+	 * The fork-join pools the supervised code made start a counted worker, compared
+	 * by identity and held weakly. A later test limits them too.
+	 */
+	private static final List<WeakReference<Object>> POOLS_WITH_COUNTED_WORKERS = new ArrayList<>();
+
+	/**
+	 * The places the running test's counted workers take, each with a weak
+	 * reference to the pool, one to the worker, and the class it counted by. A
+	 * place whose worker ended is free. This list is also the lock for the pools
+	 * and {@link #allowancesOfCountedWorkers}.
+	 */
+	private static final List<Object[]> COUNTED_WORKERS = new ArrayList<>();
+
+	/**
+	 * The allowed thread classes of the test that {@link #COUNTED_WORKERS} belongs
+	 * to, compared by identity: each test gets an array of its own.
+	 */
+	private static String[] allowancesOfCountedWorkers = null;
+
+	/**
+	 * Tells whether an exception only withholds a worker from a fork-join pool.
+	 *
+	 * @param thrown the exception, or {@code null}
+	 * @return whether it does
+	 */
+	public static boolean isWorkerWithheld(@Nullable Throwable thrown) {
+		return thrown == WORKER_WITHHELD;
+	}
+
+	/**
+	 * Returns the pool of a worker from its field, since the supervised code may
+	 * override the method that names it.
+	 *
+	 * @param worker the worker
+	 * @return its pool
+	 */
+	@Nonnull
+	private static Object poolOf(@Nonnull ForkJoinWorkerThread worker) {
+		try {
+			return readField(ForkJoinWorkerThread.class.getDeclaredField("pool"), worker);
+		} catch (NoSuchFieldException e) {
+			throw new SecurityException(localize("security.advice.thread.task.reflection.error", worker), e);
+		}
+	}
+
+	/**
+	 * Forgets the workers counted in an earlier test. The caller holds the lock.
+	 *
+	 * @param allowedThreadClasses the current thread allowances
+	 */
+	private static void keepOnlyWorkersOf(@Nullable String[] allowedThreadClasses) {
+		if (allowancesOfCountedWorkers != allowedThreadClasses) {
+			COUNTED_WORKERS.clear();
+			allowancesOfCountedWorkers = allowedThreadClasses;
+		}
+	}
+
+	/**
+	 * Remembers a worker the policy counted, and that its pool is limited from now
+	 * on.
+	 *
+	 * @param worker               the worker
+	 * @param allowedThreadClasses the current thread allowances
+	 */
+	private static void rememberCountedWorker(@Nonnull ForkJoinWorkerThread worker,
+			@Nullable String[] allowedThreadClasses) {
+		Object pool = poolOf(worker);
+		String workerClass = variableToClassname(worker);
+		synchronized (COUNTED_WORKERS) {
+			keepOnlyWorkersOf(allowedThreadClasses);
+			COUNTED_WORKERS
+					.add(new Object[] { new WeakReference<>(pool), new WeakReference<Thread>(worker), workerClass });
+			POOLS_WITH_COUNTED_WORKERS.removeIf(limited -> limited.get() == null || limited.get() == pool);
+			POOLS_WITH_COUNTED_WORKERS.add(new WeakReference<>(pool));
+		}
+	}
+
+	/**
+	 * Gives a new worker the place of one of the same pool and class that ended or
+	 * is the thread given, so it needs no unit of its own.
+	 *
+	 * @param worker               the new worker
+	 * @param ending               a worker that is about to end, or {@code null}
+	 * @param allowedThreadClasses the current thread allowances
+	 * @return whether there was such a place
+	 */
+	private static boolean takesAFreePlace(@Nonnull ForkJoinWorkerThread worker, @Nullable Thread ending,
+			@Nullable String[] allowedThreadClasses) {
+		Object pool = poolOf(worker);
+		String workerClass = variableToClassname(worker);
+		synchronized (COUNTED_WORKERS) {
+			keepOnlyWorkersOf(allowedThreadClasses);
+			for (Object[] place : COUNTED_WORKERS) {
+				Thread owner = (Thread) ((WeakReference<?>) place[1]).get();
+				boolean free = owner == null || owner == ending || owner.getState() == Thread.State.TERMINATED;
+				if (free && ((WeakReference<?>) place[0]).get() == pool && workerClass.equals(place[2])) {
+					place[1] = new WeakReference<Thread>(worker);
+					return true;
+				}
+			}
+			return false;
+		}
+	}
+
+	/**
+	 * Tells whether a pool has had a worker the policy counted.
+	 *
+	 * @param pool the pool
+	 * @return whether its workers are limited
+	 */
+	private static boolean isLimited(@Nonnull Object pool) {
+		synchronized (COUNTED_WORKERS) {
+			return POOLS_WITH_COUNTED_WORKERS.stream().anyMatch(limited -> limited.get() == pool);
+		}
+	}
+
+	/**
+	 * Tells whether only the JDK is behind the start of a worker: a worker of the
+	 * same pool asks for it, or no other code is on the call stack.
+	 *
+	 * @param pool the pool of the new worker
+	 * @return whether the pool wants the worker on its own
+	 */
+	private static boolean isWantedByThePoolItself(@Nonnull Object pool) {
+		return Thread.currentThread() instanceof ForkJoinWorkerThread asking && poolOf(asking) == pool
+				|| CLASS_STACK_WALKER.walk(
+						frames -> frames.dropWhile(frame -> frame.getClassName().startsWith("de.tum.cit.ase.ares.api."))
+								.allMatch(frame -> jdkModuleName(frame.getDeclaringClass()) != null));
+	}
+
+	/**
+	 * Limits a worker that a fork-join pool starts without the supervised code on
+	 * the call stack, once the policy has counted a worker of that pool. It takes
+	 * the place of one that ended, otherwise a unit. With neither, the pool goes on
+	 * with the workers it has. The replacement of an uncounted worker that ends
+	 * needs no unit, since the pool does not grow.
+	 *
+	 * @param methodName           the method that starts the thread
+	 * @param instance             the thread, or {@code null}
+	 * @param allowedThreadClasses the current thread allowances
+	 * @param allowedThreadNumbers how many are left of each
+	 * @throws SecurityException if the pool gets no further worker, which ends
+	 *                           inside the pool
+	 */
+	private static void limitAWorkerThePoolWants(@Nonnull String methodName, @Nullable Object instance,
+			@Nullable String[] allowedThreadClasses, @Nullable int[] allowedThreadNumbers) {
+		if (!isStartOfAThread(methodName, instance) || !(instance instanceof ForkJoinWorkerThread worker)
+				|| !isStartedByItsPool(CREATE_WORKER)) {
+			return;
+		}
+		Object pool = poolOf(worker);
+		if (!isLimited(pool) || !isWantedByThePoolItself(pool)) {
+			return;
+		}
+		String workerClass = variableToClassname(worker);
+		Thread ending = Thread.currentThread() instanceof ForkJoinWorkerThread && isStartedByItsPool("deregisterWorker")
+				? Thread.currentThread()
+				: null;
+		if (takesAFreePlace(worker, ending, allowedThreadClasses)
+				|| ending != null && workerClass.equals(variableToClassname(ending))) {
+			return;
+		}
+		if (checkIfThreadIsForbidden(new ThreadTarget(workerClass), allowedThreadClasses, allowedThreadNumbers, true)) {
+			throw WORKER_WITHHELD;
+		}
+		rememberCountedWorker(worker, allowedThreadClasses);
+	}
+
+	/**
+	 * Tells whether a method of {@code ForkJoinPool} led to this thread start, with
+	 * only JDK code between.
+	 *
+	 * @param methodName the method
+	 * @return whether it did
+	 */
+	private static boolean isStartedByItsPool(@Nonnull String methodName) {
+		return CLASS_STACK_WALKER.walk(frames -> Boolean.valueOf(isBelowJdkFramesOnly(frames.iterator(), true,
+				frame -> frame.getDeclaringClass() == ForkJoinPool.class && methodName.equals(frame.getMethodName()))));
+	}
+
 	/**
 	 * Removes the tasks waiting in a fork-join pool whose first worker is refused.
 	 * The pool queues a task before it starts a worker. Left there, the task would
@@ -2798,6 +2989,14 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		String threadSystemMethodToCheck = (restrictedPackage == null) ? null
 				: checkIfCallstackCriteriaIsViolated(restrictedPackage, allowedClasses, declaringTypeName, methodName);
 		if (threadSystemMethodToCheck == null) {
+			limitAWorkerThePoolWants(methodName, instance, threadClassAllowedToBeCreated,
+					threadNumberAllowedToBeCreated);
+			return;
+		}
+		boolean startOfAWorker = threadTheJdkStarts == null && !startCountedAlready
+				&& isStartOfAThread(methodName, instance) && isJdkClassName(declaringTypeName)
+				&& instance instanceof ForkJoinWorkerThread;
+		if (startOfAWorker && takesAFreePlace((ForkJoinWorkerThread) instance, null, threadClassAllowedToBeCreated)) {
 			return;
 		}
 		@Nullable
@@ -2903,6 +3102,9 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 								denialReasonOf(threadClassName, action, threadClassAllowedToBeCreated,
 										threadNumberAllowedToBeCreated, noAllowRuleConfigured)));
 			}
+		}
+		if (startOfAWorker) {
+			rememberCountedWorker((ForkJoinWorkerThread) instance, threadClassAllowedToBeCreated);
 		}
 		if (takesAParallelOperation) {
 			allowancesOfAParallelOperation = threadClassAllowedToBeCreated;

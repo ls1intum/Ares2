@@ -36,6 +36,7 @@ import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentati
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationExecuteCommandMethodAdvice;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationExecutePathConstructorAdvice;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationExecutePathMethodAdvice;
+import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationFinishWorkerMethodAdvice;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationInspectPathMethodAdvice;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationLibraryLoadWeaveRecord;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationLoadLibraryMethodAdvice;
@@ -573,6 +574,29 @@ public final class JavaInstrumentationBindingDefinitions {
 			return createMethodBinding(builder, typeDescription,
 					JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_CREATE_THREADS,
 					JavaInstrumentationCreateThreadMethodAdvice.class);
+		} catch (Exception e) {
+			throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
+					.localize("security.instrumentation.create.thread.method.binding.error"), e);
+		}
+	}
+
+	/**
+	 * Lets a fork-join pool go on without a worker that Ares withheld.
+	 *
+	 * @param builder          the current dynamic type builder
+	 * @param typeDescription  the type being transformed (not used)
+	 * @param classLoader      the loader that defined the type (not used)
+	 * @param javaModule       the module of the type (not used)
+	 * @param protectionDomain the protection domain of the type (not used)
+	 * @return the builder with the binding
+	 * @throws SecurityException if the binding cannot be created
+	 */
+	public static DynamicType.Builder<?> createStartWorkerMethodBinding(DynamicType.Builder<?> builder,
+			TypeDescription typeDescription, ClassLoader classLoader, JavaModule javaModule,
+			ProtectionDomain protectionDomain) {
+		try {
+			return builder.visit(resolvedAdvice(JavaInstrumentationFinishWorkerMethodAdvice.class)
+					.on(JavaInstrumentationPointcutDefinitions.getStartWorkerMatcher()));
 		} catch (Exception e) {
 			throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
 					.localize("security.instrumentation.create.thread.method.binding.error"), e);
