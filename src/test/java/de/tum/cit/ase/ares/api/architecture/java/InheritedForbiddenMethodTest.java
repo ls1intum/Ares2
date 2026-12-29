@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import javax.swing.JFrame;
@@ -52,8 +53,9 @@ class InheritedForbiddenMethodTest {
 
 	/**
 	 * A call that runs an inherited forbidden method is refused: through an
-	 * interface, a reference, a parent interface, an inherited class, a pool, a
-	 * call through {@code super}, and for an entry that names no parameters.
+	 * interface, a reference, a parent interface, an inherited class, an abstract
+	 * class a test may extend, a pool, a call through {@code super}, and for an
+	 * entry that names no parameters.
 	 *
 	 * @param rule    the rule that refuses the call
 	 * @param members the members of the fixture class
@@ -65,6 +67,7 @@ class InheritedForbiddenMethodTest {
 			TERMINATE_JVM | WINDOW public static void call(Frame f, int o) { Closer c = f; java.util.function.IntConsumer s = c::setDefaultCloseOperation; s.accept(o); }
 			TERMINATE_JVM | WINDOW interface Named extends Closer { } static class Other extends javax.swing.JFrame implements Named { } public static void call(Other f) { Closer c = f; c.setDefaultCloseOperation(3); }
 			TERMINATE_JVM | interface Closer { void setDefaultCloseOperation(int o); } static class Base extends javax.swing.JFrame { } static class Frame extends Base implements Closer { } public static void call(Frame f) { Closer c = f; c.setDefaultCloseOperation(3); }
+			TERMINATE_JVM | interface Closer { void setDefaultCloseOperation(int o); } static abstract class Base extends javax.swing.JFrame implements Closer { } public static void call(Closer c) { c.setDefaultCloseOperation(3); }
 			THREAD_CREATION | interface Runner { void execute(Runnable task); } static class Pool extends java.util.concurrent.ScheduledThreadPoolExecutor implements Runner { Pool() { super(1); } } public static void call(Pool p) { Runner r = p; r.execute(null); }
 			SERIALIZATION | READER public static Object call(In in) throws Exception { Reader r = in; return r.readObject(); }
 			SERIALIZATION | READER public static Object call(In in) throws Exception { return in.readObject(); }
@@ -326,6 +329,61 @@ class InheritedForbiddenMethodTest {
 		} else {
 			check.doesNotThrowAnyException();
 		}
+	}
+
+	/** A window of a library, whose method is harmless. */
+	static class LibraryWindow extends JFrame {
+
+		/** Ignores the value. */
+		@Override
+		public void setDefaultCloseOperation(int operation) {
+			setName("library");
+		}
+	}
+
+	/**
+	 * A superclass only WALA knows can inherit its method from a library the
+	 * running Java knows as well. Only a body of the JDK counts as forbidden.
+	 *
+	 * @throws IOException if the fixture cannot be written or changed
+	 */
+	@Test
+	void aBodyFromALibraryIsNotTakenForOneOfTheJdk() throws IOException {
+		Path classFolder = compileFixture("interface Asked { void setDefaultCloseOperation(int o); } "
+				+ "static class Base extends javax.swing.JFrame { } static class Frame extends Base implements Asked { } "
+				+ "public static void call(Asked a) { a.setDefaultCloseOperation(3); }");
+		Files.delete(classFolder.resolve("student/inherit/Calling$Base.class"));
+		JavaAccess<?> access = callOnAsked(classFolder);
+		List<String> entry = List.of("javax.swing.JFrame.setDefaultCloseOperation(int)");
+
+		assertThat(ForbiddenMethodMatcher.matchesInheritedImplementation(access, entry,
+				windowWithTheBodyOf(LibraryWindow.class))).isFalse();
+		assertThat(
+				ForbiddenMethodMatcher.matchesInheritedImplementation(access, entry, windowWithTheBodyOf(JFrame.class)))
+						.isTrue();
+	}
+
+	/**
+	 * Answers like WALA for a window whose method another class implements.
+	 *
+	 * @param implementing the class with the body
+	 * @return the answers
+	 */
+	private static ForbiddenMethodMatcher.UnknownClasses windowWithTheBodyOf(Class<?> implementing) {
+		return new ForbiddenMethodMatcher.UnknownClasses() {
+
+			/** Every class asked about is a window. */
+			@Override
+			public boolean inherits(String className, String ancestor) {
+				return true;
+			}
+
+			/** Always names the same class. */
+			@Override
+			public Optional<String> implementingClass(String className, String method) {
+				return Optional.of(implementing.getName());
+			}
+		};
 	}
 
 	/**

@@ -257,12 +257,8 @@ public final class ForbiddenMethodMatcher {
 				&& (isStatic(method) || method.getModifiers().contains(JavaModifier.PRIVATE)))) {
 			return false;
 		}
-		return Stream
-				.concat(Stream.of(type),
-						type.getAllSubclasses().stream()
-								.filter(subtype -> !subtype.getModifiers().contains(JavaModifier.ABSTRACT)))
-				.anyMatch(receiver -> inheritsForbiddenMethod(receiver, name, parameters, forbiddenMethods,
-						unknownClasses));
+		return Stream.concat(Stream.of(type), type.getAllSubclasses().stream()).anyMatch(
+				receiver -> inheritsForbiddenMethod(receiver, name, parameters, forbiddenMethods, unknownClasses));
 	}
 
 	/**
@@ -363,10 +359,11 @@ public final class ForbiddenMethodMatcher {
 		String method = name + "(" + String.join(", ", parameters) + ")";
 		Optional<Class<?>> known = loadRuntimeClass(foreign.get().getName());
 		if (known.isEmpty()) {
-			return forbiddenMethods.stream().flatMap(forbidden -> ownersNamedBy(forbidden, name, parameters))
-					.anyMatch(owner -> inheritsFrom(receiver, owner, unknownClass) && (unknownClasses == null
-							|| unknownClasses.implementingClass(foreign.get().getName(), method)
-									.flatMap(ForbiddenMethodMatcher::loadRuntimeClass).isPresent()));
+			return forbiddenMethods.stream().flatMap(forbidden -> ownersNamedBy(forbidden, name, parameters)).anyMatch(
+					owner -> inheritsFrom(receiver, owner, unknownClass) && (unknownClasses == null || unknownClasses
+							.implementingClass(foreign.get().getName(), method)
+							.flatMap(ForbiddenMethodMatcher::loadRuntimeClass)
+							.filter(implementing -> hasABodyInTheJdk(implementing, name, parameters)).isPresent()));
 		}
 		if (!hasABodyInTheJdk(known.get(), name, parameters)) {
 			return false;
