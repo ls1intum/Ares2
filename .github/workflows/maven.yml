@@ -261,7 +261,7 @@ jobs:
       - name: Version-dependent tests on JDK 17
         run: >-
           mvn test -f pom.xml -Puse-compiled-classes
-          -Dtest=ThreadForkingAndPublishingTest,JavaAspectJCheckedCallsTest,EarlyClassesTest,CallSiteTransformerTest
+          -Dtest=ThreadForkingAndPublishingTest,JavaAspectJCheckedCallsTest,EarlyClassesTest,CallSiteTransformerTest,ProxyChoiceTest
           -DfailIfNoTests=true
           -Dsurefire.reportNameSuffix=jdk17
 

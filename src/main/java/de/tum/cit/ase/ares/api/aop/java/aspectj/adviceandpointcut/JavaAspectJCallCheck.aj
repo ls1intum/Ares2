@@ -8,6 +8,8 @@ import java.lang.invoke.MethodType;
 import java.lang.invoke.SerializedLambda;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.net.ProxySelector;
+import java.net.http.HttpClient;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -16,6 +18,7 @@ import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -107,8 +110,8 @@ public final class JavaAspectJCallCheck {
 	private final boolean changesXmlParser;
 
 	/**
-	 * Whether the call may replace the proxy selector with which Ares watches the
-	 * connections of XML parsers.
+	 * Whether the call may replace the proxy selector with which Ares watches
+	 * proxies, or concerns the one of a new HTTP client.
 	 */
 	private final boolean changesProxies;
 
@@ -237,8 +240,10 @@ public final class JavaAspectJCallCheck {
 			@Nonnull Class<?> owner, @Nonnull String member, @Nonnull MethodType descriptor, @Nonnull String form)
 			throws ReflectiveOperationException {
 		if ("ownReader".equals(step)) {
-			return new ConstantCallSite(MethodHandles.lookup().findStatic(JavaAspectJFileSystemAdviceDefinitions.class,
-					type.returnType() == EntityResolver.class ? "chosenResolver" : "usedObject",
+			boolean ofClient = type.returnType() == Optional.class;
+			return new ConstantCallSite(MethodHandles.lookup().findStatic(
+					ofClient ? JavaAspectJNetworkSystemAdviceDefinitions.class : JavaAspectJFileSystemAdviceDefinitions.class,
+					ofClient ? "withoutAres" : type.returnType() == EntityResolver.class ? "chosenResolver" : "usedObject",
 					MethodType.methodType(Object.class, Object.class)).asType(type));
 		}
 		List<String> parameters = Arrays.stream(descriptor.parameterArray()).map(Class::getName).toList();
@@ -258,6 +263,7 @@ public final class JavaAspectJCallCheck {
 						MethodType.methodType(
 								step.endsWith("Options") || "handOver".equals(step) || "copySource".equals(step)
 										|| "handHandler".equals(step) || "givenBatch".equals(step)
+										|| "watchSelector".equals(step)
 										? Object.class : void.class,
 								Object[].class))
 				.bindTo(check);
@@ -406,6 +412,9 @@ public final class JavaAspectJCallCheck {
 	 * @throws Throwable the refusal
 	 */
 	private void check(@Nonnull Object[] values) throws Throwable {
+		if (changesProxies) {
+			JavaAspectJNetworkSystemAdviceDefinitions.watchProxies();
+		}
 		if (!mayRunOtherCode) {
 			askAdvice(values);
 			if (changesXmlParser) {
@@ -428,8 +437,8 @@ public final class JavaAspectJCallCheck {
 
 	/**
 	 * Ends what {@link #check} holds, when the call returned or threw or was
-	 * refused. An XML parser gets its checking resolver back, and Ares watches its
-	 * connections again.
+	 * refused. An XML parser gets its checking resolver back, and Ares watches
+	 * proxies again.
 	 *
 	 * @param values not used
 	 */
@@ -441,7 +450,7 @@ public final class JavaAspectJCallCheck {
 			JavaAspectJFileSystemAdviceDefinitions.guardAgain(CHANGES.get().pop());
 		}
 		if (changesProxies) {
-			JavaAspectJNetworkSystemAdviceDefinitions.watchConnectionsOfXmlParsers();
+			JavaAspectJNetworkSystemAdviceDefinitions.watchProxies();
 		}
 	}
 
@@ -567,6 +576,39 @@ public final class JavaAspectJCallCheck {
 	}
 
 	/**
+	 * Puts the selector of Ares before the one an HTTP client is given, or before a
+	 * new default one.
+	 *
+	 * @param values the selector
+	 * @return the selector to pass on, or {@code null}
+	 */
+	@Nullable
+	private Object watchSelector(@Nonnull Object[] values) {
+		if (!changesProxies) {
+			return values[0];
+		}
+		if (!"setDefault".equals(member)) {
+			return JavaAspectJNetworkSystemAdviceDefinitions.watched(values[0]);
+		}
+		return setsTheDefaultOfTheJdk() ? JavaAspectJNetworkSystemAdviceDefinitions.watchedDefault(values[0])
+				: values[0];
+	}
+
+	/**
+	 * Whether the reference leads to the JDK, not to a method of the same name that
+	 * a subclass declares.
+	 *
+	 * @return whether it does
+	 */
+	private boolean setsTheDefaultOfTheJdk() {
+		try {
+			return owner.getMethod("setDefault", ProxySelector.class).getDeclaringClass() == ProxySelector.class;
+		} catch (NoSuchMethodException hidden) {
+			return false;
+		}
+	}
+
+	/**
 	 * Copies the options of an opening, so that the check and the JDK see the same.
 	 *
 	 * @param values the options
@@ -605,10 +647,17 @@ public final class JavaAspectJCallCheck {
 	/**
 	 * Reports what the call returned, as the advice after a direct call does.
 	 *
-	 * @param values the returned object
+	 * @param values the returned object, and the object asked if there is one
 	 */
 	private void opened(@Nonnull Object[] values) {
 		CREATING.remove();
+		if (values[0] instanceof HttpClient client) {
+			if ("build".equals(member) && onObject && values[1] instanceof HttpClient.Builder builder) {
+				JavaAspectJNetworkSystemAdviceDefinitions.rememberClient(client, builder.getClass());
+			} else if ("newHttpClient".equals(member) && owner == HttpClient.class) {
+				JavaAspectJNetworkSystemAdviceDefinitions.rememberClient(client, owner);
+			}
+		}
 		if (isEnforcing() && isAboutFiles()) {
 			JavaAspectJFileSystemAdviceDefinitions.rememberOpened(values[0], onObject);
 		}

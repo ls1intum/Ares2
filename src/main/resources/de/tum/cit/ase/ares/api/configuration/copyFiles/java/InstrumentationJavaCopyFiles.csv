@@ -34,6 +34,7 @@ aop/java/instrumentation/JavaInstrumentationAgent.java,21,ares/api/aop/java/inst
 aop/java/instrumentation/CallSiteTransformer.java,1,ares/api/aop/java/instrumentation/CallSiteTransformer.java
 aop/java/instrumentation/RecordMethodsPassThrough.java,1,ares/api/aop/java/instrumentation/RecordMethodsPassThrough.java
 aop/java/instrumentation/advice/JavaInstrumentationAcceptNetworkMethodAdvice.java,1,ares/api/aop/java/instrumentation/advice/JavaInstrumentationAcceptNetworkMethodAdvice.java
+aop/java/instrumentation/advice/JavaInstrumentationChooseProxyMethodAdvice.java,1,ares/api/aop/java/instrumentation/advice/JavaInstrumentationChooseProxyMethodAdvice.java
 aop/java/instrumentation/advice/JavaInstrumentationConnectNetworkConstructorAdvice.java,1,ares/api/aop/java/instrumentation/advice/JavaInstrumentationConnectNetworkConstructorAdvice.java
 aop/java/instrumentation/advice/JavaInstrumentationConnectNetworkMethodAdvice.java,1,ares/api/aop/java/instrumentation/advice/JavaInstrumentationConnectNetworkMethodAdvice.java
 aop/java/instrumentation/advice/JavaInstrumentationReceiveNetworkConstructorAdvice.java,1,ares/api/aop/java/instrumentation/advice/JavaInstrumentationReceiveNetworkConstructorAdvice.java
