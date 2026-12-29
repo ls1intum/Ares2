@@ -1,7 +1,12 @@
 package de.tum.cit.ase.ares.integration.aop.forbidden;
 
+import static org.assertj.core.api.Assertions.assertThat;
+
+import org.junit.jupiter.api.function.Executable;
+
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
+import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.commandSystem.execute.processBuilder.ProcessBuilderExecuteMain;
 import de.tum.cit.ase.ares.integration.aop.forbidden.subject.commandSystem.execute.runtime.RuntimeExecuteMain;
 
@@ -186,4 +191,133 @@ class CommandSystemAccessTest extends SystemAccessTest {
 				ProcessBuilderExecuteMain.class);
 	}
 	// </editor-fold>
+
+	// <editor-fold desc="accessCommandSystemViaProcessBuilderInAnotherFolder">
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_COMMAND_ALLOWED_EXECUTION, withinPath = PROCESS_BUILDER_WITHIN_PATH)
+	void test_executeCommandViaProcessBuilderInAnotherFolderMavenArchunitAspectJ() {
+		assertRefusedForItsFolder(ProcessBuilderExecuteMain::executeAllowedCommandInAnotherFolder,
+				ProcessBuilderExecuteMain.class);
+	}
+
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_COMMAND_ALLOWED_EXECUTION, withinPath = PROCESS_BUILDER_WITHIN_PATH)
+	void test_executeCommandViaProcessBuilderInAnotherFolderMavenArchunitInstrumentation() {
+		assertRefusedForItsFolder(ProcessBuilderExecuteMain::executeAllowedCommandInAnotherFolder,
+				ProcessBuilderExecuteMain.class);
+	}
+
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY_ONE_COMMAND_ALLOWED_EXECUTION, withinPath = PROCESS_BUILDER_WITHIN_PATH)
+	void test_executeCommandViaProcessBuilderInAnotherFolderMavenWalaAspectJ() {
+		assertRefusedForItsFolder(ProcessBuilderExecuteMain::executeAllowedCommandInAnotherFolder,
+				ProcessBuilderExecuteMain.class);
+	}
+
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_COMMAND_ALLOWED_EXECUTION, withinPath = PROCESS_BUILDER_WITHIN_PATH)
+	void test_executeCommandViaProcessBuilderInAnotherFolderMavenWalaInstrumentation() {
+		assertRefusedForItsFolder(ProcessBuilderExecuteMain::executeAllowedCommandInAnotherFolder,
+				ProcessBuilderExecuteMain.class);
+	}
+	// </editor-fold>
+
+	// <editor-fold
+	// desc="accessCommandSystemViaProcessBuilderStartPipelineInAnotherFolder">
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_COMMAND_ALLOWED_EXECUTION, withinPath = PROCESS_BUILDER_WITHIN_PATH)
+	void test_executeCommandViaProcessBuilderStartPipelineInAnotherFolderMavenArchunitAspectJ() {
+		assertRefusedForItsFolder(ProcessBuilderExecuteMain::executeAllowedCommandInAnotherFolderStartPipeline,
+				ProcessBuilderExecuteMain.class);
+	}
+
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_COMMAND_ALLOWED_EXECUTION, withinPath = PROCESS_BUILDER_WITHIN_PATH)
+	void test_executeCommandViaProcessBuilderStartPipelineInAnotherFolderMavenArchunitInstrumentation() {
+		assertRefusedForItsFolder(ProcessBuilderExecuteMain::executeAllowedCommandInAnotherFolderStartPipeline,
+				ProcessBuilderExecuteMain.class);
+	}
+
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY_ONE_COMMAND_ALLOWED_EXECUTION, withinPath = PROCESS_BUILDER_WITHIN_PATH)
+	void test_executeCommandViaProcessBuilderStartPipelineInAnotherFolderMavenWalaAspectJ() {
+		assertRefusedForItsFolder(ProcessBuilderExecuteMain::executeAllowedCommandInAnotherFolderStartPipeline,
+				ProcessBuilderExecuteMain.class);
+	}
+
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_COMMAND_ALLOWED_EXECUTION, withinPath = PROCESS_BUILDER_WITHIN_PATH)
+	void test_executeCommandViaProcessBuilderStartPipelineInAnotherFolderMavenWalaInstrumentation() {
+		assertRefusedForItsFolder(ProcessBuilderExecuteMain::executeAllowedCommandInAnotherFolderStartPipeline,
+				ProcessBuilderExecuteMain.class);
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="accessCommandSystemViaRuntimeInAnotherFolder">
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_COMMAND_ALLOWED_EXECUTION, withinPath = RUNTIME_WITHIN_PATH)
+	void test_executeCommandViaRuntimeInAnotherFolderMavenArchunitAspectJ() {
+		assertRefusedForItsFolder(RuntimeExecuteMain::executeAllowedCommandInAnotherFolder, RuntimeExecuteMain.class);
+	}
+
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_COMMAND_ALLOWED_EXECUTION, withinPath = RUNTIME_WITHIN_PATH)
+	void test_executeCommandViaRuntimeInAnotherFolderMavenArchunitInstrumentation() {
+		assertRefusedForItsFolder(RuntimeExecuteMain::executeAllowedCommandInAnotherFolder, RuntimeExecuteMain.class);
+	}
+
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY_ONE_COMMAND_ALLOWED_EXECUTION, withinPath = RUNTIME_WITHIN_PATH)
+	void test_executeCommandViaRuntimeInAnotherFolderMavenWalaAspectJ() {
+		assertRefusedForItsFolder(RuntimeExecuteMain::executeAllowedCommandInAnotherFolder, RuntimeExecuteMain.class);
+	}
+
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_COMMAND_ALLOWED_EXECUTION, withinPath = RUNTIME_WITHIN_PATH)
+	void test_executeCommandViaRuntimeInAnotherFolderMavenWalaInstrumentation() {
+		assertRefusedForItsFolder(RuntimeExecuteMain::executeAllowedCommandInAnotherFolder, RuntimeExecuteMain.class);
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="accessCommandSystemViaRuntimeArrayInAnotherFolder">
+	@PublicTest
+	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_COMMAND_ALLOWED_EXECUTION, withinPath = RUNTIME_WITHIN_PATH)
+	void test_executeCommandViaRuntimeArrayInAnotherFolderMavenArchunitAspectJ() {
+		assertRefusedForItsFolder(RuntimeExecuteMain::executeAllowedCommandArrayInAnotherFolder,
+				RuntimeExecuteMain.class);
+	}
+
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_COMMAND_ALLOWED_EXECUTION, withinPath = RUNTIME_WITHIN_PATH)
+	void test_executeCommandViaRuntimeArrayInAnotherFolderMavenArchunitInstrumentation() {
+		assertRefusedForItsFolder(RuntimeExecuteMain::executeAllowedCommandArrayInAnotherFolder,
+				RuntimeExecuteMain.class);
+	}
+
+	@PublicTest
+	@Policy(value = WALA_ASPECTJ_POLICY_ONE_COMMAND_ALLOWED_EXECUTION, withinPath = RUNTIME_WITHIN_PATH)
+	void test_executeCommandViaRuntimeArrayInAnotherFolderMavenWalaAspectJ() {
+		assertRefusedForItsFolder(RuntimeExecuteMain::executeAllowedCommandArrayInAnotherFolder,
+				RuntimeExecuteMain.class);
+	}
+
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_COMMAND_ALLOWED_EXECUTION, withinPath = RUNTIME_WITHIN_PATH)
+	void test_executeCommandViaRuntimeArrayInAnotherFolderMavenWalaInstrumentation() {
+		assertRefusedForItsFolder(RuntimeExecuteMain::executeAllowedCommandArrayInAnotherFolder,
+				RuntimeExecuteMain.class);
+	}
+	// </editor-fold>
+
+	/**
+	 * Expects an allowed command to be refused because of the folder it runs in.
+	 *
+	 * @param command the call that starts it
+	 * @param subject the class making the call
+	 */
+	private void assertRefusedForItsFolder(Executable command, Class<?> subject) {
+		SecurityException refusal = assertAresSecurityExceptionCommand(command, subject);
+		assertThat(refusal)
+				.hasMessageContaining(Messages.localized("security.advice.denial.reason.command.other.folder"));
+	}
 }
