@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
@@ -686,6 +687,19 @@ public abstract class CommandSystemContract {
 	}
 
 	/**
+	 * The start folder written with other capital letters counts as another folder,
+	 * also where the file system does not tell them apart.
+	 */
+	@Test
+	void startFolderInOtherLettersIsAnotherFolder() {
+		allow(new String[] { "echo" }, new String[][] { { "hello" } });
+		String start = new File("").getAbsolutePath();
+		String capitals = start.toUpperCase(Locale.ROOT);
+		File other = new File(start.equals(capitals) ? start.toLowerCase(Locale.ROOT) : capitals);
+		assertRefused(execIn(other, "echo", "hello"), "echo hello", OTHER_FOLDER);
+	}
+
+	/**
 	 * The sole argument {@code *} admits the command in every folder, while a
 	 * {@code *} beside another argument does not.
 	 *
@@ -749,6 +763,7 @@ public abstract class CommandSystemContract {
 		Path deep = Files.createDirectories(outside.getParent().resolve("deep"));
 		Path link = Files.createSymbolicLink(inside.getParent().resolve("link"), deep);
 		assertFileRefused(execIn(link.resolve("..").toFile(), "./tool"), shown(outside));
+		assertFileRefused(execIn(inside.getParent().toFile(), "./link/../tool"), shown(outside));
 		assertFileRefused(execIn(outside.getParent().toFile(), "./missing"),
 				outside.toRealPath().resolveSibling("./missing").toString());
 	}
@@ -936,6 +951,23 @@ public abstract class CommandSystemContract {
 		assertThat((Path) commandHelper("commandToComparablePath", types, (Object) null)).isNull();
 		assertThat((Path) commandHelper("commandToComparablePath", types, " ")).isNull();
 		assertThat((Path) commandHelper("commandToComparablePath", types, "bad\u0000name")).isNull();
+	}
+
+	/**
+	 * An empty entry of the search path, wherever it stands, is the folder the
+	 * command runs in, while a space is a name. Without a search path there is no
+	 * folder to look in.
+	 */
+	@Test
+	void anEmptySearchPathEntryIsTheCommandFolder() {
+		Class<?>[] types = new Class<?>[] { String.class };
+		String separator = File.pathSeparator;
+		assertThat(
+				(String[]) commandHelper("searchFolders", types, "first" + separator + separator + "last" + separator))
+						.containsExactly("first", ".", "last", ".");
+		assertThat((String[]) commandHelper("searchFolders", types, "")).containsExactly(".");
+		assertThat((String[]) commandHelper("searchFolders", types, " ")).containsExactly(" ");
+		assertThat((String[]) commandHelper("searchFolders", types, (Object) null)).isEmpty();
 	}
 
 	/**

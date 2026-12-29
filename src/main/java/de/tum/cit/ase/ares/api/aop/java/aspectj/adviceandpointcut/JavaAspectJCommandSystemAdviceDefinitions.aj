@@ -292,9 +292,9 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 
 	/**
 	 * Adds the folder a command runs in to it, unless that is the folder the JVM
-	 * was started in. The texts are compared, so a link is another folder. A folder
-	 * of a class of the student code is refused, since it can answer differently
-	 * later.
+	 * was started in. The texts are compared, so a link or another capital letter
+	 * is another folder. A folder of a class of the student code is refused, since
+	 * it can answer differently later.
 	 *
 	 * @param command the command as the call holds it
 	 * @param folder  the folder given for it, or {@code null}
@@ -308,7 +308,8 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 		requireTrustedRuntimeType(folder);
 		Path path = folder.toPath().toAbsolutePath();
 		Path startFolder = Path.of("").toAbsolutePath();
-		if (path.equals(startFolder) || path.equals(startFolder.resolve("."))) {
+		if (path.toString().equals(startFolder.toString())
+				|| path.toString().equals(startFolder.resolve(".").toString())) {
 			return command;
 		}
 		CommandTarget target = variableToCommand(command);
@@ -673,14 +674,8 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 		if (command.indexOf('/') >= 0 || command.indexOf('\\') >= 0) {
 			return commandToExistingPath(seenFrom(folder, command));
 		}
-		@Nullable
-		String pathEnvironment = System.getenv("PATH");
-		if (pathEnvironment == null || pathEnvironment.isBlank()) {
-			return null;
-		}
-		for (String directory : pathEnvironment.split(java.io.File.pathSeparator)) {
-			// A blank PATH entry denotes the current working directory on POSIX.
-			String searchDirectory = seenFrom(folder, directory.isBlank() ? "." : directory);
+		for (String directory : searchFolders(System.getenv("PATH"))) {
+			String searchDirectory = seenFrom(folder, directory);
 			for (String extension : executableExtensions()) {
 				@Nullable
 				Path candidate = commandToExistingPath(searchDirectory + java.io.File.separator + command + extension);
@@ -692,6 +687,26 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Lists the folders a bare command name is looked up in. An empty entry of the
+	 * search path, also the last one or the only one, stands for the folder the
+	 * command runs in.
+	 *
+	 * @param searchPath the search path, or {@code null} if there is none
+	 * @return the folders in order
+	 */
+	@Nonnull
+	private static String[] searchFolders(@Nullable String searchPath) {
+		if (searchPath == null) {
+			return new String[0];
+		}
+		String[] folders = searchPath.split(java.io.File.pathSeparator, -1);
+		for (int i = 0; i < folders.length; i++) {
+			folders[i] = folders[i].isEmpty() ? "." : folders[i];
+		}
+		return folders;
 	}
 
 	/**
@@ -760,7 +775,9 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 	}
 
 	/**
-	 * Resolves a path-like command or policy entry for allow-list comparison.
+	 * Resolves a path-like command or policy entry for allow-list comparison. A
+	 * link is followed before the {@code ..} behind it, as the operating system does
+	 * when it starts a program.
 	 *
 	 * @param pathAsString path string
 	 * @return comparable absolute path, or null if the value is not a valid path
@@ -771,11 +788,11 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 			return null;
 		}
 		try {
-			Path path = Path.of(pathAsString).normalize().toAbsolutePath();
+			Path path = Path.of(pathAsString).toAbsolutePath();
 			if (Files.exists(path, LinkOption.NOFOLLOW_LINKS)) {
 				return path.toRealPath();
 			}
-			return path;
+			return path.normalize();
 		} catch (InvalidPathException | java.io.IOException e) {
 			return null;
 		}
