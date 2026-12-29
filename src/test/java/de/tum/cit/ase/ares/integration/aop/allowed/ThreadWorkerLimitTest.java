@@ -4,8 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinTask;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.TestMethodOrder;
@@ -30,6 +35,9 @@ class ThreadWorkerLimitTest {
 
 	/** Where the supervised subject's classes are. */
 	private static final String WITHIN_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/threadSystem/countedOperations";
+
+	/** A pool whose worker ends in one test, for the next one. */
+	private static final ForkJoinPool EMPTY = WorkersMain.poolOfAShortLivedWorker();
 
 	/** The pool two tests share. */
 	private static ForkJoinPool shared;
@@ -63,25 +71,38 @@ class ThreadWorkerLimitTest {
 	 * @throws Exception if a task does not end
 	 */
 	private static void ownWorkers() throws Exception {
-		ForkJoinPool pool = WorkersMain.poolOfOwnWorkers(false);
+		ForkJoinPool pool = WorkersMain.poolOfOwnWorkers(1, false);
 		assertEquals(2, WorkersMain.waitInside(pool, 8));
 		assertTrue(WorkersMain.end(pool));
 	}
 
 	/**
-	 * A worker that overrides how it starts is limited too. Where the JDK calls the
-	 * override, supervised code is on the call stack, so the task that wants a
-	 * third worker fails with the refusal.
+	 * A third worker the supervised code's own call wants is refused, though the
+	 * others claim to have ended.
+	 */
+	private static void ownWorkersByCall() {
+		ForkJoinPool pool = WorkersMain.poolOfOwnWorkers(8, false);
+		String message = assertThrows(SecurityException.class, () -> WorkersMain.keepBusy(pool, 8)).getMessage();
+		assertTrue(message.contains("WorkersMain$OwnWorker"), message);
+		assertEquals(2, pool.getPoolSize());
+	}
+
+	/**
+	 * A worker that overrides how it starts is limited too. Up to Java 18 the JDK
+	 * calls the override, so supervised code is on the call stack, and the task
+	 * that wants a third worker fails with the refusal.
 	 *
 	 * @throws Exception if a task does not end
 	 */
 	private static void ownStart() throws Exception {
-		ForkJoinPool pool = WorkersMain.poolOfOwnWorkers(true);
-		try {
+		ForkJoinPool pool = WorkersMain.poolOfOwnWorkers(1, true);
+		if (Runtime.version().feature() > 18) {
 			assertEquals(2, WorkersMain.waitInside(pool, 8));
-		} catch (ExecutionException refused) {
-			assertTrue(refused.toString().contains("WorkersMain$OwnStart"), refused.toString());
+			assertTrue(WorkersMain.end(pool));
+			return;
 		}
+		String refused = assertThrows(ExecutionException.class, () -> WorkersMain.waitInside(pool, 8)).toString();
+		assertTrue(refused.contains("WorkersMain$OwnStart"), refused);
 	}
 
 	/**
@@ -90,7 +111,44 @@ class ThreadWorkerLimitTest {
 	 * @throws Exception if a task fails
 	 */
 	private static void endedWorkers() throws Exception {
-		assertEquals(5, WorkersMain.runWithPauses(5));
+		ForkJoinPool pool = WorkersMain.poolOfAShortLivedWorker();
+		for (int i = 0; i < 5; i++) {
+			WorkersMain.runUntilTheWorkerEnds(pool);
+		}
+		assertTrue(WorkersMain.end(pool));
+	}
+
+	/**
+	 * Gives the next test a pool with two workers, a limited one without any, and
+	 * the common pool after the supervised code used it.
+	 *
+	 * @throws Exception if a task does not end
+	 */
+	private static void beforeTheNextTest() throws Exception {
+		WorkersMain.useTheCommonPool();
+		WorkersMain.runUntilTheWorkerEnds(EMPTY);
+	}
+
+	/**
+	 * Once both units are used up, a task that Java hands to a limited pool without
+	 * a worker still runs, and tasks of the test on the common pool can wait for
+	 * each other.
+	 *
+	 * @throws Exception if a task does not end
+	 */
+	private static void nextTestWithoutUnits() throws Exception {
+		WorkersMain.waitInside(WorkersMain.pool(1), 8);
+		CompletableFuture.runAsync(() -> {
+		}, CompletableFuture.delayedExecutor(50, TimeUnit.MILLISECONDS, EMPTY)).get(5, TimeUnit.SECONDS);
+		CompletableFuture<Void> gate = new CompletableFuture<>();
+		List<ForkJoinTask<?>> waiting = new ArrayList<>();
+		for (int i = 0; i < ForkJoinPool.getCommonPoolParallelism() + 2; i++) {
+			waiting.add(ForkJoinPool.commonPool().submit(gate::join));
+		}
+		ForkJoinPool.commonPool().execute(() -> gate.complete(null));
+		for (ForkJoinTask<?> task : waiting) {
+			task.get(5, TimeUnit.SECONDS);
+		}
 	}
 
 	/**
@@ -98,7 +156,7 @@ class ThreadWorkerLimitTest {
 	 *
 	 * @throws Exception if a task does not end
 	 */
-	private static void beforeTheNextTest() throws Exception {
+	private static void sharedPoolFirst() throws Exception {
 		shared = WorkersMain.pool(1);
 		assertEquals(2, WorkersMain.waitInside(shared, 8));
 	}
@@ -169,14 +227,14 @@ class ThreadWorkerLimitTest {
 	}
 
 	/**
-	 * See {@link #beforeTheNextTest()}.
+	 * See {@link #sharedPoolFirst()}.
 	 *
 	 * @throws Exception if a task does not end
 	 */
 	@PublicTest
 	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
 	void archunitSharedPoolFirstMavenArchunitInstrumentation() throws Exception {
-		beforeTheNextTest();
+		sharedPoolFirst();
 	}
 
 	/**
@@ -246,14 +304,14 @@ class ThreadWorkerLimitTest {
 	}
 
 	/**
-	 * See {@link #beforeTheNextTest()}.
+	 * See {@link #sharedPoolFirst()}.
 	 *
 	 * @throws Exception if a task does not end
 	 */
 	@PublicTest
 	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
 	void walaSharedPoolFirstMavenWalaInstrumentation() throws Exception {
-		beforeTheNextTest();
+		sharedPoolFirst();
 	}
 
 	/**
@@ -265,5 +323,67 @@ class ThreadWorkerLimitTest {
 	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
 	void walaSharedPoolNextMavenWalaInstrumentation() throws Exception {
 		nextTest();
+	}
+
+	/**
+	 * See {@link #ownWorkersByCall()}.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownWorkersByCallMavenArchunitInstrumentation() {
+		ownWorkersByCall();
+	}
+
+	/**
+	 * See {@link #beforeTheNextTest()}.
+	 *
+	 * @throws Exception if a task does not end
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void archunitEmptyPoolFirstMavenArchunitInstrumentation() throws Exception {
+		beforeTheNextTest();
+	}
+
+	/**
+	 * See {@link #nextTestWithoutUnits()}.
+	 *
+	 * @throws Exception if a task does not end
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void archunitEmptyPoolNextMavenArchunitInstrumentation() throws Exception {
+		nextTestWithoutUnits();
+	}
+
+	/**
+	 * See {@link #ownWorkersByCall()}.
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownWorkersByCallMavenWalaInstrumentation() {
+		ownWorkersByCall();
+	}
+
+	/**
+	 * See {@link #beforeTheNextTest()}.
+	 *
+	 * @throws Exception if a task does not end
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void walaEmptyPoolFirstMavenWalaInstrumentation() throws Exception {
+		beforeTheNextTest();
+	}
+
+	/**
+	 * See {@link #nextTestWithoutUnits()}.
+	 *
+	 * @throws Exception if a task does not end
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void walaEmptyPoolNextMavenWalaInstrumentation() throws Exception {
+		nextTestWithoutUnits();
 	}
 }

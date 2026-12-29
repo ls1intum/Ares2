@@ -16,6 +16,8 @@ regardingTheSupervisedCode:
         ofThisClass: "de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.WorkersMain$OwnWorker"
       - createTheFollowingNumberOfThreads: 2
         ofThisClass: "de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.WorkersMain$OwnStart"
+      - createTheFollowingNumberOfThreads: 20
+        ofThisClass: "de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.WorkersMain$Busy"
     regardingPackageImports:
       - importTheFollowingPackage: "java.util"
       - importTheFollowingPackage: "java.util.concurrent"

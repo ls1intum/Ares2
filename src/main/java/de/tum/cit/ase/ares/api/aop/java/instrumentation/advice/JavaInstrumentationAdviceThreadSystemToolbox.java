@@ -8,6 +8,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Deque;
@@ -1207,7 +1208,8 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 
 	/**
 	 * The fork-join pools the supervised code made start a counted worker, compared
-	 * by identity and held weakly. A later test limits them too.
+	 * by identity and held weakly. A later test limits them too, apart from the
+	 * common pool, which all code of the JVM shares.
 	 */
 	private static final List<WeakReference<Object>> POOLS_WITH_COUNTED_WORKERS = new ArrayList<>();
 
@@ -1224,6 +1226,98 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 * to, compared by identity: each test gets an array of its own.
 	 */
 	private static String[] allowancesOfCountedWorkers = null;
+
+	/**
+	 * A weak reference to its pool for each worker withheld, until the pool has
+	 * taken back what it counted for that worker.
+	 */
+	private static final List<WeakReference<Object>> POOLS_TAKING_BACK_A_WORKER = new ArrayList<>();
+
+	/**
+	 * Notes that a pool has taken back what it counted for a withheld worker.
+	 *
+	 * @param pool the pool
+	 */
+	public static void endWithholding(@Nonnull Object pool) {
+		synchronized (COUNTED_WORKERS) {
+			for (int i = 0; i < POOLS_TAKING_BACK_A_WORKER.size(); i++) {
+				if (POOLS_TAKING_BACK_A_WORKER.get(i).get() == pool) {
+					POOLS_TAKING_BACK_A_WORKER.remove(i);
+					return;
+				}
+			}
+		}
+	}
+
+	/**
+	 * Withholds a worker, unless the pool would then have none to run its tasks.
+	 * The pool counts the worker already, and others that are withheld but not
+	 * taken back yet.
+	 *
+	 * @param pool the pool
+	 * @return whether the worker must not start
+	 */
+	private static boolean isWithheldFrom(@Nonnull Object pool) {
+		synchronized (COUNTED_WORKERS) {
+			POOLS_TAKING_BACK_A_WORKER.removeIf(waiting -> waiting.get() == null);
+			long withheld = POOLS_TAKING_BACK_A_WORKER.stream().filter(waiting -> waiting.get() == pool).count();
+			if (workersOf(pool) - withheld <= 1) {
+				return false;
+			}
+			POOLS_TAKING_BACK_A_WORKER.add(new WeakReference<>(pool));
+			return true;
+		}
+	}
+
+	/**
+	 * Reads how many workers a pool counts from its fields, since the supervised
+	 * code may override the method that tells it. Up to Java 18 the pool counts
+	 * from its parallelism, which is in the field {@code mode}.
+	 *
+	 * @param pool the pool
+	 * @return the number
+	 */
+	private static int workersOf(@Nonnull Object pool) {
+		int counted = (short) (((Number) readJdkField(ForkJoinPool.class, "ctl", pool)).longValue() >>> 32);
+		return Arrays.stream(ForkJoinPool.class.getDeclaredFields()).anyMatch(field -> "mode".equals(field.getName()))
+				? counted + (((Number) readJdkField(ForkJoinPool.class, "mode", pool)).intValue() & 0xffff)
+				: counted;
+	}
+
+	/**
+	 * Tells from the thread's own state whether it ended, since the supervised code
+	 * may override the method that tells it. From Java 19 on, the state is in the
+	 * field {@code holder}.
+	 *
+	 * @param thread the thread
+	 * @return whether it ended
+	 */
+	private static boolean hasEnded(@Nonnull Thread thread) {
+		if (thread.isAlive()) {
+			return false;
+		}
+		boolean inHolder = Arrays.stream(Thread.class.getDeclaredFields())
+				.anyMatch(field -> "holder".equals(field.getName()));
+		Object owner = inHolder ? readJdkField(Thread.class, "holder", thread) : thread;
+		return !Integer.valueOf(0)
+				.equals(readJdkField(inHolder ? owner.getClass() : Thread.class, "threadStatus", owner));
+	}
+
+	/**
+	 * Reads a field of a JDK class.
+	 *
+	 * @param type  the class that declares it
+	 * @param name  its name
+	 * @param owner the object
+	 * @return its value
+	 */
+	private static Object readJdkField(@Nonnull Class<?> type, @Nonnull String name, @Nonnull Object owner) {
+		try {
+			return readField(type.getDeclaredField(name), owner);
+		} catch (NoSuchFieldException e) {
+			throw new SecurityException(localize("security.advice.thread.task.reflection.error", owner), e);
+		}
+	}
 
 	/**
 	 * Tells whether an exception only withholds a worker from a fork-join pool.
@@ -1244,21 +1338,19 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 */
 	@Nonnull
 	private static Object poolOf(@Nonnull ForkJoinWorkerThread worker) {
-		try {
-			return readField(ForkJoinWorkerThread.class.getDeclaredField("pool"), worker);
-		} catch (NoSuchFieldException e) {
-			throw new SecurityException(localize("security.advice.thread.task.reflection.error", worker), e);
-		}
+		return readJdkField(ForkJoinWorkerThread.class, "pool", worker);
 	}
 
 	/**
-	 * Forgets the workers counted in an earlier test. The caller holds the lock.
+	 * Forgets the workers counted in an earlier test, and that the common pool had
+	 * one. The caller holds the lock.
 	 *
 	 * @param allowedThreadClasses the current thread allowances
 	 */
 	private static void keepOnlyWorkersOf(@Nullable String[] allowedThreadClasses) {
 		if (allowancesOfCountedWorkers != allowedThreadClasses) {
 			COUNTED_WORKERS.clear();
+			POOLS_WITH_COUNTED_WORKERS.removeIf(limited -> limited.get() == ForkJoinPool.commonPool());
 			allowancesOfCountedWorkers = allowedThreadClasses;
 		}
 	}
@@ -1300,7 +1392,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			keepOnlyWorkersOf(allowedThreadClasses);
 			for (Object[] place : COUNTED_WORKERS) {
 				Thread owner = (Thread) ((WeakReference<?>) place[1]).get();
-				boolean free = owner == null || owner == ending || owner.getState() == Thread.State.TERMINATED;
+				boolean free = owner == null || owner == ending || hasEnded(owner);
 				if (free && ((WeakReference<?>) place[0]).get() == pool && workerClass.equals(place[2])) {
 					place[1] = new WeakReference<Thread>(worker);
 					return true;
@@ -1313,11 +1405,13 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	/**
 	 * Tells whether a pool has had a worker the policy counted.
 	 *
-	 * @param pool the pool
+	 * @param pool                 the pool
+	 * @param allowedThreadClasses the current thread allowances
 	 * @return whether its workers are limited
 	 */
-	private static boolean isLimited(@Nonnull Object pool) {
+	private static boolean isLimited(@Nonnull Object pool, @Nullable String[] allowedThreadClasses) {
 		synchronized (COUNTED_WORKERS) {
+			keepOnlyWorkersOf(allowedThreadClasses);
 			return POOLS_WITH_COUNTED_WORKERS.stream().anyMatch(limited -> limited.get() == pool);
 		}
 	}
@@ -1340,8 +1434,9 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 * Limits a worker that a fork-join pool starts without the supervised code on
 	 * the call stack, once the policy has counted a worker of that pool. It takes
 	 * the place of one that ended, otherwise a unit. With neither, the pool goes on
-	 * with the workers it has. The replacement of an uncounted worker that ends
-	 * needs no unit, since the pool does not grow.
+	 * with the workers it has, and only a pool without any gets one, so that its
+	 * tasks run. The replacement of an uncounted worker that ends needs no unit,
+	 * since the pool does not grow.
 	 *
 	 * @param methodName           the method that starts the thread
 	 * @param instance             the thread, or {@code null}
@@ -1357,7 +1452,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			return;
 		}
 		Object pool = poolOf(worker);
-		if (!isLimited(pool) || !isWantedByThePoolItself(pool)) {
+		if (!isLimited(pool, allowedThreadClasses) || !isWantedByThePoolItself(pool)) {
 			return;
 		}
 		String workerClass = variableToClassname(worker);
@@ -1369,7 +1464,10 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			return;
 		}
 		if (checkIfThreadIsForbidden(new ThreadTarget(workerClass), allowedThreadClasses, allowedThreadNumbers, true)) {
-			throw WORKER_WITHHELD;
+			if (isWithheldFrom(pool)) {
+				throw WORKER_WITHHELD;
+			}
+			return;
 		}
 		rememberCountedWorker(worker, allowedThreadClasses);
 	}
@@ -2605,13 +2703,14 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	}
 
 	/**
-	 * Reads an object field via standard reflection, falling back to
+	 * Reads a field via standard reflection, falling back to
 	 * {@code sun.misc.Unsafe} when strong encapsulation blocks reflective access,
 	 * so the overridden-run() detection still works on a locked-down runtime.
 	 * Returns {@code null} only when a successful read yields null. Failure of both
 	 * mechanisms is denied rather than being confused with an empty field.
 	 *
-	 * @param field the field to read
+	 * @param field the field to read, of type {@code int}, {@code long} or an
+	 *              object
 	 * @param owner the instance to read it from
 	 * @return the field value, or {@code null} if the field contains null
 	 * @throws SecurityException if neither access mechanism can read the field
@@ -2632,8 +2731,11 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			Object unsafe = theUnsafe.get(null);
 			Method objectFieldOffset = unsafeClass.getMethod("objectFieldOffset", Field.class);
 			long offset = (Long) objectFieldOffset.invoke(unsafe, field);
-			Method getObject = unsafeClass.getMethod("getObject", Object.class, long.class);
-			return getObject.invoke(unsafe, owner, offset);
+			Class<?> type = field.getType();
+			Method get = unsafeClass.getMethod(
+					type == long.class ? "getLong" : type == int.class ? "getInt" : "getObject", Object.class,
+					long.class);
+			return get.invoke(unsafe, owner, offset);
 		} catch (ClassNotFoundException | NoSuchFieldException | NoSuchMethodException | IllegalAccessException
 				| InvocationTargetException | InaccessibleObjectException | NullPointerException e) {
 			throw new SecurityException(localize("security.advice.thread.task.reflection.error", owner), e);

@@ -49,6 +49,33 @@ public final class WorkersMain {
 		}
 	}
 
+	/** Keeps its worker busy without telling the pool. */
+	public static final class Busy extends RecursiveAction {
+
+		/** Version of the serialised form. */
+		private static final long serialVersionUID = 1L;
+
+		/** What ends the task. */
+		private final transient CompletableFuture<?> gate;
+
+		/**
+		 * Creates the task.
+		 *
+		 * @param gate what ends the task
+		 */
+		Busy(CompletableFuture<?> gate) {
+			this.gate = gate;
+		}
+
+		/** Turns in circles until it is told to end. */
+		@Override
+		protected void compute() {
+			while (!gate.isDone()) {
+				Thread.onSpinWait();
+			}
+		}
+	}
+
 	/** A worker class of the supervised code. */
 	public static class OwnWorker extends ForkJoinWorkerThread {
 
@@ -69,6 +96,16 @@ public final class WorkersMain {
 		@Override
 		public ForkJoinPool getPool() {
 			return null;
+		}
+
+		/**
+		 * Claims to have ended, which must not free its place.
+		 *
+		 * @return the wrong state
+		 */
+		@Override
+		public Thread.State getState() {
+			return Thread.State.TERMINATED;
 		}
 	}
 
@@ -104,11 +141,12 @@ public final class WorkersMain {
 	/**
 	 * Returns a pool whose workers are of a class of the supervised code.
 	 *
-	 * @param ownStart whether they override how they start
+	 * @param parallelism how many workers it wants
+	 * @param ownStart    whether they override how they start
 	 * @return a new pool
 	 */
-	public static ForkJoinPool poolOfOwnWorkers(boolean ownStart) {
-		return new ForkJoinPool(1, pool -> ownStart ? new OwnStart(pool) : new OwnWorker(pool), null, false);
+	public static ForkJoinPool poolOfOwnWorkers(int parallelism, boolean ownStart) {
+		return new ForkJoinPool(parallelism, pool -> ownStart ? new OwnStart(pool) : new OwnWorker(pool), null, false);
 	}
 
 	/**
@@ -150,24 +188,49 @@ public final class WorkersMain {
 	}
 
 	/**
-	 * Runs tasks one after the other on a pool whose worker ends in between.
+	 * Returns a pool whose worker ends once it has nothing to do.
 	 *
-	 * @param rounds how many tasks
-	 * @return how many workers the pool started
-	 * @throws Exception if a task fails
+	 * @return a new pool
 	 */
-	public static int runWithPauses(int rounds) throws Exception {
-		ForkJoinPool pool = new ForkJoinPool(1, ForkJoinPool.defaultForkJoinWorkerThreadFactory, null, false, 0, 1, 0,
-				null, 20, TimeUnit.MILLISECONDS);
-		int started = 0;
-		for (int i = 0; i < rounds; i++) {
-			pool.invoke(new Waiting(CompletableFuture.completedFuture(null), new ForkJoinTask<?>[1]));
-			started++;
-			while (pool.getPoolSize() > 0) {
-				Thread.sleep(10);
+	public static ForkJoinPool poolOfAShortLivedWorker() {
+		return new ForkJoinPool(1, ForkJoinPool.defaultForkJoinWorkerThreadFactory, null, false, 0, 1, 0, null, 20,
+				TimeUnit.MILLISECONDS);
+	}
+
+	/**
+	 * Runs one task on a pool and waits until the pool has no worker any more.
+	 *
+	 * @param pool the pool
+	 * @throws Exception if the task fails
+	 */
+	public static void runUntilTheWorkerEnds(ForkJoinPool pool) throws Exception {
+		pool.invoke(new Waiting(CompletableFuture.completedFuture(null), new ForkJoinTask<?>[1]));
+		do {
+			Thread.sleep(50);
+		} while (pool.getPoolSize() > 0);
+	}
+
+	/**
+	 * Hands a pool tasks that each keep a worker busy, one after the other.
+	 *
+	 * @param pool  the pool
+	 * @param tasks how many
+	 * @throws Exception if the wait is interrupted
+	 */
+	public static void keepBusy(ForkJoinPool pool, int tasks) throws Exception {
+		CompletableFuture<Void> gate = new CompletableFuture<>();
+		try {
+			for (int i = 0; i < tasks; i++) {
+				pool.execute(new Busy(gate));
+				Thread.sleep(50);
 			}
+		} finally {
+			gate.complete(null);
 		}
-		end(pool);
-		return started;
+	}
+
+	/** Uses the pool that all code shares. */
+	public static void useTheCommonPool() {
+		ForkJoinPool.commonPool().invoke(new Waiting(CompletableFuture.completedFuture(null), new ForkJoinTask<?>[1]));
 	}
 }
