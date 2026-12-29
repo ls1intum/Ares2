@@ -17,6 +17,7 @@ import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.Phaser;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.Function;
 
 import org.junit.jupiter.api.MethodOrderer;
@@ -151,6 +152,56 @@ class ThreadWorkerLimitTest {
 		} finally {
 			end.complete(null);
 			asking.shutdownNow();
+			pool.shutdownNow();
+		}
+	}
+
+	/**
+	 * A pool that works on gets no further worker at once, so the thread behind all
+	 * delays goes on. Three attempts allow for a slow machine.
+	 *
+	 * @throws Exception if the wait fails
+	 */
+	private static void refusedAtOnce() throws Exception {
+		long shortest = Long.MAX_VALUE;
+		for (int i = 0; i < 3; i++) {
+			shortest = Math.min(shortest, millisOfATimeoutBesideABusyPool(i == 0 ? 2 : 0));
+		}
+		assertTrue(shortest < 400, shortest + " ms");
+	}
+
+	/**
+	 * Measures how long a timeout of 50 ms takes while a busy pool that has used up
+	 * its number is handed delayed tasks.
+	 *
+	 * @param allowed how many further workers the policy still allows, which are
+	 *                kept busy first
+	 * @return the milliseconds
+	 * @throws Exception if the wait fails
+	 */
+	private static long millisOfATimeoutBesideABusyPool(int allowed) throws Exception {
+		CompletableFuture<Void> gate = new CompletableFuture<>();
+		ForkJoinPool pool = WorkersMain.pool(8);
+		try {
+			WorkersMain.keepBusyUntil(gate, pool, 1);
+			for (int i = 0; i < allowed; i++) {
+				CompletableFuture.delayedExecutor(1, TimeUnit.MILLISECONDS, pool).execute(() -> {
+					while (!gate.isDone()) {
+						LockSupport.parkNanos(1_000_000);
+					}
+				});
+				Thread.sleep(200);
+			}
+			long start = System.nanoTime();
+			for (int i = 0; i < 8; i++) {
+				CompletableFuture.delayedExecutor(1, TimeUnit.MILLISECONDS, pool).execute(() -> {
+				});
+			}
+			new CompletableFuture<Void>().orTimeout(50, TimeUnit.MILLISECONDS).handle((value, late) -> late).get(20,
+					TimeUnit.SECONDS);
+			return TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+		} finally {
+			gate.complete(null);
 			pool.shutdownNow();
 		}
 	}
@@ -777,5 +828,27 @@ class ThreadWorkerLimitTest {
 	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
 	void endingSoonMavenWalaInstrumentation() throws Exception {
 		endingSoon();
+	}
+
+	/**
+	 * See {@link #refusedAtOnce()}.
+	 *
+	 * @throws Exception if the wait fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void refusedAtOnceMavenArchunitInstrumentation() throws Exception {
+		refusedAtOnce();
+	}
+
+	/**
+	 * See {@link #refusedAtOnce()}.
+	 *
+	 * @throws Exception if the wait fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void refusedAtOnceMavenWalaInstrumentation() throws Exception {
+		refusedAtOnce();
 	}
 }

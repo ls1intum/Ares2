@@ -307,12 +307,25 @@ public final class WorkersMain {
 	public static void keepBusy(ForkJoinPool pool, int tasks) throws Exception {
 		CompletableFuture<Void> gate = new CompletableFuture<>();
 		try {
-			for (int i = 0; i < tasks; i++) {
-				pool.execute(new Busy(gate));
-				Thread.sleep(50);
-			}
+			keepBusyUntil(gate, pool, tasks);
 		} finally {
 			gate.complete(null);
+		}
+	}
+
+	/**
+	 * Hands a pool tasks that each keep a worker busy, one after the other.
+	 *
+	 * @param gate  what ends the tasks
+	 * @param pool  the pool
+	 * @param tasks how many
+	 * @throws InterruptedException if interrupted
+	 */
+	public static void keepBusyUntil(CompletableFuture<?> gate, ForkJoinPool pool, int tasks)
+			throws InterruptedException {
+		for (int i = 0; i < tasks; i++) {
+			pool.execute(new Busy(gate));
+			Thread.sleep(50);
 		}
 	}
 

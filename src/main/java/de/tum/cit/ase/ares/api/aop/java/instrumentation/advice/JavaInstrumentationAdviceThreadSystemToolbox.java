@@ -1586,25 +1586,51 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	private static final long WAIT_FOR_ENDING_WORKER_NANOS = 500_000_000;
 
 	/**
-	 * Tells whether one of the known workers still works for a pool. A pool lists
-	 * the queue of each worker until it gives the worker up, while its thread may
-	 * go on. The number of workers in the bits from 32 of {@code ctl} drops a
-	 * little earlier, but includes the workers that threads are just asking for.
+	 * Tells whether a worker still works for a pool: the one that asks for another,
+	 * or one Ares knows. A pool gives a worker up a moment before it takes the
+	 * worker off its list, so Ares looks twice, unless a worker asks.
 	 *
 	 * @param pool the pool
 	 * @return whether one does
 	 */
 	private static boolean hasAWorkingWorker(@Nonnull Object pool) {
-		if ((short) ((long) readJdkField(ForkJoinPool.class, "ctl", pool) >>> 32) <= 1) {
+		if (Thread.currentThread() instanceof ForkJoinWorkerThread asking && isListed(pool, asking)) {
+			return true;
+		}
+		if (!listsAKnownWorker(pool)) {
 			return false;
 		}
-		Object[] queues = (Object[]) readJdkField(ForkJoinPool.class, "queues", pool);
+		java.util.concurrent.locks.LockSupport.parkNanos(100_000);
+		return listsAKnownWorker(pool);
+	}
+
+	/**
+	 * Tells whether a pool lists one of the workers Ares knows.
+	 *
+	 * @param pool the pool
+	 * @return whether it does
+	 */
+	private static boolean listsAKnownWorker(@Nonnull Object pool) {
 		synchronized (COUNTED_WORKERS) {
-			return queues != null && livingWorkersOf(pool).map(known -> ((WeakReference<?>) known[0]).get())
-					.filter(ForkJoinWorkerThread.class::isInstance)
-					.map(worker -> readJdkField(ForkJoinWorkerThread.class, "workQueue", worker))
-					.anyMatch(queue -> queue != null && Arrays.stream(queues).anyMatch(listed -> listed == queue));
+			return livingWorkersOf(pool)
+					.anyMatch(known -> ((WeakReference<?>) known[0]).get() instanceof ForkJoinWorkerThread worker
+							&& isListed(pool, worker));
 		}
+	}
+
+	/**
+	 * Tells whether a pool lists the queue of a worker, which it does until it has
+	 * given the worker up. The size of the pool does not tell, since it includes
+	 * the workers that other threads are just asking for.
+	 *
+	 * @param pool   the pool
+	 * @param worker the worker
+	 * @return whether it does
+	 */
+	private static boolean isListed(@Nonnull Object pool, @Nonnull ForkJoinWorkerThread worker) {
+		Object[] queues = (Object[]) readJdkField(ForkJoinPool.class, "queues", pool);
+		Object queue = readJdkField(ForkJoinWorkerThread.class, "workQueue", worker);
+		return queues != null && queue != null && Arrays.stream(queues).anyMatch(listed -> listed == queue);
 	}
 
 	/**
