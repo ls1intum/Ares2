@@ -240,14 +240,11 @@ public class CustomCallgraphBuilderTest {
 
 	@Test
 	void testSeparateMavenModuleOutputCannotHideForbiddenCall() throws IOException {
-		Path reactor = Files.createDirectory(temporaryDirectory.resolve("reactor"));
-		Files.writeString(reactor.resolve("pom.xml"), "<project/>");
-		Path helperModule = Files.createDirectories(reactor.resolve("helper"));
-		Path appModule = Files.createDirectories(reactor.resolve("app"));
-		Files.writeString(helperModule.resolve("pom.xml"), "<project/>");
-		Files.writeString(appModule.resolve("pom.xml"), "<project/>");
-		Path helperOutput = Files.createDirectories(helperModule.resolve(Path.of("target", "classes")));
-		Path appOutput = Files.createDirectories(appModule.resolve(Path.of("target", "classes")));
+		ReactorLayout layout = createReactorModules("reactor");
+		Path helperModule = layout.helperModule();
+		Path appModule = layout.appModule();
+		Path helperOutput = layout.helperOutput();
+		Path appOutput = layout.appOutput();
 		Path helperSource = Files.writeString(helperModule.resolve("Helper.java"), """
 				package external.module;
 				public final class Helper {
@@ -1306,14 +1303,11 @@ public class CustomCallgraphBuilderTest {
 	 */
 	@Test
 	void changingASiblingModuleHelperChangesTheDependencyFingerprint() throws IOException {
-		Path reactor = Files.createDirectory(temporaryDirectory.resolve("fpReactor"));
-		Files.writeString(reactor.resolve("pom.xml"), "<project/>");
-		Path helperModule = Files.createDirectories(reactor.resolve("helper"));
-		Path appModule = Files.createDirectories(reactor.resolve("app"));
-		Files.writeString(helperModule.resolve("pom.xml"), "<project/>");
-		Files.writeString(appModule.resolve("pom.xml"), "<project/>");
-		Path helperOutput = Files.createDirectories(helperModule.resolve(Path.of("target", "classes")));
-		Path appOutput = Files.createDirectories(appModule.resolve(Path.of("target", "classes")));
+		ReactorLayout layout = createReactorModules("fpReactor");
+		Path helperModule = layout.helperModule();
+		Path appModule = layout.appModule();
+		Path helperOutput = layout.helperOutput();
+		Path appOutput = layout.appOutput();
 		javax.tools.JavaCompiler compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
 		Assertions.assertNotNull(compiler, "The fingerprint conformance test requires a JDK");
 		Path helperSource = Files.writeString(helperModule.resolve("Helper.java"), """
@@ -1804,6 +1798,38 @@ public class CustomCallgraphBuilderTest {
 		Path project = Files.createDirectories(temporaryDirectory.resolve(name));
 		Files.writeString(project.resolve("pom.xml"), "<project/>");
 		return project.resolve("target/classes");
+	}
+
+	/**
+	 * Builds a two-module Maven reactor in a new folder: a reactor with its own
+	 * project file, and a helper and an app module, each with a project file and an
+	 * empty class folder.
+	 *
+	 * @param reactorName the reactor folder's name
+	 * @return the two module folders and their class folders
+	 * @throws IOException if the reactor cannot be written
+	 */
+	private ReactorLayout createReactorModules(String reactorName) throws IOException {
+		Path reactor = Files.createDirectory(temporaryDirectory.resolve(reactorName));
+		Files.writeString(reactor.resolve("pom.xml"), "<project/>");
+		Path helperModule = Files.createDirectories(reactor.resolve("helper"));
+		Path appModule = Files.createDirectories(reactor.resolve("app"));
+		Files.writeString(helperModule.resolve("pom.xml"), "<project/>");
+		Files.writeString(appModule.resolve("pom.xml"), "<project/>");
+		Path helperOutput = Files.createDirectories(helperModule.resolve(Path.of("target", "classes")));
+		Path appOutput = Files.createDirectories(appModule.resolve(Path.of("target", "classes")));
+		return new ReactorLayout(helperModule, appModule, helperOutput, appOutput);
+	}
+
+	/**
+	 * The folders of a two-module reactor that a test compiles into.
+	 *
+	 * @param helperModule the helper module's folder
+	 * @param appModule    the app module's folder
+	 * @param helperOutput the helper module's class folder
+	 * @param appOutput    the app module's class folder
+	 */
+	private record ReactorLayout(Path helperModule, Path appModule, Path helperOutput, Path appOutput) {
 	}
 
 	/**
