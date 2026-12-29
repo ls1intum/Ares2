@@ -202,7 +202,7 @@ public abstract class ThreadSystemContract {
 	 * @param classes the allowed thread classes, or null to leave them unset
 	 * @param numbers how many threads of each may be created
 	 */
-	private void allow(String[] classes, int[] numbers) {
+	protected void allow(String[] classes, int[] numbers) {
 		AdviceSettings.set(threadMode(), "aopMode", threadMode().name());
 		AdviceSettings.set(threadMode(), "restrictedPackage", "example.student");
 		AdviceSettings.set(threadMode(), "allowedListedClasses", new String[0]);

@@ -359,6 +359,24 @@ public final class JavaAspectJUnobservableAccessCheck {
 	}
 
 	/**
+	 * Returns the bridge methods of a class that call a method with other parameter
+	 * types: a compiler adds one where an override narrows the types of the method
+	 * it overrides.
+	 *
+	 * @param classFile the bytes of the class file
+	 * @return the name and parameter types of each bridge and of what it calls
+	 */
+	@Nonnull
+	public static Map<String, String> bridgesOf(@Nonnull byte[] classFile) {
+		Map<String, String> bridges = new HashMap<>();
+		callsOf(classFile).bridges().forEach((bridge, called) -> {
+			String name = bridge.substring(0, bridge.indexOf('('));
+			bridges.put(name + "[" + bridge.substring(name.length() + 1, bridge.length() - 1) + "]", name + called);
+		});
+		return bridges;
+	}
+
+	/**
 	 * Whether a call may give an XML parser a source object. The code could change
 	 * the object after a check at the caller, so the call of the parser is checked.
 	 *
