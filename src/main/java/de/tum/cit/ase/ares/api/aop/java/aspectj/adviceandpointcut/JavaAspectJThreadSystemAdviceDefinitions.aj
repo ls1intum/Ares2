@@ -31,8 +31,12 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
+import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.SubmissionPublisher;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -45,6 +49,7 @@ import org.aspectj.lang.Signature;
 import org.aspectj.lang.reflect.CodeSignature;
 import org.aspectj.lang.reflect.ConstructorSignature;
 import org.aspectj.lang.reflect.MethodSignature;
+import org.aspectj.runtime.reflect.Factory;
 //</editor-fold>
 
 @SuppressWarnings("AopLanguageInspection")
@@ -2019,6 +2024,310 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	}
 	// </editor-fold>
 
+	// <editor-fold desc="Threads a pool makes">
+
+	/**
+	 * How the kind of join point starts that stands for a thread a factory made. The
+	 * method that gave the pool the factory follows.
+	 */
+	private static final String THREAD_OF_FACTORY = "thread-of-factory ";
+
+	/** The calls of this thread that can start threads without a task. */
+	@Nonnull
+	private static final ThreadLocal<Deque<JoinPoint>> STARTING_WORKERS = ThreadLocal.withInitial(ArrayDeque::new);
+
+	/**
+	 * Stands before the thread factory of a pool. A factory of the supervised code
+	 * can make a thread that does something else than the work of the pool. Such a
+	 * thread is checked like one the code starts itself.
+	 */
+	private static final class CheckingThreadFactory
+			implements ThreadFactory, ForkJoinPool.ForkJoinWorkerThreadFactory {
+
+		/** The factory the code chose. */
+		@Nonnull
+		private final Object chosen;
+
+		/** The supervised method that chose it, or {@code null} if none did. */
+		@Nullable
+		private final String chooser;
+
+		/** The pool, once it is known. */
+		@Nullable
+		private volatile Object pool;
+
+		/**
+		 * Creates the factory.
+		 *
+		 * @param chosen  the factory the code chose
+		 * @param chooser the supervised method that chose it, or {@code null}
+		 * @param pool    the pool, or {@code null} while it is not known
+		 */
+		CheckingThreadFactory(@Nonnull Object chosen, @Nullable String chooser, @Nullable Object pool) {
+			this.chosen = chosen;
+			this.chooser = chooser;
+			this.pool = pool;
+		}
+
+		/**
+		 * Has the chosen factory make a thread. It counts now if the pool starts it
+		 * without a task, and the unit is given back if there is no thread or if the
+		 * thread is checked by its own class.
+		 *
+		 * @param work the work of the pool
+		 * @return the thread, or {@code null}
+		 */
+		@Override
+		@Nullable
+		public Thread newThread(@Nonnull Runnable work) {
+			List<Integer> units = countStartedWorker(pool, work);
+			Thread made = null;
+			try {
+				made = ((ThreadFactory) chosen).newThread(work);
+			} finally {
+				if (made == null) {
+					giveBack(units);
+				}
+			}
+			if (made != null && !isLeftAlone() && !runsOnly(made, work)) {
+				giveBack(units);
+				checkThreadOfFactory(made, supervisedChooser());
+			}
+			return made;
+		}
+
+		/**
+		 * Has the chosen factory make a worker. One of a class outside the JDK counts
+		 * by that class.
+		 *
+		 * @param pool the pool it works for
+		 * @return the worker, or {@code null}
+		 */
+		@Override
+		@Nullable
+		public ForkJoinWorkerThread newThread(@Nonnull ForkJoinPool pool) {
+			ForkJoinWorkerThread made = ((ForkJoinPool.ForkJoinWorkerThreadFactory) chosen).newThread(pool);
+			if (made != null && made.getClass().getClassLoader() != null && !isLeftAlone()) {
+				checkThreadOfFactory(made, supervisedChooser());
+			}
+			return made;
+		}
+
+		/**
+		 * Whether the factory belongs to the JDK, the tests or Ares.
+		 *
+		 * @return {@code true} if its threads are not looked at
+		 */
+		private boolean isLeftAlone() {
+			return isOfTheJdk(chosen.getClass()) || supervisedChooser() == null;
+		}
+
+		/**
+		 * Names the supervised code behind the factory, for the check and the message.
+		 *
+		 * @return the method that chose it or its own one, or {@code null} for none
+		 */
+		@Nullable
+		private String supervisedChooser() {
+			String className = chosen.getClass().getName().replaceFirst("\\$\\$Lambda.*", "");
+			if (isOfAnAllowedClass(className)) {
+				return null;
+			}
+			return chooser == null && isStudentFrame(className, getValueFromSettings("restrictedPackage"))
+					? className + ".newThread"
+					: chooser;
+		}
+	}
+
+	/**
+	 * Whether a class belongs to the JDK. A proxy class does not, since it runs the
+	 * code of its handler.
+	 *
+	 * @param type the class
+	 * @return {@code true} if it does
+	 */
+	private static boolean isOfTheJdk(@Nonnull Class<?> type) {
+		return !java.lang.reflect.Proxy.isProxyClass(type) && (type.getClassLoader() == null
+				|| type.getClassLoader() == ClassLoader.getPlatformClassLoader());
+	}
+
+	/**
+	 * Whether the policy names a class, or its package, as one that is not
+	 * supervised, such as a test class.
+	 *
+	 * @param className the binary name
+	 * @return {@code true} if it does
+	 */
+	private static boolean isOfAnAllowedClass(@Nonnull String className) {
+		String[] classes = getValueFromSettings("allowedListedClasses");
+		String[] packages = getValueFromSettings("allowedListedPackages");
+		return classes != null && Arrays.asList(classes).contains(className) || packages != null
+				&& Arrays.stream(packages).anyMatch(name -> name != null && className.startsWith(name + "."));
+	}
+
+	/**
+	 * Whether a thread does nothing but the work it was made for. A class that adds
+	 * a name, for example, changes nothing about that.
+	 *
+	 * @param thread the thread
+	 * @param work   the work of the pool
+	 * @return {@code false} also if its task cannot be read
+	 */
+	private static boolean runsOnly(@Nonnull Thread thread, @Nullable Runnable work) {
+		try {
+			return !overridesRun(thread) && readThreadTask(thread) == work;
+		} catch (SecurityException unreadable) {
+			return false;
+		}
+	}
+
+	/**
+	 * Puts the factory of Ares before one a pool is about to get, unless a policy
+	 * for instrumentation is in force, which watches the threads themselves.
+	 *
+	 * @param chosen the factory, or {@code null}
+	 * @param pool   the pool, or {@code null} if it does not exist yet
+	 * @return the factory of Ares, or {@code null} for none
+	 */
+	@Nullable
+	static Object checkingFactory(@Nullable Object chosen, @Nullable Object pool) {
+		return chosen == null || chosen instanceof CheckingThreadFactory
+				|| "INSTRUMENTATION".equals(getValueFromSettings("aopMode")) ? chosen
+				: new CheckingThreadFactory(chosen, supervisedCaller(), pool);
+	}
+
+	/**
+	 * The same for a pool that exists. An override of the supervised code gets the
+	 * factory as it is, since its own call of the overridden method leads here again.
+	 *
+	 * @param chosen the factory, or {@code null}
+	 * @param pool   the pool
+	 * @param called the class at which the search for the method starts
+	 * @return what to hand on
+	 */
+	@Nullable
+	static Object checkingFactoryFor(@Nullable Object chosen, @Nonnull Object pool, @Nonnull Class<?> called) {
+		try {
+			return JavaAspectJRewrittenClasses.contains(
+					called.getMethod("setThreadFactory", ThreadFactory.class).getDeclaringClass()) ? chosen
+							: checkingFactory(chosen, pool);
+		} catch (NoSuchMethodException hidden) {
+			return checkingFactory(chosen, pool);
+		}
+	}
+
+	/**
+	 * Takes the factory of Ares away.
+	 *
+	 * @param used the factory a pool returned
+	 * @return the one the code chose
+	 */
+	@Nullable
+	static Object chosenFactory(@Nullable Object used) {
+		return used instanceof CheckingThreadFactory checking ? checking.chosen : used;
+	}
+
+	/**
+	 * Finds the supervised method that is running.
+	 *
+	 * @return the method, or {@code null} for none
+	 */
+	@Nullable
+	private static String supervisedCaller() {
+		String restrictedPackage = getValueFromSettings("restrictedPackage");
+		if (restrictedPackage == null || !"ASPECTJ".equals(getValueFromSettings("aopMode")) || !enterAdvice()) {
+			return null;
+		}
+		try {
+			return checkIfCallstackCriteriaIsViolated(restrictedPackage, getValueFromSettings("allowedListedClasses"),
+					ThreadFactory.class.getName(), "newThread");
+		} finally {
+			exitAdvice();
+		}
+	}
+
+	/**
+	 * Notes that a call may make its pool start threads without a task, until
+	 * {@link #endStartingWorkers}. The pool gets the factory of Ares before.
+	 *
+	 * @param call the call
+	 * @throws SecurityException if the pool does not take that factory
+	 */
+	static void beginStartingWorkers(@Nonnull JoinPoint call) {
+		ThreadPoolExecutor pool = (ThreadPoolExecutor) call.getTarget();
+		if (!(pool.getThreadFactory() instanceof CheckingThreadFactory)) {
+			pool.setThreadFactory((ThreadFactory) checkingFactory(pool.getThreadFactory(), pool));
+		}
+		if (!(pool.getThreadFactory() instanceof CheckingThreadFactory checking)) {
+			throw new SecurityException(
+					localize("security.advice.thread.task.reflection.error", pool.getClass().getName()));
+		}
+		checking.pool = pool;
+		STARTING_WORKERS.get().push(call);
+	}
+
+	/** Ends what {@link #beginStartingWorkers} began. */
+	static void endStartingWorkers() {
+		STARTING_WORKERS.get().pop();
+	}
+
+	/**
+	 * Counts a thread a pool starts without a task.
+	 *
+	 * @param pool the pool, or {@code null} if it is not known
+	 * @param work the work of the pool
+	 * @return the positions of the lowered numbers, none for any other thread
+	 */
+	@Nonnull
+	private static List<Integer> countStartedWorker(@Nullable Object pool, @Nullable Runnable work) {
+		for (JoinPoint call : STARTING_WORKERS.get()) {
+			if (call.getTarget() == pool && enterAdvice()) {
+				try {
+					COUNTED_NOW.get().clear();
+					aspectOf().checkThreadSystemInteractionImpl("create", call, true, new Object[] { work }, false,
+							null);
+					return List.copyOf(COUNTED_NOW.get());
+				} finally {
+					exitAdvice();
+				}
+			}
+		}
+		return List.of();
+	}
+
+	/**
+	 * Gives counted units back.
+	 *
+	 * @param units the positions of the lowered numbers
+	 */
+	private static void giveBack(@Nonnull List<Integer> units) {
+		units.forEach(index -> giveBackSettingsArrayValue("threadNumberAllowedToBeCreated", index));
+	}
+
+	/**
+	 * Checks a thread a factory of the supervised code made, as if that code started
+	 * it.
+	 *
+	 * @param thread  the thread
+	 * @param chooser the supervised method the message names
+	 */
+	private static void checkThreadOfFactory(@Nonnull Thread thread, @Nonnull String chooser) {
+		if (isUncheckedOutsideASupervisedTest() || !enterAdvice()) {
+			return;
+		}
+		try {
+			Factory factory = new Factory("Thread.java", Thread.class);
+			Signature start = factory.makeMethodSig(java.lang.reflect.Modifier.PUBLIC, "start", Thread.class,
+					new Class<?>[0], new String[0], new Class<?>[0], void.class);
+			aspectOf().checkThreadSystemInteractionImpl("create",
+					Factory.makeJP(factory.makeSJP(THREAD_OF_FACTORY + chooser, start, 0), null, thread), true,
+					new Object[0], true, null);
+		} finally {
+			exitAdvice();
+		}
+	}
+	// </editor-fold>
+
 	// <editor-fold desc="Check methods">
 
 	/**
@@ -2257,13 +2566,15 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		// When ProcessBuilder.start() or Runtime.exec() is called, they internally create threads
 		// for process I/O handling. These threads should not be blocked by the Thread subsystem
 		// because the Command/Execute subsystem will check these operations.
-		if (isThreadCreationFromCommandExecution() || isThreadCreationFromAresTimeout(restrictedPackage)) {
+		boolean ofFactory = thisJoinPoint.getKind().startsWith(THREAD_OF_FACTORY);
+		if (!ofFactory && (isThreadCreationFromCommandExecution() || isThreadCreationFromAresTimeout(restrictedPackage))) {
 			return;
 		}
 		// </editor-fold>
 		// <editor-fold desc="Check callstack">
 		@Nullable
-		String systemMethodToCheck = (restrictedPackage == null) ? null : checkIfCallstackCriteriaIsViolated(restrictedPackage, allowedClasses, declaringTypeName, methodName);
+		String systemMethodToCheck = ofFactory ? thisJoinPoint.getKind().substring(THREAD_OF_FACTORY.length())
+				: (restrictedPackage == null) ? null : checkIfCallstackCriteriaIsViolated(restrictedPackage, allowedClasses, declaringTypeName, methodName);
 		if (systemMethodToCheck == null) {
 			return;
 		}
@@ -2414,6 +2725,47 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 			return proceed();
 		} finally {
 			closeTaskScope();
+		}
+	}
+
+	Object around(Object factory): de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemPointcutDefinitions.firstValueIsFactory() && args(factory) {
+		return proceed(checkingFactory(factory, null));
+	}
+
+	Object around(Object factory): de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemPointcutDefinitions.secondValueIsFactory() && args(*, factory, ..) {
+		return proceed(checkingFactory(factory, null));
+	}
+
+	Object around(Object factory): de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemPointcutDefinitions.sixthValueIsFactory() && args(*, *, *, *, *, factory, ..) {
+		return proceed(checkingFactory(factory, null));
+	}
+
+	Object around(ThreadPoolExecutor pool, Object factory): de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemPointcutDefinitions.factoryChanges()
+			&& target(pool) && args(factory) && !within(JavaAspectJThreadSystemAdviceDefinitions) {
+		return proceed(pool, checkingFactoryFor(factory, pool, pool.getClass()));
+	}
+
+	ThreadFactory around(ThreadPoolExecutor pool): de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemPointcutDefinitions.factoryAnsweringHooks() && this(pool) {
+		return (ThreadFactory) checkingFactory(proceed(pool), pool);
+	}
+
+	/** Hides the factory of Ares from the code. */
+	Object around():
+			(call(* java.util.concurrent.ThreadPoolExecutor+.getThreadFactory()) ||
+					call(* java.util.concurrent.ForkJoinPool+.getFactory()))
+			&& !within(JavaAspectJThreadSystemAdviceDefinitions) {
+		return chosenFactory(proceed());
+	}
+
+	Object around(): de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemPointcutDefinitions.workerStartingCalls() {
+		if (!"ASPECTJ".equals(getValueFromSettings("aopMode"))) {
+			return proceed();
+		}
+		beginStartingWorkers(thisJoinPoint);
+		try {
+			return proceed();
+		} finally {
+			endStartingWorkers();
 		}
 	}
 

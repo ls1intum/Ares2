@@ -109,7 +109,6 @@ Under instrumentation a few calls need a further entry, for the class the refusa
 
 - A recursive task given to `ForkJoinPool.invoke` needs `java.util.concurrent.ForkJoinWorkerThread`.
   The table at the end of this page compares both modes.
-- `prestartCoreThread` and `prestartAllCoreThreads` need the class of the pool's worker.
 - On some Java versions `orTimeout` and `completeOnTimeout` need the class of the timer's thread as well.
 - A pool whose thread factory returns a `Thread` subclass needs
   `java.util.concurrent.ThreadPoolExecutor$Worker`, one for each thread of the pool.
@@ -135,6 +134,19 @@ it for both pools, so double the number of the task's entry. One that starts a t
 needs an entry for `java.util.concurrent.FutureTask` when the student calls `submit`. A thread factory
 the student wrote that asks another factory for its threads needs an entry for
 `java.util.concurrent.ThreadPoolExecutor$Worker`, one for each thread of the pool.
+
+A pool can start threads without a task: with `prestartCoreThread`, with `prestartAllCoreThreads` and with
+a `setCorePoolSize` that raises the number while tasks wait. Both runtime modes count these threads as
+`java.util.concurrent.ThreadPoolExecutor$Worker`. Below the table you find how many units one needs.
+
+A thread factory the student wrote can return a thread that does something else than the work of the pool.
+In both runtime modes such a thread counts like one the student starts: by its task, or by its own class if it
+has none. With AspectJ a factory that only sets a name or a priority needs no entry, even if it returns a
+`Thread` subclass, as long as that class has no `run` method of its own. A `ForkJoinPool` worker of a class
+the student wrote always counts by that class.
+
+Ares does not see a task that the student puts straight into the queue of a pool, as in
+`pool.getQueue().add(task)`, and so does not check its class. The threads that run such tasks still count as above.
 
 When the student has used up the number of an entry, the refusal says so. `Arrays.parallelSort`,
 `Arrays.parallelPrefix` and `Arrays.parallelSetAll` count as `<implicit-thread-op:parallel>`, in both
@@ -217,9 +229,15 @@ entry in each of them:
 | The same two calls inside a task the student handed over | nothing | each new worker, as `java.util.concurrent.ForkJoinWorkerThread` |
 | `submit` of a task from `ForkJoinTask.adapt(...)` | by the class of what it wraps | by the wrapping class, such as `java.util.concurrent.ForkJoinTask$AdaptedRunnableAction` |
 | `submit` or `offer` of a publisher class the student wrote | each item, by its token | each item, by its token |
+| `prestartCoreThread`, `prestartAllCoreThreads` or a raised `setCorePoolSize` | each new thread, as `java.util.concurrent.ThreadPoolExecutor$Worker` | each new thread, as `java.util.concurrent.ThreadPoolExecutor$Worker` |
+| A pool whose factory returns a `Thread` subclass without a `run` method | nothing | each new thread, as `java.util.concurrent.ThreadPoolExecutor$Worker` |
 
 A pool that already has an idle worker needs no new one, so with instrumentation a second `invoke` on
 the same pool can need no unit.
+
+A thread that a pool starts without a task needs two units with instrumentation if the pool uses Java's own
+thread factory: one when the factory makes the thread, and one when the pool starts it. With a factory the
+student wrote it needs one.
 
 With AspectJ a recursive algorithm therefore needs one unit for its first task, however often that task
 splits. A task that the student runs with its own `invoke()` is not handed over, so the tasks it forks count.
