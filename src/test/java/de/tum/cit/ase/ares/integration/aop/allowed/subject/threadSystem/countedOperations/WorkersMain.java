@@ -391,6 +391,18 @@ public final class WorkersMain {
 	}
 
 	/**
+	 * A short task with a class of its own.
+	 */
+	private static final class ShortTask implements Runnable {
+
+		/** Does next to nothing. */
+		@Override
+		public void run() {
+			Thread.onSpinWait();
+		}
+	}
+
+	/**
 	 * Hands a pool short tasks in rounds and waits for each round.
 	 *
 	 * @param pool   the pool
@@ -402,7 +414,7 @@ public final class WorkersMain {
 		for (int round = 0; round < rounds; round++) {
 			List<ForkJoinTask<?>> handedOver = new ArrayList<>();
 			for (int i = 0; i < tasks; i++) {
-				handedOver.add(pool.submit(() -> Thread.onSpinWait()));
+				handedOver.add(pool.submit(new ShortTask()));
 			}
 			for (ForkJoinTask<?> task : handedOver) {
 				task.get(10, TimeUnit.SECONDS);

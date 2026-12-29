@@ -1520,9 +1520,10 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	/**
 	 * Limits the pool of a worker that needs no unit, since the task handed over
 	 * with {@code submit} or {@code execute} was counted for it. This holds only if
-	 * the policy names its class or a superclass, and then says how many more the
-	 * pool may start itself. The entry {@code *} does not count here, since those
-	 * workers would use up the units meant for the tasks.
+	 * the policy names a thread class it belongs to, and then says how many more
+	 * the pool may start itself. An entry such as {@code *} or {@code Runnable}
+	 * does not count here, since it is for tasks too, and those workers would use
+	 * up their units.
 	 *
 	 * @param methodName           the method that starts the thread
 	 * @param instance             the thread, or {@code null}
@@ -1535,7 +1536,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			return;
 		}
 		int entry = allowanceIndex(variableToClassname(worker), allowedThreadClasses);
-		if (entry < 0 || "*".equals(allowedThreadClasses[entry])) {
+		if (entry < 0 || !threadClassMatches(allowedThreadClasses[entry], "java.lang.Thread")) {
 			return;
 		}
 		synchronized (COUNTED_WORKERS) {

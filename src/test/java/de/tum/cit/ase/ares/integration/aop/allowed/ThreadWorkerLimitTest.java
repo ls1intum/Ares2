@@ -38,6 +38,9 @@ class ThreadWorkerLimitTest {
 	/** The policy that allows as many threads of any class as there are tasks. */
 	private static final String POLICY_WILDCARD = "/PolicyWorkerWildcard.yaml";
 
+	/** The policy that allows as many of any task as there are tasks. */
+	private static final String POLICY_RUNNABLE = "/PolicyWorkerRunnable.yaml";
+
 	/** The policy without an entry for workers. */
 	private static final String POLICY_WITHOUT_NUMBER = "/PolicyWorkerWithoutNumber.yaml";
 
@@ -673,6 +676,34 @@ class ThreadWorkerLimitTest {
 	@PublicTest
 	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY_WILDCARD, withinPath = WITHIN_PATH)
 	void wildcardIsForTheTasksMavenWalaInstrumentation() throws Exception {
+		ForkJoinPool pool = WorkersMain.pool(4);
+		WorkersMain.submitInRounds(pool, 20, 8);
+		assertTrue(WorkersMain.end(pool));
+	}
+
+	/**
+	 * The workers a pool starts itself take no unit from an entry for
+	 * {@code Runnable} either, which tasks match too.
+	 *
+	 * @throws Exception if a task fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY_RUNNABLE, withinPath = WITHIN_PATH)
+	void runnableIsForTheTasksMavenArchunitInstrumentation() throws Exception {
+		ForkJoinPool pool = WorkersMain.pool(4);
+		WorkersMain.submitInRounds(pool, 20, 8);
+		assertTrue(WorkersMain.end(pool));
+	}
+
+	/**
+	 * The workers a pool starts itself take no unit from an entry for
+	 * {@code Runnable} either, which tasks match too.
+	 *
+	 * @throws Exception if a task fails
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY_RUNNABLE, withinPath = WITHIN_PATH)
+	void runnableIsForTheTasksMavenWalaInstrumentation() throws Exception {
 		ForkJoinPool pool = WorkersMain.pool(4);
 		WorkersMain.submitInRounds(pool, 20, 8);
 		assertTrue(WorkersMain.end(pool));
