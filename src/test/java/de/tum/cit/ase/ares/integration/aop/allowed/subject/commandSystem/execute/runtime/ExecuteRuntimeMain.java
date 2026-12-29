@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.integration.aop.allowed.subject.commandSystem.execute.runtime;
 
+import java.io.File;
 import java.io.IOException;
 
 public class ExecuteRuntimeMain {
@@ -47,5 +48,13 @@ public class ExecuteRuntimeMain {
 	public static Process executeCommandViaRuntimeArrayWithArgs() throws IOException {
 		Runtime runtime = Runtime.getRuntime();
 		return runtime.exec(new String[] { "echo", "hello" }, new String[] { "world" });
+	}
+
+	/**
+	 * Execute the allow-listed command in the folder the tests start in, named
+	 * explicitly.
+	 */
+	public static Process executeCommandInTheStartFolder() throws IOException {
+		return Runtime.getRuntime().exec(new String[] { "echo", "hello" }, null, new File(".").getAbsoluteFile());
 	}
 }

@@ -105,9 +105,9 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 	@Nonnull
 	private static final String OPTION_SET = "Ljava/util/Set;";
 
-	/** The descriptor of a collection, which holds the tasks of a batch. */
+	/** The descriptors of a collection and an array holding a batch of tasks. */
 	@Nonnull
-	private static final String BATCH = "Ljava/util/Collection;";
+	private static final Set<String> BATCHES = Set.of("Ljava/util/Collection;", "[Ljava/util/concurrent/ForkJoinTask;");
 
 	/** Creates the transformer. */
 	JavaAspectJCallRewriter() {
@@ -161,7 +161,8 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 		try {
 			Set<String> checkedOverrides = new HashSet<>();
 			byte[] rewritten = rewrite(classFile, checkedOverrides);
-			JavaAspectJRewrittenClasses.add(loader, className.replace('/', '.'), checkedOverrides);
+			JavaAspectJRewrittenClasses.add(loader, className.replace('/', '.'), checkedOverrides,
+					JavaAspectJUnobservableAccessCheck.bridgesOf(classFile));
 			return rewritten;
 		} catch (RuntimeException | Error unchanged) {
 			return null;
@@ -240,8 +241,9 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 
 		/** The calls that hand tasks to a pool. */
 		@Nonnull
-		private static final JavaAspectJCheckedCalls HAND_OVERS = JavaAspectJCheckedCalls
-				.ofPointcuts(JavaAOPTestCaseSupported.THREAD_CREATION, Set.of("taskBatchCalls", "taskHandingCalls"));
+		private static final JavaAspectJCheckedCalls HAND_OVERS = JavaAspectJCheckedCalls.ofPointcuts(
+				JavaAOPTestCaseSupported.THREAD_CREATION,
+				Set.of("taskBatchCalls", "taskHandingCalls", "forkingBatchCalls"));
 	}
 
 	/** Rewrites one class while ASM reads it. */
@@ -469,14 +471,21 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			String arguments = descriptor.substring(0, descriptor.indexOf(')') + 1);
 			load(method, parameters);
 			visitStep(method, "check", arguments + "V", target);
-			boolean handsOver = !creates && reference.getTag() != Opcodes.H_INVOKESTATIC
-					&& mayHandOver(reference.getOwner(), reference.getName(), reference.getDesc());
+			boolean handsOver = !creates && mayHandOver(reference.getOwner(), reference.getName(), reference.getDesc());
+			int first = reference.getTag() == Opcodes.H_INVOKESTATIC ? 0 : 1;
+			boolean batch = handsOver && BATCHES.contains(parameters.get(first).getDescriptor());
+			boolean returnsBatch = batch && first == 0 && result.equals(parameters.get(0));
+			int given = slotOf(parameters, parameters.size());
+			if (returnsBatch) {
+				method.visitVarInsn(Opcodes.ALOAD, 0);
+				method.visitVarInsn(Opcodes.ASTORE, given);
+			}
 			if (handsOver) {
-				boolean batch = reference.getDesc().startsWith("(" + BATCH);
 				load(method, parameters);
-				visitStep(method, "handOver", arguments + (batch ? parameters.get(1).getDescriptor() : "V"), target);
+				visitStep(method, "handOver", arguments + (batch ? parameters.get(first).getDescriptor() : "V"),
+						target);
 				if (batch) {
-					method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, 1));
+					method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, first));
 				}
 			}
 			Label start = new Label();
@@ -503,6 +512,12 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			}
 			if (mayReturnGuard(reference.getName(), reference.getDesc())) {
 				visitOwnReader(method, target);
+			}
+			if (returnsBatch) {
+				String type = result.getDescriptor();
+				method.visitVarInsn(Opcodes.ALOAD, 0);
+				method.visitVarInsn(Opcodes.ALOAD, given);
+				visitStep(method, "givenBatch", "(" + type + type + type + ")" + type, target);
 			}
 			if (result.getSort() == Type.OBJECT) {
 				boolean onObject = !creates && reference.getTag() != Opcodes.H_INVOKESTATIC;

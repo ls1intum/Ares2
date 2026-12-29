@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
 
 import java.net.DatagramSocket;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -39,6 +40,13 @@ final class JavaAspectJRewrittenClasses {
 	@Nonnull
 	private static final Set<String> CHECKED_OVERRIDES = ConcurrentHashMap.newKeySet();
 
+	/**
+	 * The override each bridge method of the compiler calls, both by name and
+	 * parameter types, the bridge after the key of its class.
+	 */
+	@Nonnull
+	private static final Map<String, String> BRIDGES = new ConcurrentHashMap<>();
+
 	/** Prevents creating instances of this utility class. */
 	private JavaAspectJRewrittenClasses() {
 	}
@@ -62,27 +70,37 @@ final class JavaAspectJRewrittenClasses {
 	 * @param name             the binary name
 	 * @param checkedOverrides the names and parameter types of its overrides whose
 	 *                         call of the overridden method is checked
+	 * @param bridges          the bridge methods of the compiler and the override
+	 *                         each one calls
 	 */
-	static void add(@Nullable ClassLoader loader, @Nonnull String name, @Nonnull Set<String> checkedOverrides) {
+	static void add(@Nullable ClassLoader loader, @Nonnull String name, @Nonnull Set<String> checkedOverrides,
+			@Nonnull Map<String, String> bridges) {
+		bridges.forEach((bridge, override) -> BRIDGES.put(key(loader, name) + " " + bridge, override));
 		checkedOverrides.forEach(override -> CHECKED_OVERRIDES.add(key(loader, name) + " " + override));
 		KEYS.add(key(loader, name));
 	}
 
 	/**
-	 * Whether a call can reach an override whose call of the overridden method is
-	 * checked, in a class or in one above it.
+	 * Finds the override a call can reach whose call of the overridden method is
+	 * checked, in a class or in one above it. The types of the override can be
+	 * narrower than those of the call, as {@code submit(String)} is for
+	 * {@code submit(Object)}.
 	 *
 	 * @param type   the class
-	 * @param method the name and parameter types of the method
-	 * @return {@code true} if it can
+	 * @param method the name and parameter types of the called method
+	 * @return the name and parameter types of the override, or {@code null}
 	 */
-	static boolean hasCheckedOverride(@Nonnull Class<?> type, @Nonnull String method) {
+	@Nullable
+	static String checkedOverride(@Nonnull Class<?> type, @Nonnull String method) {
+		String reached = method;
 		for (Class<?> above = type; above != null; above = above.getSuperclass()) {
-			if (CHECKED_OVERRIDES.contains(key(above.getClassLoader(), above.getName()) + " " + method)) {
-				return true;
+			String aboveKey = key(above.getClassLoader(), above.getName()) + " ";
+			reached = BRIDGES.getOrDefault(aboveKey + reached, reached);
+			if (CHECKED_OVERRIDES.contains(aboveKey + reached)) {
+				return reached;
 			}
 		}
-		return false;
+		return null;
 	}
 
 	/**

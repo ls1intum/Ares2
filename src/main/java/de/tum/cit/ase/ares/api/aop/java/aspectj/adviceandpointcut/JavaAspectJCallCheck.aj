@@ -91,6 +91,9 @@ public final class JavaAspectJCallCheck {
 	/** Whether the call hands a pool a batch of tasks. */
 	private final boolean handsOverBatch;
 
+	/** Whether the call hands a batch of tasks to a pool it does not name. */
+	private final boolean forksBatch;
+
 	/** Whether the call hands a pool one task. */
 	private final boolean handsOverTask;
 
@@ -145,6 +148,11 @@ public final class JavaAspectJCallCheck {
 		private static final JavaAspectJCheckedCalls BATCHES = JavaAspectJCheckedCalls
 				.ofPointcuts(JavaAOPTestCaseSupported.THREAD_CREATION, Set.of("taskBatchCalls"));
 
+		/** The calls that hand over a batch without naming the pool. */
+		@Nonnull
+		private static final JavaAspectJCheckedCalls FORKED_BATCHES = JavaAspectJCheckedCalls
+				.ofPointcuts(JavaAOPTestCaseSupported.THREAD_CREATION, Set.of("forkingBatchCalls"));
+
 		/** The pool calls that hand over one task. */
 		@Nonnull
 		private static final JavaAspectJCheckedCalls SINGLE_TASKS = JavaAspectJCheckedCalls
@@ -190,6 +198,7 @@ public final class JavaAspectJCallCheck {
 		List<String> parameters = Arrays.stream(descriptor.parameterArray()).map(Class::getName).toList();
 		this.handsOverBatch = onObject && !parameters.isEmpty()
 				&& AllAdvice.BATCHES.matches(owner, member, parameters, receiver -> true);
+		this.forksBatch = !onObject && AllAdvice.FORKED_BATCHES.matches(owner, member, parameters, receiver -> true);
 		this.handsOverTask = onObject && !parameters.isEmpty()
 				&& AllAdvice.SINGLE_TASKS.matches(owner, member, parameters, receiver -> true);
 		this.mayRunOtherCode = !throughSuper && AllAdvice.HOLDING.matches(owner, member, parameters, receiver -> true);
@@ -238,13 +247,14 @@ public final class JavaAspectJCallCheck {
 					MethodType.methodType(Object.class, Object.class)).asType(type));
 		}
 		List<String> parameters = Arrays.stream(descriptor.parameterArray()).map(Class::getName).toList();
+		boolean forksBatch = AllAdvice.FORKED_BATCHES.matches(owner, member, parameters, receiver -> true);
 		List<Advice> advice = "<init>".equals(member) && JavaAspectJRewrittenClasses.checksItsConstruction(owner) ? List.of()
 				: AllAdvice.LIST.stream()
 						.filter(candidate -> candidate.calls().matches(owner, member, parameters, receiver -> true))
 						.toList();
-		if (advice.isEmpty()) {
-			return new ConstantCallSite(
-					type.returnType() == void.class ? MethodHandles.empty(type) : unchanged(step, type));
+		if (advice.isEmpty() && !forksBatch) {
+			return new ConstantCallSite(type.returnType() == void.class ? MethodHandles.empty(type)
+					: unchanged(step, type, form));
 		}
 		JavaAspectJCallCheck check = new JavaAspectJCallCheck(caller.lookupClass(), owner, member, descriptor, form,
 				advice);
@@ -252,7 +262,8 @@ public final class JavaAspectJCallCheck {
 				.findVirtual(JavaAspectJCallCheck.class, step,
 						MethodType.methodType(
 								step.endsWith("Options") || "handOver".equals(step) || "copySource".equals(step)
-										|| "handHandler".equals(step) || "watchSelector".equals(step)
+										|| "handHandler".equals(step) || "givenBatch".equals(step)
+										|| "watchSelector".equals(step)
 										? Object.class : void.class,
 								Object[].class))
 				.bindTo(check);
@@ -261,15 +272,21 @@ public final class JavaAspectJCallCheck {
 
 	/**
 	 * Returns the step that leaves the options or tasks as they are. The options are
-	 * the last value of their type, the tasks the first one after the object.
+	 * the last value of their type, the tasks the first one after the object, if
+	 * there is one, and what a call returned is the first value.
 	 *
 	 * @param step the step
 	 * @param type the types of the step
+	 * @param form how the called method is reached
 	 * @return the step
 	 */
 	@Nonnull
-	private static MethodHandle unchanged(@Nonnull String step, @Nonnull MethodType type) {
-		int position = "handOver".equals(step) ? 1 : type.parameterList().lastIndexOf(type.returnType());
+	private static MethodHandle unchanged(@Nonnull String step, @Nonnull MethodType type, @Nonnull String form) {
+		int position = switch (step) {
+		case "handOver" -> "static".equals(form) ? 0 : 1;
+		case "givenBatch" -> 0;
+		default -> type.parameterList().lastIndexOf(type.returnType());
+		};
 		return MethodHandles.permuteArguments(MethodHandles.identity(type.returnType()), type, position);
 	}
 
@@ -486,11 +503,24 @@ public final class JavaAspectJCallCheck {
 			handedOver = JavaAspectJThreadSystemAdviceDefinitions.aspectOf().checkTaskBatch(joinPoint(values),
 					(Collection<?>) given);
 			opened = handedOver != given;
+		} else if (isEnforcing() && forksBatch) {
+			handedOver = JavaAspectJThreadSystemAdviceDefinitions.aspectOf().checkForkedBatch(joinPoint(values), given);
 		} else if (isEnforcing() && handsOverTask) {
 			opened = JavaAspectJThreadSystemAdviceDefinitions.aspectOf().checkSingleTaskHandOver(joinPoint(values));
 		}
 		HAND_OVERS.get().push(opened);
 		return handedOver;
+	}
+
+	/**
+	 * Returns the batch the code handed over where the call returned the copy.
+	 *
+	 * @param values what the call returned, the copy and the batch
+	 * @return what the code gets back
+	 */
+	@Nullable
+	private Object givenBatch(@Nonnull Object[] values) {
+		return values[0] == values[1] ? values[2] : values[0];
 	}
 
 	/**
