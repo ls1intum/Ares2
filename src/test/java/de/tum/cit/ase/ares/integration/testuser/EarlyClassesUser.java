@@ -76,7 +76,7 @@ public class EarlyClassesUser {
 	 */
 	@BeforeAll
 	static void openArchive() throws IOException {
-		File file = File.createTempFile("early", ".zip");
+		File file = Files.createTempFile("early", ".zip").toFile();
 		file.deleteOnExit();
 		try (OutputStream output = Files.newOutputStream(file.toPath());
 				ZipOutputStream zip = new ZipOutputStream(output)) {

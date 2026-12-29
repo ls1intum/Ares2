@@ -5,24 +5,30 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.lang.instrument.IllegalClassFormatException;
 import java.lang.reflect.Proxy;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.CodeSource;
 import java.security.ProtectionDomain;
 import java.security.cert.Certificate;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import net.bytebuddy.agent.builder.AgentBuilder;
 import net.bytebuddy.dynamic.ClassFileLocator;
@@ -39,6 +45,10 @@ class CallSiteTransformerTest {
 
 	/** How the names of the test's own student classes start. */
 	private static final String PACKAGE = "de.tum.cit.ase.ares.";
+
+	/** Holds the classes a test compiles. */
+	@TempDir
+	Path folder;
 
 	/** The student classes that could not be rewritten. */
 	private final List<String> failures = new ArrayList<>();
@@ -61,10 +71,11 @@ class CallSiteTransformerTest {
 	 */
 	@Test
 	void onlyACallWithACheckedNameMatters() throws IOException {
-		assertTrue(CallSiteTransformer.mayHoldACheckedCall(read(EarlyField.class)));
-		assertTrue(CallSiteTransformer.mayHoldACheckedCall(read(Referrer.class)));
-		assertFalse(CallSiteTransformer.mayHoldACheckedCall(read(JavacFixtures.class)));
-		assertTrue(CallSiteTransformer.mayHoldACheckedCall(new byte[] { 1 }));
+		assertEquals(Set.of(new CallSiteTransformer.Call("java.lang.Object", Object.class)),
+				CallSiteTransformer.callsToLookAt(read(EarlyField.class)));
+		assertFalse(CallSiteTransformer.callsToLookAt(read(Referrer.class)).isEmpty());
+		assertEquals(Set.of(), CallSiteTransformer.callsToLookAt(read(JavacFixtures.class)));
+		assertFalse(CallSiteTransformer.callsToLookAt(new byte[] { 1 }).isEmpty());
 	}
 
 	/**
@@ -99,6 +110,52 @@ class CallSiteTransformerTest {
 		assertEquals(Optional.of(JavacFixtures.class.getName()), missed(transformer, JavacFixtures.class));
 		assertNull(transform(transformer, JavacFixtures.class, domain("file:/library/some.jar")));
 		assertEquals(Optional.empty(), missed(transformer, JavacFixtures.class));
+	}
+
+	/**
+	 * A class from a JAR that Java loaded early is missed only if one of its calls
+	 * reaches a checked method. A method of the same name on another class does not
+	 * matter, one of a subclass or of an unknown class does.
+	 *
+	 * @param call   the body of the method the class has
+	 * @param missed whether the class is missed
+	 */
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', textBlock = """
+			java.util.regex.Pattern.compile("a").matcher("a").start(); | false
+			new java.net.Socket().getInputStream(); | false
+			new Own().start(); | false
+			new Own().entries(); | false
+			new Own().start(); new Own().entries(); | false
+			new Thread().start(); | true
+			new Heir().start(); | true
+			new Heir().notify(); | true
+			new Own().wait(1, 1); | true
+			new java.util.zip.ZipFile("a").entries(); | true
+			new java.util.jar.JarFile("a").getInputStream(null); | true
+			new Heir().start(); new Own().start(); | true
+			Runnable starts = new Heir()::start; | true
+			new Gone().start(); | true
+			""")
+	void onlyACallOfACheckedMethodIsMissed(String call, boolean missed) throws Exception {
+		Path classes = JavacFixtures.compileSourceTexts(folder, Map.of("early/Caller.java", """
+				package early;
+				class Caller {
+					static class Own { void start() { } Object entries() { return null; } }
+					static class Heir extends Thread { }
+					static class Gone { void start() { } }
+					void call() throws Exception { %s }
+				}
+				""".formatted(call)));
+		Files.delete(classes.resolve("early/Caller$Gone.class"));
+		CallSiteTransformer transformer = transformer(false);
+		try (URLClassLoader loader = new URLClassLoader(new URL[] { classes.toUri().toURL() }, null)) {
+			assertNull(transformer.transform(loader.getUnnamedModule(), loader, "early/Caller", null,
+					domain("file:/library/some.jar"), Files.readAllBytes(classes.resolve("early/Caller.class"))));
+
+			assertEquals(missed ? Optional.of("early.Caller") : Optional.empty(),
+					transformer.firstUnprepared(new Class<?>[] { loader.loadClass("early.Caller") }, "early."));
+		}
 	}
 
 	/**

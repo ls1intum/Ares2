@@ -207,7 +207,7 @@ public class PrecompileTest {
 			assertDoesNotContain(generated.resolve("aop/java/instrumentation/JavaInstrumentationAgent.java"),
 					"JavaAspectJFileSystemAdviceDefinitions");
 			assertContains(generated.resolve("aop/java/instrumentation/CallSiteTransformer.java"),
-					"mayHoldACheckedCall");
+					"callsToLookAt");
 			assertContains(generated.resolve("aop/java/instrumentation/RecordMethodsPassThrough.java"),
 					"java/lang/runtime/ObjectMethods");
 			assertDoesNotContain(
