@@ -138,10 +138,17 @@ class ThreadFactoryTest {
 	}
 
 	/**
-	 * A factory that makes no thread, or one that counts by its own task, uses up
-	 * no unit for a thread without a task.
+	 * A factory that makes no thread, or one that counts by its own task, needs no
+	 * unit for a thread without a task, not even once all are used up.
 	 */
 	private static void noThreadNoUnit() {
+		needNoUnit();
+		assertEquals(3, FactoriesMain.prestartAll(FactoriesMain.threeThreads()));
+		needNoUnit();
+	}
+
+	/** Prestarts pools whose threads need no unit for a thread without a task. */
+	private static void needNoUnit() {
 		assertDoesNotThrow(() -> FactoriesMain.prestartInVain(false));
 		assertDoesNotThrow(() -> FactoriesMain.prestartInVain(true));
 		for (int i = 0; i < 4; i++) {
@@ -151,7 +158,6 @@ class ThreadFactoryTest {
 							.prestartAll(new FactoriesMain.PoolWithFactory(new FactoriesMain.Substituting())),
 					UNLISTED);
 		}
-		assertEquals(3, FactoriesMain.prestartAll(FactoriesMain.threeThreads()));
 	}
 
 	/** Another factory chosen meanwhile does not end the counting. */

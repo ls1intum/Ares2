@@ -2070,9 +2070,9 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		}
 
 		/**
-		 * Has the chosen factory make a thread. It counts now if the pool starts it
-		 * without a task, and the unit is given back if there is no thread or if the
-		 * thread is checked by its own class.
+		 * Has the chosen factory make a thread. One that does something else than the
+		 * work of the pool counts by its task or class, and any other one only if the
+		 * pool starts it without a task.
 		 *
 		 * @param work the work of the pool
 		 * @return the thread, or {@code null}
@@ -2080,18 +2080,11 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		@Override
 		@Nullable
 		public Thread newThread(@Nonnull Runnable work) {
-			List<Integer> units = countStartedWorker(pool, work);
-			Thread made = null;
-			try {
-				made = ((ThreadFactory) chosen).newThread(work);
-			} finally {
-				if (made == null) {
-					giveBack(units);
-				}
-			}
+			Thread made = ((ThreadFactory) chosen).newThread(work);
 			if (made != null && !isLeftAlone() && !runsOnly(made, work)) {
-				giveBack(units);
 				checkThreadOfFactory(made, supervisedChooser());
+			} else if (made != null) {
+				countStartedWorker(pool, work);
 			}
 			return made;
 		}
@@ -2278,32 +2271,19 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	 *
 	 * @param pool the pool, or {@code null} if it is not known
 	 * @param work the work of the pool
-	 * @return the positions of the lowered numbers, none for any other thread
 	 */
-	@Nonnull
-	private static List<Integer> countStartedWorker(@Nullable Object pool, @Nullable Runnable work) {
+	private static void countStartedWorker(@Nullable Object pool, @Nullable Runnable work) {
 		for (JoinPoint call : STARTING_WORKERS.get()) {
 			if (call.getTarget() == pool && enterAdvice()) {
 				try {
-					COUNTED_NOW.get().clear();
 					aspectOf().checkThreadSystemInteractionImpl("create", call, true, new Object[] { work }, false,
 							null);
-					return List.copyOf(COUNTED_NOW.get());
 				} finally {
 					exitAdvice();
 				}
+				return;
 			}
 		}
-		return List.of();
-	}
-
-	/**
-	 * Gives counted units back.
-	 *
-	 * @param units the positions of the lowered numbers
-	 */
-	private static void giveBack(@Nonnull List<Integer> units) {
-		units.forEach(index -> giveBackSettingsArrayValue("threadNumberAllowedToBeCreated", index));
 	}
 
 	/**

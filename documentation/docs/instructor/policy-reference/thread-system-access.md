@@ -235,9 +235,9 @@ entry in each of them:
 A pool that already has an idle worker needs no new one, so with instrumentation a second `invoke` on
 the same pool can need no unit.
 
-A thread that a pool starts without a task needs two units with instrumentation if the pool uses Java's own
-thread factory: one when the factory makes the thread, and one when the pool starts it. With a factory the
-student wrote it needs one.
+With instrumentation, a thread that a pool starts without a task needs two units if the pool uses Java's own
+thread factory. Ares counts one when the factory makes the thread, and one when the pool starts it. With a
+factory the student wrote it needs one.
 
 With AspectJ a recursive algorithm therefore needs one unit for its first task, however often that task
 splits. A task that the student runs with its own `invoke()` is not handed over, so the tasks it forks count.
