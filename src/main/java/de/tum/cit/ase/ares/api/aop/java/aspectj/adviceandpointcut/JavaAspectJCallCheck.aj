@@ -20,6 +20,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ThreadFactory;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -94,6 +96,9 @@ public final class JavaAspectJCallCheck {
 	/** Whether the call hands a batch of tasks to a pool it does not name. */
 	private final boolean forksBatch;
 
+	/** Whether the call can make a pool start threads without a task. */
+	private final boolean startsWorkers;
+
 	/** Whether the call hands a pool one task. */
 	private final boolean handsOverTask;
 
@@ -153,6 +158,17 @@ public final class JavaAspectJCallCheck {
 		private static final JavaAspectJCheckedCalls FORKED_BATCHES = JavaAspectJCheckedCalls
 				.ofPointcuts(JavaAOPTestCaseSupported.THREAD_CREATION, Set.of("forkingBatchCalls"));
 
+		/** The pool calls that can start threads without a task. */
+		@Nonnull
+		private static final JavaAspectJCheckedCalls WORKER_STARTS = JavaAspectJCheckedCalls
+				.ofPointcuts(JavaAOPTestCaseSupported.THREAD_CREATION, Set.of("workerStartingCalls"));
+
+		/** The calls that give the JDK a thread factory. */
+		@Nonnull
+		private static final JavaAspectJCheckedCalls FACTORIES = JavaAspectJCheckedCalls.ofPointcuts(
+				JavaAOPTestCaseSupported.THREAD_CREATION,
+				Set.of("firstValueIsFactory", "secondValueIsFactory", "sixthValueIsFactory", "factoryChanges"));
+
 		/** The pool calls that hand over one task. */
 		@Nonnull
 		private static final JavaAspectJCheckedCalls SINGLE_TASKS = JavaAspectJCheckedCalls
@@ -199,6 +215,7 @@ public final class JavaAspectJCallCheck {
 		this.handsOverBatch = onObject && !parameters.isEmpty()
 				&& AllAdvice.BATCHES.matches(owner, member, parameters, receiver -> true);
 		this.forksBatch = !onObject && AllAdvice.FORKED_BATCHES.matches(owner, member, parameters, receiver -> true);
+		this.startsWorkers = onObject && AllAdvice.WORKER_STARTS.matches(owner, member, parameters, receiver -> true);
 		this.handsOverTask = onObject && !parameters.isEmpty()
 				&& AllAdvice.SINGLE_TASKS.matches(owner, member, parameters, receiver -> true);
 		this.mayRunOtherCode = !throughSuper && AllAdvice.HOLDING.matches(owner, member, parameters, receiver -> true);
@@ -240,6 +257,13 @@ public final class JavaAspectJCallCheck {
 			@Nonnull Class<?> owner, @Nonnull String member, @Nonnull MethodType descriptor, @Nonnull String form)
 			throws ReflectiveOperationException {
 		if ("ownReader".equals(step)) {
+			if (type.returnType() == ThreadFactory.class
+					|| type.returnType() == ForkJoinPool.ForkJoinWorkerThreadFactory.class) {
+				return new ConstantCallSite(MethodHandles.lookup()
+						.findStatic(JavaAspectJThreadSystemAdviceDefinitions.class, "chosenFactory",
+								MethodType.methodType(Object.class, Object.class))
+						.asType(type));
+			}
 			boolean ofClient = type.returnType() == Optional.class;
 			return new ConstantCallSite(MethodHandles.lookup().findStatic(
 					ofClient ? JavaAspectJNetworkSystemAdviceDefinitions.class : JavaAspectJFileSystemAdviceDefinitions.class,
@@ -252,7 +276,11 @@ public final class JavaAspectJCallCheck {
 				: AllAdvice.LIST.stream()
 						.filter(candidate -> candidate.calls().matches(owner, member, parameters, receiver -> true))
 						.toList();
-		if (advice.isEmpty() && !forksBatch) {
+		boolean givesFactory = "handFactory".equals(step)
+				&& AllAdvice.FACTORIES.matches(owner, member, parameters, receiver -> true)
+				&& !("<init>".equals(member) && owner.getClassLoader() != null);
+		if (advice.isEmpty() && !forksBatch && !givesFactory
+				&& !AllAdvice.WORKER_STARTS.matches(owner, member, parameters, receiver -> true)) {
 			return new ConstantCallSite(type.returnType() == void.class ? MethodHandles.empty(type)
 					: unchanged(step, type, form));
 		}
@@ -261,7 +289,7 @@ public final class JavaAspectJCallCheck {
 		MethodHandle handle = MethodHandles.lookup()
 				.findVirtual(JavaAspectJCallCheck.class, step,
 						MethodType.methodType(
-								step.endsWith("Options") || "handOver".equals(step) || "copySource".equals(step)
+								step.endsWith("Options") || step.endsWith("Factory") || "handOver".equals(step) || "copySource".equals(step)
 										|| "handHandler".equals(step) || "givenBatch".equals(step)
 										|| "watchSelector".equals(step)
 										? Object.class : void.class,
@@ -496,6 +524,14 @@ public final class JavaAspectJCallCheck {
 	 */
 	@Nullable
 	private Object handOver(@Nonnull Object[] values) {
+		if (startsWorkers) {
+			boolean begun = isEnforcing();
+			if (begun) {
+				JavaAspectJThreadSystemAdviceDefinitions.beginStartingWorkers(joinPoint(values));
+			}
+			HAND_OVERS.get().push(begun);
+			return null;
+		}
 		Object given = values[onObject ? 1 : 0];
 		Object handedOver = given;
 		boolean opened = false;
@@ -510,6 +546,20 @@ public final class JavaAspectJCallCheck {
 		}
 		HAND_OVERS.get().push(opened);
 		return handedOver;
+	}
+
+	/**
+	 * Puts the factory of Ares before the one the code gives a pool.
+	 *
+	 * @param values the pool, if the call names one, and the factory
+	 * @return the factory to hand on
+	 */
+	@Nullable
+	private Object handFactory(@Nonnull Object[] values) {
+		return onObject
+				? JavaAspectJThreadSystemAdviceDefinitions.checkingFactoryFor(values[1], values[0],
+						throughSuper ? owner : values[0].getClass())
+				: JavaAspectJThreadSystemAdviceDefinitions.checkingFactory(values[0], null);
 	}
 
 	/**
@@ -529,7 +579,10 @@ public final class JavaAspectJCallCheck {
 	 * @param values nothing
 	 */
 	private void finished(@Nonnull Object[] values) {
-		if (HAND_OVERS.get().pop()) {
+		boolean begun = HAND_OVERS.get().pop();
+		if (begun && startsWorkers) {
+			JavaAspectJThreadSystemAdviceDefinitions.endStartingWorkers();
+		} else if (begun) {
 			JavaAspectJThreadSystemAdviceDefinitions.closeTaskScope();
 		}
 	}

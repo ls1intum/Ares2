@@ -102,7 +102,40 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
             call(* java.util.stream.LongStream.concat(..)) ||
             call(* java.util.stream.DoubleStream.concat(..)) ||
             call(* java.util.stream.StreamSupport.*(..))
-            ) && !within(de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationThreadSystemCallSite);
+            ) && !within(de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationThreadSystemCallSite)
+            && !within(de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemAdviceDefinitions.CheckingThreadFactory);
+
+    // Calls that give the JDK a thread factory as their first, second or sixth value.
+    pointcut firstValueIsFactory(): (
+            call(* java.util.concurrent.Executors.newCachedThreadPool(java.util.concurrent.ThreadFactory)) ||
+            call(* java.util.concurrent.Executors.newSingleThreadExecutor(java.util.concurrent.ThreadFactory)) ||
+            call(* java.util.concurrent.Executors.newSingleThreadScheduledExecutor(java.util.concurrent.ThreadFactory)) ||
+            call(* java.util.concurrent.Executors.newThreadPerTaskExecutor(java.util.concurrent.ThreadFactory)) ||
+            call(* java.lang.ref.Cleaner.create(java.util.concurrent.ThreadFactory))
+            );
+
+    pointcut secondValueIsFactory(): (
+            call(* java.util.concurrent.Executors.newFixedThreadPool(int, java.util.concurrent.ThreadFactory)) ||
+            call(* java.util.concurrent.Executors.newScheduledThreadPool(int, java.util.concurrent.ThreadFactory)) ||
+            call(java.util.concurrent.ScheduledThreadPoolExecutor.new(int, java.util.concurrent.ThreadFactory, ..)) ||
+            call(java.util.concurrent.ForkJoinPool.new(int, java.util.concurrent.ForkJoinPool$ForkJoinWorkerThreadFactory, ..))
+            );
+
+    pointcut sixthValueIsFactory():
+            call(java.util.concurrent.ThreadPoolExecutor.new(int, int, long, java.util.concurrent.TimeUnit, java.util.concurrent.BlockingQueue, java.util.concurrent.ThreadFactory, ..));
+
+    // A pool that gets another thread factory.
+    pointcut factoryChanges(): call(* java.util.concurrent.ThreadPoolExecutor+.setThreadFactory(..));
+
+    // Calls that can make a pool start threads without a task being handed over.
+    pointcut workerStartingCalls(): (
+            call(* java.util.concurrent.ThreadPoolExecutor+.prestartCoreThread()) ||
+            call(* java.util.concurrent.ThreadPoolExecutor+.prestartAllCoreThreads()) ||
+            call(* java.util.concurrent.ThreadPoolExecutor+.setCorePoolSize(int))
+            );
+
+    // A pool of the supervised code that tells the JDK which thread factory to use.
+    pointcut factoryAnsweringHooks(): execution(java.util.concurrent.ThreadFactory java.util.concurrent.ThreadPoolExecutor+.getThreadFactory());
 
     // The pool calls that hand over a batch of tasks: checked on a copy, which the pool then runs.
     pointcut taskBatchCalls(): (

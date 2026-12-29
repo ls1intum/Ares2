@@ -175,6 +175,17 @@ These extra signatures exist only in the AspectJ pointcuts (`JavaAspectJThreadSy
 
 **Constructors that start a thread at once:** a new `java.util.Timer` counts as one `java.util.TimerThread`, and a new `java.net.http.HttpClient` as one `java.net.http.HttpClient`. AspectJ checks them at the call, with the pointcuts `timerCreateConstructors()` (`Timer.new`) and `httpClientCreateMethods()` (`HttpClient.newHttpClient()` and `HttpClient.Builder.build()`). Instrumentation needs no entry of its own for them: it sees the `Thread.start()` the constructor makes and names the thread the same way.
 
+**Threads a pool makes (AspectJ):** the pool starts its threads inside the Java runtime, which AspectJ does not weave. Ares therefore puts a `CheckingThreadFactory` before the factory. It does so where the code hands the factory over, and when the pool asks an override of `getThreadFactory()`:
+
+| Pointcut | Calls |
+| --- | --- |
+| `firstValueIsFactory()`, `secondValueIsFactory()`, `sixthValueIsFactory()` | the constructors of the pools, `Executors.new...` and `Cleaner.create()` with a factory |
+| `factoryChanges()` | `setThreadFactory()` |
+| `factoryAnsweringHooks()` | the execution of an overridden `getThreadFactory()` |
+| `workerStartingCalls()` | `prestartCoreThread()`, `prestartAllCoreThreads()` and `setCorePoolSize()` |
+
+The call rewriter does the same for references, `super(...)` and calls through `super`. `getThreadFactory()` and `getFactory()` still return the factory of the code.
+
 ---
 
 **Total Monitored Methods: instrumentation 88 class-method pairs (84 with parameters + 4 without); AspectJ 108 woven signatures (103 with parameters + 5 without)**
@@ -500,6 +511,8 @@ The security validator performs a **series of checks** to decide whether the thr
 - **Plain collections only (both engines)**: The tasks of a batch are read only from a collection whose exact class is on a fixed list of plain Java Development Kit (JDK) lists and sets. The advice therefore never runs a method the supervised code wrote. Ares refuses any other collection, such as a view or a subclass, with the kind `uninspectable`, and so it does with a batch that changes during the call
 - **Fork-join tasks without a named pool (AspectJ)**: `ForkJoinTask.fork()` and the static `invokeAll()` count each task by its class, unless the call runs inside a fork-join task that somebody handed over. The call stack decides that (`isInsideHandedOverTask()`), because a thread waiting for a task helps to run it and JUnit can run a test on a pool thread. Ares checks a copy of an array or a collection and lets Java run that copy, and the caller gets its own object back
 - **Adapted tasks (AspectJ)**: A task from `ForkJoinTask.adapt()` or `adaptInterruptible()` counts by the class it wraps. An unreadable one becomes the fail-closed sentinel above
+- **Threads of a factory (AspectJ)**: `CheckingThreadFactory` lets a thread pass that runs only the work of the pool (`runsOnly()`). Ares checks any other one as if the code that chose the factory had started it, on whichever thread the pool asks. It leaves factories of the Java runtime and of the test classes alone
+- **Threads without a task (AspectJ)**: `beginStartingWorkers()` notes the call for the current thread. While it runs, each thread its pool asks for uses one unit of `java.util.concurrent.ThreadPoolExecutor$Worker`. No unit is needed if the factory makes no thread, or if the thread counts by its own task or class. Each pool has a `CheckingThreadFactory` of its own, so that Ares knows which pool asks. Submissions and replaced workers on other threads stay out of it
 - **Implicit-operation sentinel**: `parallelStream()`, `parallel()`, a parallel stream from `StreamSupport`, `concat()` with a stream class of the student, the parallel `Arrays` methods, and `SubmissionPublisher.submit()/offer()` carry no thread-task class; when invoked directly by student code they are represented by a per-operation sentinel token (e.g. `<implicit-thread-op:parallelStream>`) which the `"*"` wildcard **deliberately never matches**; only an exact sentinel entry in the allow-list can permit them
 
 The subsections below describe the main checks in detail: 5.1 covers step 2, 5.2 covers step 5, 5.3 and 5.4 cover step 6, and 5.5 covers step 7.
