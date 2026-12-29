@@ -707,7 +707,7 @@ regardingCommandExecutions:
 | `executeTheCommand` | text | The command name (must not be blank) |
 | `withTheseArguments` | list | Allowed arguments (must match exactly, where a path relative to the start folder and its absolute form count as the same; can be empty list) |
 
-> **Note:** In YAML, a command can be specified as a single string (e.g., `"echo hello"`) instead of the structured format. Ares uses Jackson's `@JsonCreator` to parse both formats.
+> **Note:** Ares accepts a single-string command instead of the structured mapping. The whole string then becomes the command name and permits no arguments. `"echo"` permits `echo` on its own. `"echo hello"` permits a program whose name is literally `echo hello`. That is one name containing a space, never `echo` with the argument `hello`. Use the structured `executeTheCommand` and `withTheseArguments` form above whenever a command needs arguments.
 
 **Example 1: Allow running a specific Python script**
 
@@ -752,6 +752,8 @@ regardingThreadCreations:
 |----------|------|-------------|
 | `createTheFollowingNumberOfThreads` | number | Maximum number of threads (validated: must be ≥ 0) |
 | `ofThisClass` | text | Fully qualified class name (must not be blank) |
+
+> **Note:** `ofThisClass` must name the class that Ares records for the thread. That class is not always `java.lang.Thread`. Ares records a lambda handed to a thread or an executor as `Lambda-Expression`, and a thread drawn from a pool under its worker class, for example `java.util.concurrent.ThreadPoolExecutor$Worker`. Allowing only `java.lang.Thread` therefore misses those cases. See [Block thread system access](../aop/block-thread-system-access.md) for the recognised class names and the `*` wildcard.
 
 **Example 1: Allow basic threads**
 

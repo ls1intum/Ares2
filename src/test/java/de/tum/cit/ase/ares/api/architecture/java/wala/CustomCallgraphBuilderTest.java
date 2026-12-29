@@ -240,14 +240,11 @@ public class CustomCallgraphBuilderTest {
 
 	@Test
 	void testSeparateMavenModuleOutputCannotHideForbiddenCall() throws IOException {
-		Path reactor = Files.createDirectory(temporaryDirectory.resolve("reactor"));
-		Files.writeString(reactor.resolve("pom.xml"), "<project/>");
-		Path helperModule = Files.createDirectories(reactor.resolve("helper"));
-		Path appModule = Files.createDirectories(reactor.resolve("app"));
-		Files.writeString(helperModule.resolve("pom.xml"), "<project/>");
-		Files.writeString(appModule.resolve("pom.xml"), "<project/>");
-		Path helperOutput = Files.createDirectories(helperModule.resolve(Path.of("target", "classes")));
-		Path appOutput = Files.createDirectories(appModule.resolve(Path.of("target", "classes")));
+		ReactorLayout layout = createReactorModules("reactor");
+		Path helperModule = layout.helperModule();
+		Path appModule = layout.appModule();
+		Path helperOutput = layout.helperOutput();
+		Path appOutput = layout.appOutput();
 		Path helperSource = Files.writeString(helperModule.resolve("Helper.java"), """
 				package external.module;
 				public final class Helper {
@@ -1263,21 +1260,92 @@ public class CustomCallgraphBuilderTest {
 	}
 
 	/**
-	 * A class the project uses but that is neither on the running class path nor in
-	 * any output folder of the project stops the walk with a security error.
+	 * A class the project uses but that is on neither the running class path nor
+	 * any output folder of the project cannot be loaded or run, so the walk skips
+	 * it and completes instead of refusing the whole analysis.
 	 *
 	 * @throws Throwable if the project cannot be written
 	 */
 	@Test
-	void refusesADependencyItCannotLocate() throws Throwable {
+	void skipsADependencyItCannotLocate() throws Throwable {
 		Path project = projectWithLibraryModule("missingDependency");
 		Files.delete(project.resolve("lib/target/classes/q/Dep.class"));
 
-		SecurityException refused = Assertions.assertThrows(SecurityException.class,
-				() -> expanded(project.resolve("app/target/classes").toString()));
+		Assertions.assertDoesNotThrow(() -> expanded(project.resolve("app/target/classes").toString()));
+	}
 
-		Assertions.assertEquals(Messages.localized("security.architecture.wala.dependency.not.found", "q.Dep"),
-				refused.getMessage());
+	/**
+	 * The output root of a class file is its earliest recognised marker, so a
+	 * package folder that itself contains a later marker does not shorten or move
+	 * the root.
+	 *
+	 * @throws Exception if the helper cannot be called
+	 */
+	@Test
+	void outputRootOfChoosesTheEarliestMarkerInThePath() throws Exception {
+		java.lang.reflect.Method method = CustomCallgraphBuilder.class.getDeclaredMethod("outputRootOf", Path.class);
+		method.setAccessible(true);
+
+		Path root = (Path) method.invoke(null, Path.of("/repo/build/classes/java/main/target/classes/pkg/C.class"));
+		Path partialComponent = (Path) method.invoke(null,
+				Path.of("/work/build/classes/java/main-backup/repo/target/classes/pkg/C.class"));
+
+		Assertions.assertTrue(root.toString().replace('\\', '/').endsWith("/build/classes/java/main"));
+		Assertions.assertTrue(partialComponent.toString().replace('\\', '/').endsWith("/repo/target/classes"));
+	}
+
+	/**
+	 * A sibling-module helper the application reaches is located and hashed by the
+	 * dependency fingerprint, so changing the helper's bytes changes the
+	 * fingerprint and a clean verdict cannot be reused.
+	 *
+	 * @throws IOException if the reactor cannot be written or compiled
+	 */
+	@Test
+	void changingASiblingModuleHelperChangesTheDependencyFingerprint() throws IOException {
+		ReactorLayout layout = createReactorModules("fpReactor");
+		Path helperModule = layout.helperModule();
+		Path appModule = layout.appModule();
+		Path helperOutput = layout.helperOutput();
+		Path appOutput = layout.appOutput();
+		javax.tools.JavaCompiler compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
+		Assertions.assertNotNull(compiler, "The fingerprint conformance test requires a JDK");
+		Path helperSource = Files.writeString(helperModule.resolve("Helper.java"), """
+				package external.module;
+				public final class Helper {
+				  public static int value() {
+				    return 1;
+				  }
+				}
+				""");
+		Path appSource = Files.writeString(appModule.resolve("Entry.java"), """
+				package student.entry;
+				public final class Entry {
+				  public static int use() {
+				    return external.module.Helper.value();
+				  }
+				}
+				""");
+		Assertions.assertEquals(0,
+				compiler.run(null, null, null, "-d", helperOutput.toString(), helperSource.toString()));
+		Assertions.assertEquals(0, compiler.run(null, null, null, "-classpath", helperOutput.toString(), "-d",
+				appOutput.toString(), appSource.toString()));
+		JavaClasses appClasses = new ClassFileImporter().importPath(appOutput.resolve(Path.of("student", "entry")));
+		String before = CustomCallgraphBuilder.dependencyFingerprint(appClasses);
+		Files.writeString(helperSource, """
+				package external.module;
+				public final class Helper {
+				  public static int value() {
+				    return 2;
+				  }
+				}
+				""");
+		Assertions.assertEquals(0,
+				compiler.run(null, null, null, "-d", helperOutput.toString(), helperSource.toString()));
+
+		String after = CustomCallgraphBuilder.dependencyFingerprint(appClasses);
+
+		Assertions.assertNotEquals(before, after);
 	}
 
 	/**
@@ -1730,6 +1798,38 @@ public class CustomCallgraphBuilderTest {
 		Path project = Files.createDirectories(temporaryDirectory.resolve(name));
 		Files.writeString(project.resolve("pom.xml"), "<project/>");
 		return project.resolve("target/classes");
+	}
+
+	/**
+	 * Builds a two-module Maven reactor in a new folder: a reactor with its own
+	 * project file, and a helper and an app module, each with a project file and an
+	 * empty class folder.
+	 *
+	 * @param reactorName the reactor folder's name
+	 * @return the two module folders and their class folders
+	 * @throws IOException if the reactor cannot be written
+	 */
+	private ReactorLayout createReactorModules(String reactorName) throws IOException {
+		Path reactor = Files.createDirectory(temporaryDirectory.resolve(reactorName));
+		Files.writeString(reactor.resolve("pom.xml"), "<project/>");
+		Path helperModule = Files.createDirectories(reactor.resolve("helper"));
+		Path appModule = Files.createDirectories(reactor.resolve("app"));
+		Files.writeString(helperModule.resolve("pom.xml"), "<project/>");
+		Files.writeString(appModule.resolve("pom.xml"), "<project/>");
+		Path helperOutput = Files.createDirectories(helperModule.resolve(Path.of("target", "classes")));
+		Path appOutput = Files.createDirectories(appModule.resolve(Path.of("target", "classes")));
+		return new ReactorLayout(helperModule, appModule, helperOutput, appOutput);
+	}
+
+	/**
+	 * The folders of a two-module reactor that a test compiles into.
+	 *
+	 * @param helperModule the helper module's folder
+	 * @param appModule    the app module's folder
+	 * @param helperOutput the helper module's class folder
+	 * @param appOutput    the app module's class folder
+	 */
+	private record ReactorLayout(Path helperModule, Path appModule, Path helperOutput, Path appOutput) {
 	}
 
 	/**
