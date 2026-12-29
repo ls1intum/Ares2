@@ -111,5 +111,12 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
             call(* org.xml.sax.Parser+.parse(..))
             );
 
-    pointcut networkProxyChoices(): call(* java.net.ProxySelector.setDefault(..));
+    // These choose the proxies of later connections. A new HttpClient keeps the
+    // default selector it finds.
+    pointcut networkProxyChoices(): (
+            call(* java.net.ProxySelector.setDefault(..)) ||
+            call(* java.net.http.HttpClient.newHttpClient(..)) ||
+            call(* java.net.http.HttpClient$Builder+.build(..)) ||
+            call(* java.net.http.HttpClient$Builder+.proxy(..))
+            );
 }

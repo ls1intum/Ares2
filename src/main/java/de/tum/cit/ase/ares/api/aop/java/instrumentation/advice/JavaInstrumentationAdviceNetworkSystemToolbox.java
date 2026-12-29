@@ -6,6 +6,7 @@ import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.Proxy;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketAddress;
@@ -1194,6 +1195,10 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 			int defaultPort = url.getDefaultPort();
 			int port = url.getPort() >= 0 ? url.getPort() : defaultPort;
 			return new NetworkTarget(url.getHost(), port >= 0 ? port : -1, null, isWebAddress(url.getProtocol()));
+		}
+		if (value instanceof Proxy proxy) {
+			requireTrustedRuntimeType(value);
+			return variableToTarget(proxy.address());
 		}
 		if (value instanceof URLConnection urlConnection) {
 			requireTrustedRuntimeType(value);
@@ -2554,6 +2559,65 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	}
 
 	/**
+	 * Checks the proxies a selector names, if the JDK asked for them and so is
+	 * about to connect. The JDK tries them in turn, so it gets those before the
+	 * first forbidden one. None of the student's methods runs during a check.
+	 *
+	 * @param chosen what the selector returned
+	 * @return the proxies the JDK may connect to
+	 * @throws SecurityException if the first one is forbidden
+	 */
+	@Nullable
+	public static Object allowedProxies(@Nullable Object chosen) {
+		String asking = "INSTRUMENTATION".equals(getValueFromSettings("aopMode")) ? jdkClassCallingTheCheckedMethod()
+				: null;
+		if (asking == null || !(chosen instanceof List<?> proxies)) {
+			return chosen;
+		}
+		List<Proxy> candidates = proxiesTriedBy(asking, proxies);
+		for (int i = 0; i < candidates.size(); i++) {
+			try {
+				checkNetworkSystemInteraction("connect", "java.net.ProxySelector", "select", "(java.net.URI)", null,
+						new Object[] { candidates.get(i) }, null);
+			} catch (SecurityException refusal) {
+				if (i == 0) {
+					throw refusal;
+				}
+				return candidates.subList(0, i);
+			}
+		}
+		return candidates;
+	}
+
+	/**
+	 * Lists the proxies a class of the JDK would try, in turn. An
+	 * {@code HttpClient} tries the first one only. It connects directly instead of
+	 * using a proxy that is not for HTTP, and a socket does so at the first one
+	 * that is not for SOCKS. The list may be of the student code, so the proxies
+	 * are copied.
+	 *
+	 * @param asking  the class of the JDK
+	 * @param proxies the proxies a selector names
+	 * @return the proxies, one without an address for a direct connection
+	 */
+	@Nonnull
+	private static List<Proxy> proxiesTriedBy(@Nonnull String asking, @Nonnull List<?> proxies) {
+		boolean isClient = asking.startsWith("jdk.internal.net.http.");
+		Proxy.Type only = isClient ? Proxy.Type.HTTP
+				: "java.net.SocksSocketImpl".equals(asking) ? Proxy.Type.SOCKS : null;
+		List<Proxy> tried = new ArrayList<>();
+		for (Object candidate : proxies) {
+			Proxy proxy = (Proxy) candidate;
+			SocketAddress address = proxy == null || only != null && proxy.type() != only ? null : proxy.address();
+			tried.add(address == null ? Proxy.NO_PROXY : new Proxy(proxy.type(), address));
+			if (isClient || only != null && address == null) {
+				break;
+			}
+		}
+		return tried;
+	}
+
+	/**
 	 * Tells whether this call is the receive a datagram channel's connect makes to
 	 * throw away datagrams that arrived before it connected. That receive hands
 	 * nothing to the student, and the connect itself is checked as a connect.
@@ -2678,6 +2742,12 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 			checkNetworkSystemInteractionForAction(actionCheck.getKey(), declaringTypeName, methodName,
 					onlyMovesBytes ? null : attributes, onlyMovesBytes ? null : parameters, instance,
 					networkSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
+		}
+		for (Object proxy : parameters == null ? new Object[0] : parameters) {
+			for (String use : proxy instanceof Proxy ? List.of("connect", "receive", "send") : List.<String>of()) {
+				checkNetworkSystemInteractionForAction(use, declaringTypeName, methodName, null, new Object[] { proxy },
+						null, networkSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
+			}
 		}
 	}
 

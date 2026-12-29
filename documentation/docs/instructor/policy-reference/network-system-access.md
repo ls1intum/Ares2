@@ -205,6 +205,14 @@ version 1 file and build on it.
   `HttpClient.Redirect.NEVER` and request the new address in the code.
 - An `HttpURLConnection` follows redirects by default. With AspectJ, Ares checks only the address the
   code named. Instrumentation checks the connections the Java runtime opens on the same thread as well.
+- A proxy passes the data on, so Ares checks it as well as the address behind it. Its host and port need
+  an entry, in version 1 with `openConnections`, `sendData` and `receiveData`. This holds for a proxy the
+  code names in a call, for one from a `ProxySelector`, and for one that arguments of the Java runtime such
+  as `-Dhttp.proxyHost` set. If a selector names several proxies, the Java runtime gets only those before the
+  first one without an entry. Ares refuses the connection if there is none before it.
+- With AspectJ, Ares cannot always tell which proxy an `HttpClient` uses if a library built it. The code can
+  then send only with an entry for the host `*` and port `0`, in version 1 with all three. A client that the
+  code or a test builds needs no such entry.
 - A host name only counts while the resolver of the Java Development Kit (JDK) turns names into
   addresses. From Java 18 on, code can register a resolver of its own. With instrumentation, the
   Ares agent makes the Java Virtual Machine (JVM) choose the JDK's resolver as it starts. The JVM

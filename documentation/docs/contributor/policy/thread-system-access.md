@@ -41,18 +41,32 @@ Matched against `thread-manipulation-methods.txt`.
 ## Runtime enforcement
 
 `JavaInstrumentationAdviceThreadSystemToolbox`. `Object`'s final monitor methods cannot be
-intercepted at the callee, so they need application call-site rewriting:
-`JavaInstrumentationAgent.registerThreadMonitorRestrictedPackage` is called **last** in
-`JavaExecuter.executeTestCases`, after the complete policy is installed, so a retransformed
-class can never observe a partially configured policy.
+intercepted at the callee, so they need application call-site rewriting. `Thread.start()` and
+the methods of an archive that a student class can override need it as well.
+
+Java can load a student class together with the test class, for example as the type of a field,
+and JUnit does that before Ares reads any policy. `CallSiteTransformer` therefore rewrites these
+calls from the start of the Java Virtual Machine (JVM) on, in every class that comes from a
+folder. The rewritten calls check nothing until a policy applies.
+
+A class from a JAR is rewritten only once its package is known to be the student's.
+`JavaInstrumentationAgent.registerThreadMonitorRestrictedPackage` names that package **last** in
+`JavaExecuter.executeTestCases`. It refuses the policy if a class of the package that holds such
+a call was loaded without being rewritten, because the JVM cannot change it any more.
+
+| Student classes come from | Loaded with the test class | First used inside a test |
+| --- | --- | --- |
+| A folder, such as `build/classes` or `target/classes` | Checked | Checked |
+| A JAR | Refused if the class holds such a call | Checked |
 
 ## Where the code lives
 
 - `policy/policySubComponents/ThreadPermission.java`
 - `aop/java/instrumentation/advice/JavaInstrumentationAdviceThreadSystemToolbox.java`
 - `aop/java/instrumentation/JavaInstrumentationAgent.registerThreadMonitorRestrictedPackage`
+- `aop/java/instrumentation/CallSiteTransformer.java`
 
 ## Known gaps
 
-The call-site rewriting applies to the restricted package only, so monitor operations reached
+The call-site rewriting leaves the classes of a library JAR alone, so monitor operations reached
 through a permitted library are not rewritten.

@@ -80,13 +80,19 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 	private static final String XML_SOURCE = "Lorg/xml/sax/InputSource;";
 
 	/**
-	 * The methods that return the reader, parser or resolver inside another one.
+	 * The methods that return the reader, parser or resolver inside another one, or
+	 * the proxy selector of an HTTP client.
 	 */
 	@Nonnull
 	private static final Set<String> READER_GETTERS = Set.of("getXMLReader()Lorg/xml/sax/XMLReader;",
 			"getParent()Lorg/xml/sax/XMLReader;", "getParser()Lorg/xml/sax/Parser;",
-			"getEntityResolver()Lorg/xml/sax/EntityResolver;", "getThreadFactory()Ljava/util/concurrent/ThreadFactory;",
+			"getEntityResolver()Lorg/xml/sax/EntityResolver;", "proxy()Ljava/util/Optional;",
+			"getThreadFactory()Ljava/util/concurrent/ThreadFactory;",
 			"getFactory()Ljava/util/concurrent/ForkJoinPool$ForkJoinWorkerThreadFactory;");
+
+	/** The descriptor of what chooses the proxies of an HTTP client. */
+	@Nonnull
+	private static final String PROXY_SELECTOR = "Ljava/net/ProxySelector;";
 
 	/** The descriptors of the factories a pool makes its threads with. */
 	@Nonnull
@@ -353,8 +359,8 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 		}
 
 		/**
-		 * Whether a call may return the guard Ares put before an XML reader, parser or
-		 * resolver.
+		 * Whether a call may return the guard Ares put before an XML reader, parser,
+		 * resolver or proxy selector.
 		 *
 		 * @param name       the method name
 		 * @param descriptor the method descriptor
@@ -365,8 +371,8 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 		}
 
 		/**
-		 * Replaces a guard the call returned by the reader, parser or resolver of the
-		 * code.
+		 * Replaces a guard the call returned by the reader, parser, resolver or proxy
+		 * selector of the code.
 		 *
 		 * @param method the method to write to
 		 * @param target the called method
@@ -466,6 +472,15 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 				visitStep(method, "handHandler", "(" + parameters.get(0).getDescriptor() + type + ")" + type, target);
 				method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, 2));
 			}
+			int selector = reference.getTag() == Opcodes.H_INVOKESTATIC ? 0 : 1;
+			if ((selector == 0 ? "setDefault" : "proxy").equals(reference.getName())
+					&& reference.getDesc().startsWith("(" + PROXY_SELECTOR + ")")) {
+				String type = parameters.get(selector).getDescriptor();
+				method.visitVarInsn(Opcodes.ALOAD, slotOf(parameters, selector));
+				visitStep(method, "watchSelector", "(" + type + ")" + PROXY_SELECTOR, target);
+				method.visitTypeInsn(Opcodes.CHECKCAST, parameters.get(selector).getInternalName());
+				method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, selector));
+			}
 			boolean called = !creates && reference.getTag() != Opcodes.H_INVOKESTATIC;
 			for (int i = called ? 1 : 0; i < parameters.size(); i++) {
 				String type = parameters.get(i).getDescriptor();
@@ -532,8 +547,13 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 				visitStep(method, "givenBatch", "(" + type + type + type + ")" + type, target);
 			}
 			if (result.getSort() == Type.OBJECT) {
+				boolean onObject = !creates && reference.getTag() != Opcodes.H_INVOKESTATIC;
 				method.visitInsn(Opcodes.DUP);
-				visitStep(method, "opened", "(Ljava/lang/Object;)V", target);
+				if (onObject) {
+					method.visitVarInsn(Opcodes.ALOAD, 0);
+				}
+				visitStep(method, "opened",
+						onObject ? "(Ljava/lang/Object;Ljava/lang/Object;)V" : "(Ljava/lang/Object;)V", target);
 			}
 			method.visitInsn(result.getOpcode(Opcodes.IRETURN));
 			method.visitLabel(failed);

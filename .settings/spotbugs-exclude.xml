@@ -13,12 +13,12 @@
 	<!--
 		Byte Buddy inlines these two advices into the JDK methods they watch and turns each
 		assignment to a parameter marked readOnly = false into a write to the watched method's
-		argument or thrown exception. An assignment to an @Advice.Local parameter becomes a local
+		argument, result or thrown exception. An assignment to an @Advice.Local parameter becomes a local
 		variable that the exit advice reads. SpotBugs reads the advice as an ordinary method, where
 		such an assignment is never read again, so it reports a dead store that is not one.
 	-->
 	<Match>
-		<Class name="~de\.tum\.cit\.ase\.ares\.api\.aop\.java\.instrumentation\.advice\.JavaInstrumentation(OpenWithOptionSet|CreatePath)MethodAdvice"/>
+		<Class name="~de\.tum\.cit\.ase\.ares\.api\.aop\.java\.instrumentation\.advice\.JavaInstrumentation(OpenWithOptionSet|CreatePath|ChooseProxy)MethodAdvice"/>
 		<Method name="~onEnter|onExit"/>
 		<Bug pattern="DLS_DEAD_LOCAL_STORE,IP_PARAMETER_IS_DEAD_BUT_OVERWRITTEN"/>
 	</Match>
