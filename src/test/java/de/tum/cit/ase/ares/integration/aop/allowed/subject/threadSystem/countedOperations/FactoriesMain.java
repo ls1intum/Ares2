@@ -159,6 +159,27 @@ public final class FactoriesMain {
 		}
 	}
 
+	/** Names the factory of a pool, though it is no pool to the caller. */
+	@FunctionalInterface
+	public interface FactorySource {
+
+		/**
+		 * Names the factory.
+		 *
+		 * @return the factory
+		 */
+		ThreadFactory getThreadFactory();
+	}
+
+	/** A pool of five threads that shows its factory under another type. */
+	public static final class SharingPool extends ThreadPoolExecutor implements FactorySource {
+
+		/** Creates the pool. */
+		public SharingPool() {
+			super(5, 5, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+		}
+	}
+
 	/** Creates a pool with six values, for a constructor reference. */
 	@FunctionalInterface
 	public interface PoolMaker {
@@ -404,6 +425,36 @@ public final class FactoriesMain {
 				continue;
 			}
 		}
+	}
+
+	/** Prestarts a pool whose factory also works for a pool that has ended. */
+	public static void shareAFactory() {
+		SharingPool ended = new SharingPool();
+		ended.shutdown();
+		SharingPool pool = new SharingPool();
+		pool.setThreadFactory(work -> {
+			ended.prestartCoreThread();
+			return new Thread(work);
+		});
+		FactorySource source = pool;
+		ended.setThreadFactory(source.getThreadFactory());
+		prestartAll(pool);
+	}
+
+	/**
+	 * Creates a pool of three threads that writes down each thread made for it.
+	 *
+	 * @param made takes the threads
+	 * @return the pool
+	 */
+	public static ThreadPoolExecutor poolThatKeeps(List<Thread> made) {
+		ThreadPoolExecutor pool = threeThreads();
+		pool.setThreadFactory(work -> {
+			Thread thread = new Thread(work);
+			made.add(thread);
+			return thread;
+		});
+		return pool;
 	}
 
 	/** Changes the factory while the pool starts its threads. */

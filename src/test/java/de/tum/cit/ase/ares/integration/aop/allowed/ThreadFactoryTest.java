@@ -5,8 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.function.Function;
 
 import org.junit.jupiter.api.function.Executable;
@@ -138,8 +141,8 @@ class ThreadFactoryTest {
 	}
 
 	/**
-	 * A factory that makes no thread, or one that counts by its own task, needs no
-	 * unit for a thread without a task, not even once all are used up.
+	 * No unit is needed if the factory makes no thread, or if the thread counts by
+	 * its own task, not even once all units are used up.
 	 */
 	private static void noThreadNoUnit() {
 		needNoUnit();
@@ -163,6 +166,25 @@ class ThreadFactoryTest {
 	/** Another factory chosen meanwhile does not end the counting. */
 	private static void changedMeanwhile() {
 		assertRefused(FactoriesMain::changeTheFactoryMeanwhile, WORKER);
+	}
+
+	/** Two pools with one factory between them do not end the counting either. */
+	private static void sharedFactory() {
+		assertRefused(FactoriesMain::shareAFactory, WORKER);
+	}
+
+	/**
+	 * A thread of a supervised factory counts once. The one that is refused never
+	 * runs, and the pool does not keep it.
+	 */
+	private static void countedOnce() {
+		List<Thread> made = new ArrayList<>();
+		assertEquals(3, FactoriesMain.prestartAll(FactoriesMain.poolThatKeeps(made)));
+		ThreadPoolExecutor another = FactoriesMain.poolThatKeeps(made);
+		assertRefused(() -> FactoriesMain.prestartAll(another), WORKER);
+		assertEquals(4, made.size());
+		assertEquals(Thread.State.NEW, made.get(3).getState());
+		assertEquals(0, another.getPoolSize());
 	}
 
 	/** A factory of the test class is left alone. */
@@ -276,6 +298,20 @@ class ThreadFactoryTest {
 		changedMeanwhile();
 	}
 
+	/** Two pools that share a factory are counted apart. */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void sharedFactoryMavenArchunitAspectJ() {
+		sharedFactory();
+	}
+
+	/** A thread of a supervised factory counts once. */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void countedOnceMavenArchunitAspectJ() {
+		countedOnce();
+	}
+
 	/** A factory of the test class is left alone. */
 	@PublicTest
 	@Policy(value = POLICY_BASE + "archunit/aspectj" + POLICY, withinPath = WITHIN_PATH)
@@ -386,6 +422,20 @@ class ThreadFactoryTest {
 	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
 	void changedMeanwhileMavenWalaAspectJ() {
 		changedMeanwhile();
+	}
+
+	/** Two pools that share a factory are counted apart. */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void sharedFactoryMavenWalaAspectJ() {
+		sharedFactory();
+	}
+
+	/** A thread of a supervised factory counts once. */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/aspectj" + POLICY, withinPath = WITHIN_PATH)
+	void countedOnceMavenWalaAspectJ() {
+		countedOnce();
 	}
 
 	/** A factory of the test class is left alone. */

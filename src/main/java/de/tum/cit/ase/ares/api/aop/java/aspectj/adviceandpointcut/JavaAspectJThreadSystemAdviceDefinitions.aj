@@ -2052,9 +2052,9 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		@Nullable
 		private final String chooser;
 
-		/** The pool, once it is known. */
+		/** The pool, once it is known. It never changes to another one. */
 		@Nullable
-		private volatile Object pool;
+		private Object pool;
 
 		/**
 		 * Creates the factory.
@@ -2070,9 +2070,32 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		}
 
 		/**
+		 * Whether the factory works for a pool. One without a pool takes this one.
+		 *
+		 * @param asking the pool
+		 * @return {@code false} if it works for another pool
+		 */
+		private synchronized boolean worksFor(@Nonnull Object asking) {
+			if (pool == null) {
+				pool = asking;
+			}
+			return pool == asking;
+		}
+
+		/**
+		 * Names the pool.
+		 *
+		 * @return the pool, or {@code null} while it is not known
+		 */
+		@Nullable
+		private synchronized Object knownPool() {
+			return pool;
+		}
+
+		/**
 		 * Has the chosen factory make a thread. One that does something else than the
-		 * work of the pool counts by its task or class, and any other one only if the
-		 * pool starts it without a task.
+		 * work of the pool counts by its task or class, unless the factory is left alone.
+		 * Any other one counts only if the pool starts it without a task.
 		 *
 		 * @param work the work of the pool
 		 * @return the thread, or {@code null}
@@ -2084,7 +2107,7 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 			if (made != null && !isLeftAlone() && !runsOnly(made, work)) {
 				checkThreadOfFactory(made, supervisedChooser());
 			} else if (made != null) {
-				countStartedWorker(pool, work);
+				countStartedWorker(knownPool(), work);
 			}
 			return made;
 		}
@@ -2176,7 +2199,8 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 
 	/**
 	 * Puts the factory of Ares before one a pool is about to get, unless a policy
-	 * for instrumentation is in force, which watches the threads themselves.
+	 * for instrumentation is in force, which watches the threads themselves. Each
+	 * pool gets one of its own, so that Ares knows which pool asks for a thread.
 	 *
 	 * @param chosen the factory, or {@code null}
 	 * @param pool   the pool, or {@code null} if it does not exist yet
@@ -2184,8 +2208,11 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	 */
 	@Nullable
 	static Object checkingFactory(@Nullable Object chosen, @Nullable Object pool) {
-		return chosen == null || chosen instanceof CheckingThreadFactory
-				|| "INSTRUMENTATION".equals(getValueFromSettings("aopMode")) ? chosen
+		if (chosen instanceof CheckingThreadFactory checking) {
+			return pool == null || checking.worksFor(pool) ? checking
+					: new CheckingThreadFactory(checking.chosen, checking.chooser, pool);
+		}
+		return chosen == null || "INSTRUMENTATION".equals(getValueFromSettings("aopMode")) ? chosen
 				: new CheckingThreadFactory(chosen, supervisedCaller(), pool);
 	}
 
@@ -2249,15 +2276,15 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	static void beginStartingWorkers(@Nonnull JoinPoint call) {
 		ThreadPoolExecutor pool = (ThreadPoolExecutor) call.getTarget();
 		ThreadFactory used = pool.getThreadFactory();
-		if (!(used instanceof CheckingThreadFactory)) {
-			pool.setThreadFactory((ThreadFactory) checkingFactory(used, pool));
+		ThreadFactory own = (ThreadFactory) checkingFactory(used, pool);
+		if (own != used) {
+			pool.setThreadFactory(own);
 			used = pool.getThreadFactory();
 		}
-		if (!(used instanceof CheckingThreadFactory checking)) {
+		if (!(used instanceof CheckingThreadFactory checking) || !checking.worksFor(pool)) {
 			throw new SecurityException(
 					localize("security.advice.thread.task.reflection.error", pool.getClass().getName()));
 		}
-		checking.pool = pool;
 		STARTING_WORKERS.get().push(call);
 	}
 
