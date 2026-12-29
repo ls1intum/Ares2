@@ -1,5 +1,6 @@
 package de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ForkJoinPool;
@@ -387,6 +388,26 @@ public final class WorkersMain {
 	 */
 	public static void handOver(ForkJoinPool pool) {
 		pool.execute(new Busy(CompletableFuture.completedFuture(null)));
+	}
+
+	/**
+	 * Hands a pool short tasks in rounds and waits for each round.
+	 *
+	 * @param pool   the pool
+	 * @param rounds how many rounds
+	 * @param tasks  how many tasks each has
+	 * @throws Exception if a task fails
+	 */
+	public static void submitInRounds(ForkJoinPool pool, int rounds, int tasks) throws Exception {
+		for (int round = 0; round < rounds; round++) {
+			List<ForkJoinTask<?>> handedOver = new ArrayList<>();
+			for (int i = 0; i < tasks; i++) {
+				handedOver.add(pool.submit(() -> Thread.onSpinWait()));
+			}
+			for (ForkJoinTask<?> task : handedOver) {
+				task.get(10, TimeUnit.SECONDS);
+			}
+		}
 	}
 
 	/**

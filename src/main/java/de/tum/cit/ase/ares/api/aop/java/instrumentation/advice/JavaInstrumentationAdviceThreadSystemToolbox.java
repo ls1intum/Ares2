@@ -1374,20 +1374,19 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	/**
 	 * Tells from the thread's own state whether it ended, since the supervised code
 	 * may override the method that tells it. From Java 19 on, the state is in the
-	 * field {@code holder}.
+	 * field {@code holder}. It is read before {@code isAlive()}, otherwise a thread
+	 * that starts in between would seem to have ended.
 	 *
 	 * @param thread the thread
 	 * @return whether it ended
 	 */
 	private static boolean hasEnded(@Nonnull Thread thread) {
-		if (thread.isAlive()) {
-			return false;
-		}
 		boolean inHolder = Arrays.stream(Thread.class.getDeclaredFields())
 				.anyMatch(field -> "holder".equals(field.getName()));
 		Object owner = inHolder ? readJdkField(Thread.class, "holder", thread) : thread;
-		return !Integer.valueOf(0)
+		boolean started = !Integer.valueOf(0)
 				.equals(readJdkField(inHolder ? owner.getClass() : Thread.class, "threadStatus", owner));
+		return started && !thread.isAlive();
 	}
 
 	/**
@@ -1521,8 +1520,9 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	/**
 	 * Limits the pool of a worker that needs no unit, since the task handed over
 	 * with {@code submit} or {@code execute} was counted for it. This holds only if
-	 * the policy has an entry for its class, which then says how many more the pool
-	 * may start itself.
+	 * the policy names its class or a superclass, and then says how many more the
+	 * pool may start itself. The entry {@code *} does not count here, since those
+	 * workers would use up the units meant for the tasks.
 	 *
 	 * @param methodName           the method that starts the thread
 	 * @param instance             the thread, or {@code null}
@@ -1531,8 +1531,11 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	private static void limitThePoolOfACoveredWorker(@Nonnull String methodName, @Nullable Object instance,
 			@Nullable String[] allowedThreadClasses) {
 		if (allowedThreadClasses == null || !isStartOfAThread(methodName, instance)
-				|| !(instance instanceof ForkJoinWorkerThread worker) || !isStartedByItsPool(CREATE_WORKER)
-				|| allowanceIndex(variableToClassname(worker), allowedThreadClasses) < 0) {
+				|| !(instance instanceof ForkJoinWorkerThread worker) || !isStartedByItsPool(CREATE_WORKER)) {
+			return;
+		}
+		int entry = allowanceIndex(variableToClassname(worker), allowedThreadClasses);
+		if (entry < 0 || "*".equals(allowedThreadClasses[entry])) {
 			return;
 		}
 		synchronized (COUNTED_WORKERS) {
@@ -3191,8 +3194,8 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			if (outcome != null) {
 				outcome[OUTCOME_EXEMPTED] = Boolean.TRUE;
 			}
-			limitThePoolOfACoveredWorker(methodName, instance, threadClassAllowedToBeCreated);
 			if (!isStartOfAThread(methodName, instance) || fieldsNameNoStartedThread(instance, null)) {
+				limitThePoolOfACoveredWorker(methodName, instance, threadClassAllowedToBeCreated);
 				return;
 			}
 			startCountedAlready = true;
@@ -3321,6 +3324,9 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 								denialReasonOf(threadClassName, action, threadClassAllowedToBeCreated,
 										threadNumberAllowedToBeCreated, noAllowRuleConfigured)));
 			}
+		}
+		if (startCountedAlready) {
+			limitThePoolOfACoveredWorker(methodName, instance, threadClassAllowedToBeCreated);
 		}
 		if (startOfAWorker) {
 			rememberCountedWorker((ForkJoinWorkerThread) instance, threadClassAllowedToBeCreated);
