@@ -106,6 +106,16 @@ public final class ProxiesMain {
 			Supplier<HttpClient> maker = HttpClient::newHttpClient;
 			send(maker.get());
 		});
+		ways.put("a new client by a reference to its builder", proxies -> {
+			ProxySelector.setDefault(new Own(proxies));
+			Supplier<HttpClient> maker = HttpClient.newBuilder()::build;
+			send(maker.get());
+		});
+		ways.put("a new client by a reference to any builder", proxies -> {
+			ProxySelector.setDefault(new Own(proxies));
+			Function<HttpClient.Builder, HttpClient> maker = HttpClient.Builder::build;
+			send(maker.apply(HttpClient.newBuilder()));
+		});
 		ways.put("a selector chosen by reference", proxies -> {
 			Function<ProxySelector, HttpClient.Builder> choice = HttpClient.newBuilder()::proxy;
 			send(choice.apply(new Own(proxies)).build());

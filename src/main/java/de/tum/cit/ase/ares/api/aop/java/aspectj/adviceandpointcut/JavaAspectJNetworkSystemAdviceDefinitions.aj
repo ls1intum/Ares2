@@ -2761,15 +2761,15 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 
 	/**
 	 * Remembers a client the JDK built just now, unless its default selector is not
-	 * the one of Ares. Other code may return an older client, so its answer is not
-	 * remembered.
+	 * the one of Ares. Other code, a dynamic proxy among it, may return an older
+	 * client, so its answer is not remembered.
 	 *
 	 * @param client the client
 	 * @param maker  the class of its builder, or the one whose static method made it
 	 */
 	static void rememberClient(@Nonnull HttpClient client, @Nonnull Class<?> maker) {
 		if (ProxySelector.getDefault() instanceof CheckingProxySelector
-				&& !isFromOutsideTheJdk(maker)) {
+				&& !isFromOutsideTheJdk(maker) && !java.lang.reflect.Proxy.isProxyClass(maker)) {
 			WATCHED_CLIENTS.add(client);
 		}
 	}

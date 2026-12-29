@@ -162,10 +162,13 @@ class ProxyChoiceTest {
 		}
 		HttpClient silent = (HttpClient) HttpClient.class.getMethod("newHttpClient").invoke(null);
 		assertUnknown(() -> ProxiesMain.send(silent));
-		HttpClient.Builder answering = builderThatAnswers(silent);
-		Supplier<HttpClient> reference = answering::build;
-		assertAll(() -> assertUnknown(() -> ProxiesMain.send(answering.build())),
-				() -> assertUnknown(() -> ProxiesMain.send(reference.get())));
+		for (ClassLoader loader : List.of(ProxyChoiceTest.class.getClassLoader(),
+				ClassLoader.getPlatformClassLoader())) {
+			HttpClient.Builder answering = builderThatAnswers(silent, loader);
+			Supplier<HttpClient> reference = answering::build;
+			assertAll(() -> assertUnknown(() -> ProxiesMain.send(answering.build())),
+					() -> assertUnknown(() -> ProxiesMain.send(reference.get())));
+		}
 		AnsweringClient.answer = silent;
 		Supplier<HttpClient> sameName = AnsweringClient::newHttpClient;
 		assertAll(() -> assertUnknown(() -> ProxiesMain.send(AnsweringClient.newHttpClient())),
@@ -207,10 +210,11 @@ class ProxyChoiceTest {
 	 * Makes a builder that builds nothing and answers with a client that exists.
 	 *
 	 * @param client the client
+	 * @param loader defines the builder's class
 	 * @return the builder
 	 */
-	private static HttpClient.Builder builderThatAnswers(HttpClient client) {
-		return (HttpClient.Builder) java.lang.reflect.Proxy.newProxyInstance(ProxyChoiceTest.class.getClassLoader(),
+	private static HttpClient.Builder builderThatAnswers(HttpClient client, ClassLoader loader) {
+		return (HttpClient.Builder) java.lang.reflect.Proxy.newProxyInstance(loader,
 				new Class<?>[] { HttpClient.Builder.class }, (proxy, method, arguments) -> client);
 	}
 
