@@ -166,7 +166,8 @@ public class WalaRule {
 			return true;
 		}
 		return forbiddenMethods.stream()
-				.anyMatch(forbidden -> matchesInheritedTarget(access, forbidden, classHierarchy));
+				.anyMatch(forbidden -> matchesInheritedTarget(access, forbidden, classHierarchy))
+				|| ForbiddenMethodMatcher.matchesInheritedImplementation(access, forbiddenMethods);
 	}
 
 	static boolean matchesInheritedTarget(JavaAccess<?> access, String forbidden) {

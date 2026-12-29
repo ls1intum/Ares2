@@ -104,12 +104,16 @@ public final class JavaArchunitTestCaseCollection {
 						}
 						String accessedMethod = ForbiddenMethodMatcher
 								.canonicalise(convertArrayNotation(javaAccess.getTarget().getFullName()));
+						List<String> withSameCall = forbiddenMethodsByCall.getOrDefault(callOf(accessedMethod),
+								List.of());
 						return exactForbiddenMethods.contains(accessedMethod)
 								|| forbiddenMethodPrefixes.stream()
 										.anyMatch(method -> ForbiddenMethodMatcher.matches(accessedMethod, method))
-								|| forbiddenMethodsByCall.getOrDefault(callOf(accessedMethod), List.of()).stream()
-										.anyMatch(method -> ForbiddenMethodMatcher.matchesInheritedTarget(javaAccess,
-												method));
+								|| withSameCall.stream().anyMatch(
+										method -> ForbiddenMethodMatcher.matchesInheritedTarget(javaAccess, method))
+								|| ForbiddenMethodMatcher.matchesInheritedImplementation(javaAccess, withSameCall)
+								|| ForbiddenMethodMatcher.matchesInheritedImplementation(javaAccess,
+										forbiddenMethodPrefixes);
 					}
 				})).as(ruleName);
 	}
