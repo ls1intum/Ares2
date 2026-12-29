@@ -15,6 +15,9 @@ import java.net.http.HttpClient;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -167,6 +170,9 @@ class ProxyChoiceTest {
 		Supplier<HttpClient> sameName = AnsweringClient::newHttpClient;
 		assertAll(() -> assertUnknown(() -> ProxiesMain.send(AnsweringClient.newHttpClient())),
 				() -> assertUnknown(() -> ProxiesMain.send(sameName.get())));
+		BiFunction<Long, Function<HttpClient, HttpClient>, HttpClient> search = new ConcurrentHashMap<>(
+				Map.of("client", silent))::searchValues;
+		assertUnknown(() -> ProxiesMain.send(search.apply(Long.MAX_VALUE, Function.identity())));
 		showNoSelectorWhereThereIsNone(choice);
 	}
 
