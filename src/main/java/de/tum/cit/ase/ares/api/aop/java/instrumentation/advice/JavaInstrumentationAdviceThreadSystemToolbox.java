@@ -1334,7 +1334,8 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	/**
 	 * Returns the worker that is about to end and asks its pool for another one.
 	 * Its thread may live on, since the supervised code can handle what ended it.
-	 * So nobody takes over from it while an earlier one that was replaced lives.
+	 * So nobody takes over from it while an earlier one that was replaced lives,
+	 * nor if another pool started it, since it then leaves no gap in this one.
 	 *
 	 * @param pool the pool that starts the new worker
 	 * @return the worker, or {@code null} if none may be replaced
@@ -1346,7 +1347,10 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			return null;
 		}
 		synchronized (COUNTED_WORKERS) {
-			return livingWorkersOf(pool).anyMatch(known -> Boolean.TRUE.equals(known[2])) ? null : ending;
+			boolean leavesNoGap = KNOWN_WORKERS.stream().anyMatch(known -> ((WeakReference<?>) known[0]).get() == ending
+					&& ((WeakReference<?>) known[1]).get() != pool);
+			return leavesNoGap || livingWorkersOf(pool).anyMatch(known -> Boolean.TRUE.equals(known[2])) ? null
+					: ending;
 		}
 	}
 
@@ -1519,7 +1523,8 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 * the place of one that ended, otherwise a unit. With neither, the pool goes on
 	 * with the workers it has, and only a pool without any gets one, so that its
 	 * tasks run. The replacement of an uncounted worker that ends needs no unit,
-	 * since the pool does not grow.
+	 * since the pool does not grow. A worker of another pool always needs a place
+	 * or a unit.
 	 *
 	 * @param methodName           the method that starts the thread
 	 * @param instance             the thread, or {@code null}
@@ -1547,13 +1552,14 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		if (takesAFreePlace(worker, ending, allowedThreadClasses)) {
 			return;
 		}
-		if (ending != null && workerClass.equals(variableToClassname(ending))) {
+		boolean isItsOwn = poolOf(worker) == pool;
+		if (isItsOwn && ending != null && workerClass.equals(variableToClassname(ending))) {
 			rememberKnownWorker(pool, worker);
 			rememberReplacement(pool, ending);
 			return;
 		}
 		if (checkIfThreadIsForbidden(new ThreadTarget(workerClass), allowedThreadClasses, allowedThreadNumbers, true)) {
-			if (startsAsTheOnlyOne(pool, worker, ending)) {
+			if (isItsOwn && startsAsTheOnlyOne(pool, worker, ending)) {
 				rememberReplacement(pool, ending);
 				return;
 			}

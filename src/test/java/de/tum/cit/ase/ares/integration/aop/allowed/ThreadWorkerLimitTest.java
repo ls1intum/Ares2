@@ -12,6 +12,7 @@ import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.TestMethodOrder;
@@ -130,11 +131,12 @@ class ThreadWorkerLimitTest {
 	/**
 	 * A worker that failed and lives on is replaced once, not again and again.
 	 *
+	 * @param pools makes the pool, given what its workers wait for
 	 * @throws Exception if the wait is interrupted
 	 */
-	private static void failing() throws Exception {
+	private static void failing(Function<CompletableFuture<?>, ForkJoinPool> pools) throws Exception {
 		CompletableFuture<Void> end = new CompletableFuture<>();
-		ForkJoinPool pool = WorkersMain.poolOfFailingWorkers(end);
+		ForkJoinPool pool = pools.apply(end);
 		try {
 			WorkersMain.handOver(pool);
 			Thread.sleep(1000);
@@ -525,14 +527,14 @@ class ThreadWorkerLimitTest {
 	}
 
 	/**
-	 * See {@link #failing()}.
+	 * See {@link #failing(Function)}.
 	 *
 	 * @throws Exception if the wait is interrupted
 	 */
 	@PublicTest
 	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
 	void failingMavenArchunitInstrumentation() throws Exception {
-		failing();
+		failing(WorkersMain::poolOfFailingWorkers);
 	}
 
 	/**
@@ -547,13 +549,35 @@ class ThreadWorkerLimitTest {
 	}
 
 	/**
-	 * See {@link #failing()}.
+	 * See {@link #failing(Function)}.
 	 *
 	 * @throws Exception if the wait is interrupted
 	 */
 	@PublicTest
 	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
 	void failingMavenWalaInstrumentation() throws Exception {
-		failing();
+		failing(WorkersMain::poolOfFailingWorkers);
+	}
+
+	/**
+	 * See {@link #failing(Function)}, with a new pool for each worker.
+	 *
+	 * @throws Exception if the wait is interrupted
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void failingChainMavenArchunitInstrumentation() throws Exception {
+		failing(WorkersMain::chainOfFailingWorkers);
+	}
+
+	/**
+	 * See {@link #failing(Function)}, with a new pool for each worker.
+	 *
+	 * @throws Exception if the wait is interrupted
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void failingChainMavenWalaInstrumentation() throws Exception {
+		failing(WorkersMain::chainOfFailingWorkers);
 	}
 }

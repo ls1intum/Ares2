@@ -357,6 +357,19 @@ public final class WorkersMain {
 	}
 
 	/**
+	 * Returns a pool whose workers fail like those of
+	 * {@link #poolOfFailingWorkers}, but each belongs to a new pool of the same
+	 * kind.
+	 *
+	 * @param end what they wait for
+	 * @return a new pool
+	 */
+	public static ForkJoinPool chainOfFailingWorkers(CompletableFuture<?> end) {
+		return new ForkJoinPool(1, pool -> new Failing(chainOfFailingWorkers(end)), (thread, failure) -> parkUntil(end),
+				false);
+	}
+
+	/**
 	 * Waits without helping the pool with its tasks, as {@code join} would.
 	 *
 	 * @param end what it waits for
