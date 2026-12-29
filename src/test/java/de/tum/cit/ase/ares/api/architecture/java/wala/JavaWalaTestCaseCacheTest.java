@@ -274,14 +274,44 @@ class JavaWalaTestCaseCacheTest {
 	}
 
 	/**
-	 * Every category except package imports puts the dependencies the classes reach
-	 * into the key: a package-import key is made without looking for them, while a
-	 * file-system key looks for them and refuses one that cannot be found.
+	 * A package-import key is made without looking for the dependencies the classes
+	 * reach, while a file-system key includes them. A dependency that cannot be
+	 * located is skipped by both, since a class on no class path can be neither
+	 * loaded nor run, so neither key is refused.
 	 *
 	 * @throws Exception if the fixture cannot be compiled or the key not made
 	 */
 	@Test
 	void leavesTheDependenciesOutOfThePackageImportKeyOnly() throws Exception {
+		Path project = Files.createDirectories(temporaryDirectory.resolve("dependencyInclusion"));
+		Files.writeString(project.resolve("pom.xml"), "<project/>");
+		de.tum.cit.ase.ares.testutilities.JavacFixtures.compileSourceTexts(project.resolve("target"), Map.of(
+				"p/UsesDependency.java",
+				"package p; public class UsesDependency { public static Object use() { return new q.Dependency(); } }",
+				"q/Dependency.java", "package q; public class Dependency { public int value() { return 1; } }"));
+		JavaClasses user = new ClassFileImporter().importPath(project.resolve("target/classes/p"));
+
+		String packageImportBefore = cacheKeyOf(JavaArchitectureTestCaseSupported.PACKAGE_IMPORT, user);
+		String fileSystemBefore = cacheKeyOf(JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION, user);
+		de.tum.cit.ase.ares.testutilities.JavacFixtures.compileSourceTexts(project.resolve("target"), Map.of(
+				"p/UsesDependency.java",
+				"package p; public class UsesDependency { public static Object use() { return new q.Dependency(); } }",
+				"q/Dependency.java", "package q; public class Dependency { public int value() { return 2; } }"));
+		String packageImportAfter = cacheKeyOf(JavaArchitectureTestCaseSupported.PACKAGE_IMPORT, user);
+		String fileSystemAfter = cacheKeyOf(JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION, user);
+
+		Assertions.assertEquals(packageImportBefore, packageImportAfter);
+		Assertions.assertNotEquals(fileSystemBefore, fileSystemAfter);
+	}
+
+	/**
+	 * A dependency that cannot be located is skipped when a file-system key is
+	 * made, so a class on no class path refuses neither the key nor the test.
+	 *
+	 * @throws Exception if the fixture cannot be compiled or the key not made
+	 */
+	@Test
+	void makesAFileSystemKeyForADependencyItCannotLocate() throws Exception {
 		Path classes = de.tum.cit.ase.ares.testutilities.JavacFixtures.compileSourceTexts(
 				Files.createDirectory(temporaryDirectory.resolve("missingDependency")),
 				Map.of("p/UsesMissing.java",
@@ -290,14 +320,7 @@ class JavaWalaTestCaseCacheTest {
 		Files.delete(classes.resolve("q/Missing.class"));
 		JavaClasses user = new ClassFileImporter().importPath(classes.resolve("p"));
 
-		Assertions.assertDoesNotThrow(() -> cacheKeyOf(JavaArchitectureTestCaseSupported.PACKAGE_IMPORT, user));
-		java.lang.reflect.InvocationTargetException thrown = Assertions.assertThrows(
-				java.lang.reflect.InvocationTargetException.class,
-				() -> cacheKeyOf(JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION, user));
-		Assertions.assertEquals(
-				de.tum.cit.ase.ares.api.localization.Messages
-						.localized("security.architecture.wala.dependency.not.found", "q.Missing"),
-				thrown.getCause().getMessage());
+		Assertions.assertDoesNotThrow(() -> cacheKeyOf(JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION, user));
 	}
 
 	/**
