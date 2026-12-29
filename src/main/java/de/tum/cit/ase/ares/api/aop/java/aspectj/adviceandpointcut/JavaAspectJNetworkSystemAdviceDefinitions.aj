@@ -34,6 +34,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -1096,6 +1097,10 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 			int defaultPort = url.getDefaultPort();
 			int port = url.getPort() >= 0 ? url.getPort() : defaultPort;
 			return new NetworkTarget(url.getHost(), port >= 0 ? port : -1, null, isWebAddress(url.getProtocol()));
+		}
+		if (value instanceof Proxy proxy) {
+			requireTrustedRuntimeType(value);
+			return variableToTarget(proxy.address());
 		}
 		if (value instanceof URLConnection urlConnection) {
 			requireTrustedRuntimeType(value);
@@ -2401,6 +2406,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 			return;
 		}
 		try {
+			watchProxies();
 			checkNetworkSystemInteractionImpl(action, thisJoinPoint);
 		} finally {
 			exitAdvice();
@@ -2568,6 +2574,17 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 					onlyMovesBytes ? null : attributes, instance,
 					networkSystemMethodToCheck, studentCalledMethod);
 		}
+		for (Object parameter : parameters) {
+			if (parameter instanceof Proxy) {
+				refuseForbiddenConnection(parameter, describeDeniedCall(thisJoinPoint, fullMethodSignature),
+						networkSystemMethodToCheck, studentCalledMethod);
+			}
+		}
+		if (instance instanceof HttpClient client && parameters.length > 0
+				&& parameters[0] instanceof HttpRequest request) {
+			checkProxiesOfClient(client, request, networkSystemMethodToCheck,
+					describeDeniedCall(thisJoinPoint, fullMethodSignature), studentCalledMethod);
+		}
 		// </editor-fold>
 	}
 
@@ -2575,12 +2592,32 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 
 	// </editor-fold>
 
-	// <editor-fold desc="Connections of XML parsers">
+	// <editor-fold desc="Proxies and connections of XML parsers">
+
+	/** The selector of {@code ProxySelector.of}, which never changes. */
+	@Nonnull
+	private static final String FIXED_SELECTOR = "java.net.ProxySelector$StaticProxySelector";
+
+	/** The actions a connection is used for, each with its allowed hosts and ports. */
+	@Nonnull
+	private static final Map<String, List<String>> CONNECTION_ACTIONS = Map.of("connect",
+			List.of("hostsAllowedToBeConnectedTo", "portsAllowedToBeConnectedTo"), "send",
+			List.of("hostsAllowedToBeSentTo", "portsAllowedToBeSentTo"), "receive",
+			List.of("hostsAllowedToBeReceivedFrom", "portsAllowedToBeReceivedFrom"));
+
+	/**
+	 * The clients built where Ares could put its selector before the default one. A
+	 * client does not tell which default selector it keeps.
+	 */
+	@Nonnull
+	private static final Set<HttpClient> WATCHED_CLIENTS = Collections
+			.newSetFromMap(Collections.synchronizedMap(new WeakHashMap<>()));
 
 	/**
 	 * Asked by the JDK for a proxy before each connection to a host, on the thread
-	 * that connects. It refuses what an XML parser may not fetch for the student
-	 * code and otherwise answers as the selector before it.
+	 * that connects. It refuses a proxy the student code may not use, and what an
+	 * XML parser may not fetch for it. Otherwise it answers as the selector before
+	 * it.
 	 */
 	private static final class CheckingProxySelector extends ProxySelector {
 
@@ -2597,56 +2634,18 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 			this.before = before;
 		}
 
-		/** Checks the host asked for and each proxy the selector before names. */
+		/**
+		 * Checks each proxy the selector before names, if the JDK asks and so is about
+		 * to connect.
+		 */
 		@Override
 		public List<Proxy> select(URI uri) {
-			checkConnectionOfXmlParser(uri);
-			return before == null ? List.of(Proxy.NO_PROXY) : allowedOf(before.select(uri));
-		}
-
-		/**
-		 * Keeps the proxies up to the first forbidden one, since the JDK tries them in
-		 * turn. The list may be of the student code, so it is copied before any check
-		 * and none of its methods runs during one.
-		 *
-		 * @param proxies the proxies the selector before names
-		 * @return those the JDK may connect to
-		 * @throws SecurityException if the first one is forbidden
-		 */
-		@Nonnull
-		private static List<Proxy> allowedOf(@Nonnull List<Proxy> proxies) {
-			List<Proxy> candidates = new ArrayList<>();
-			for (Proxy proxy : proxies) {
-				candidates.add(proxy);
+			String asking = jdkClassAskingForProxies();
+			if (asking != null) {
+				checkConnection(uri, false);
 			}
-			List<Proxy> allowed = new ArrayList<>();
-			for (Proxy candidate : candidates) {
-				try {
-					allowed.add(checked(candidate));
-				} catch (SecurityException refusal) {
-					if (allowed.isEmpty()) {
-						throw refusal;
-					}
-					break;
-				}
-			}
-			return allowed;
-		}
-
-		/**
-		 * Checks the address of a proxy, since the JDK connects to that one.
-		 *
-		 * @param proxy the proxy, which may be of a class of the student code
-		 * @return a proxy of the JDK's own class with the checked address
-		 */
-		@Nonnull
-		private static Proxy checked(@Nonnull Proxy proxy) {
-			SocketAddress address = proxy.address();
-			if (address == null) {
-				return Proxy.NO_PROXY;
-			}
-			checkConnectionOfXmlParser(address);
-			return new Proxy(proxy.type(), address);
+			List<Proxy> chosen = before == null ? List.of(Proxy.NO_PROXY) : before.select(uri);
+			return asking == null ? chosen : allowedOf(proxiesTriedBy(asking, chosen));
 		}
 
 		/** Passes the failure on. */
@@ -2664,41 +2663,191 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 			.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
 
 	/**
-	 * Has the JDK ask Ares before a parser connects, unless it already does.
+	 * Names the JDK class that asks a selector for proxies.
+	 *
+	 * @return the class, or {@code null} if other code asks, which does not connect
 	 */
-	static void watchConnectionsOfXmlParsers() {
-		if ("ASPECTJ".equals(getValueFromSettings("aopMode"))
-				&& !(ProxySelector.getDefault() instanceof CheckingProxySelector)) {
+	@Nullable
+	private static String jdkClassAskingForProxies() {
+		return CLASS_WALKER.walk(frames -> frames
+				.dropWhile(frame -> frame.getClassName()
+						.startsWith(JavaAspectJNetworkSystemAdviceDefinitions.class.getName()))
+				.findFirst().filter(frame -> !isFromOutsideTheJdk(frame.getDeclaringClass()))
+				.map(StackWalker.StackFrame::getClassName).orElse(null));
+	}
+
+	/**
+	 * Lists the proxies a class of the JDK would try, in turn. An
+	 * {@code HttpClient} tries the first one only. It connects directly instead of
+	 * using a proxy that is not for HTTP, and a socket does so at the first one that
+	 * is not for SOCKS. The list may be of the student code, so the proxies are
+	 * copied.
+	 *
+	 * @param asking  the class of the JDK
+	 * @param proxies the proxies a selector names
+	 * @return the proxies, one without an address for a direct connection
+	 */
+	@Nonnull
+	private static List<Proxy> proxiesTriedBy(@Nonnull String asking, @Nonnull List<Proxy> proxies) {
+		boolean isClient = asking.startsWith("jdk.internal.net.http.");
+		Proxy.Type only = isClient ? Proxy.Type.HTTP
+				: "java.net.SocksSocketImpl".equals(asking) ? Proxy.Type.SOCKS : null;
+		List<Proxy> tried = new ArrayList<>();
+		for (Proxy proxy : proxies) {
+			SocketAddress address = proxy == null || only != null && proxy.type() != only ? null : proxy.address();
+			tried.add(address == null ? Proxy.NO_PROXY : new Proxy(proxy.type(), address));
+			if (isClient || only != null && address == null) {
+				break;
+			}
+		}
+		return tried;
+	}
+
+	/**
+	 * Keeps the proxies before the first forbidden one, since the JDK tries them in
+	 * turn. None of the student's methods runs during a check.
+	 *
+	 * @param candidates the proxies the JDK would try
+	 * @return those it may connect to
+	 * @throws SecurityException if the first one is forbidden
+	 */
+	@Nonnull
+	private static List<Proxy> allowedOf(@Nonnull List<Proxy> candidates) {
+		for (int i = 0; i < candidates.size(); i++) {
+			try {
+				checkConnection(candidates.get(i), true);
+			} catch (SecurityException refusal) {
+				if (i == 0) {
+					throw refusal;
+				}
+				return candidates.subList(0, i);
+			}
+		}
+		return candidates;
+	}
+
+	/**
+	 * Has the JDK ask Ares before it connects, unless it already does.
+	 */
+	static void watchProxies() {
+		if (!(ProxySelector.getDefault() instanceof CheckingProxySelector)) {
 			ProxySelector.setDefault(new CheckingProxySelector(ProxySelector.getDefault()));
 		}
 	}
 
 	/**
-	 * Checks a connection the JDK is about to make, if an XML parser called by the
-	 * student code makes it. The woven aspects see every other one themselves.
+	 * Puts the selector of Ares before one.
 	 *
-	 * @param endpoint where the connection leads, a {@code URI} or an address
+	 * @param chosen the selector, or {@code null}
+	 * @return the selector of Ares, or {@code null} for none
+	 */
+	@Nullable
+	static Object watched(@Nullable Object chosen) {
+		return chosen instanceof ProxySelector selector ? new CheckingProxySelector(selector) : null;
+	}
+
+	/**
+	 * Puts the selector of Ares before a new default one before the JDK uses it, so
+	 * that no other thread ever finds an unchecked one.
+	 *
+	 * @param chosen the new default selector, or {@code null}
+	 * @return the selector of Ares
+	 */
+	@Nonnull
+	static ProxySelector watchedDefault(@Nullable Object chosen) {
+		return chosen instanceof CheckingProxySelector checking ? checking
+				: new CheckingProxySelector((ProxySelector) chosen);
+	}
+
+	/**
+	 * Takes the selector of Ares away.
+	 *
+	 * @param selector the {@code Optional} a client returned
+	 * @return the same with the selector the code chose, if any
+	 */
+	@Nullable
+	static Object withoutAres(@Nullable Object selector) {
+		return selector instanceof Optional<?> optional
+				&& optional.orElse(null) instanceof CheckingProxySelector checking ? Optional.ofNullable(checking.before)
+						: selector;
+	}
+
+	/**
+	 * Remembers a client the JDK built just now, unless its default selector is not
+	 * the one of Ares. Other code, a dynamic proxy among it, may return an older
+	 * client, so its answer is not remembered.
+	 *
+	 * @param client the client
+	 * @param maker  the class of its builder, or the one whose static method made it
+	 */
+	static void rememberClient(@Nonnull HttpClient client, @Nonnull Class<?> maker) {
+		if (ProxySelector.getDefault() instanceof CheckingProxySelector
+				&& !isFromOutsideTheJdk(maker) && !java.lang.reflect.Proxy.isProxyClass(maker)) {
+			WATCHED_CLIENTS.add(client);
+		}
+	}
+
+	/**
+	 * Checks the proxies of a client that was not built in watched code. Only a
+	 * selector that never changes tells them. With any other, the policy must allow
+	 * every host and port.
+	 *
+	 * @param client              the client
+	 * @param request             the request
+	 * @param studentMethod       the student method that sends it
+	 * @param call                the call
+	 * @param studentCalledMethod its caller, or {@code null}
+	 * @throws SecurityException if a proxy is forbidden or unknown
+	 */
+	private static void checkProxiesOfClient(@Nonnull HttpClient client, @Nonnull HttpRequest request,
+			@Nonnull String studentMethod, @Nonnull String call, @Nullable String studentCalledMethod) {
+		if (isFromOutsideTheJdk(client.getClass())) {
+			return;
+		}
+		ProxySelector chosen = client.proxy().orElse(null);
+		if (chosen instanceof CheckingProxySelector || chosen == null && WATCHED_CLIENTS.contains(client)) {
+			return;
+		}
+		if (chosen != null && FIXED_SELECTOR.equals(chosen.getClass().getName())) {
+			for (Proxy proxy : proxiesTriedBy(client.getClass().getName(), chosen.select(request.uri()))) {
+				refuseForbiddenConnection(proxy, call, studentMethod, studentCalledMethod);
+			}
+			return;
+		}
+		NetworkTarget anywhere = new NetworkTarget("*", 0);
+		for (Map.Entry<String, List<String>> action : CONNECTION_ACTIONS.entrySet()) {
+			if (checkIfNetworkIsForbidden(anywhere, getValueFromSettings(action.getValue().get(0)),
+					getValueFromSettings(action.getValue().get(1)))) {
+				throw AresSecurityViolation.create("network", action.getKey(), "*:0",
+						localize("security.advice.network.proxy.unknown", studentMethod,
+								localizeAction(action.getKey()), call + describeCaller(studentCalledMethod)));
+			}
+		}
+	}
+
+	/**
+	 * Checks a connection the JDK is about to make for the student code. The woven
+	 * aspects see the address of each one themselves, except where an XML parser
+	 * connects, but never the proxy.
+	 *
+	 * @param endpoint where the connection leads, a {@code URI} or a proxy
+	 * @param isProxy  whether it is a proxy
 	 * @throws SecurityException if the policy does not allow it
 	 */
-	private static void checkConnectionOfXmlParser(@Nonnull Object endpoint) {
+	private static void checkConnection(@Nonnull Object endpoint, boolean isProxy) {
 		String restrictedPackage = getValueFromSettings("restrictedPackage");
 		if (!"ASPECTJ".equals(getValueFromSettings("aopMode")) || restrictedPackage == null
 				|| restrictedPackage.isEmpty() || !enterAdvice()) {
 			return;
 		}
 		try {
-			String parsing = xmlParsingAboveStudentCode(restrictedPackage);
-			String studentMethod = parsing == null ? null
+			String call = jdkCallAboveStudentCode(restrictedPackage, !isProxy);
+			String studentMethod = call == null ? null
 					: checkIfCallstackCriteriaIsViolated(restrictedPackage,
 							getValueFromSettings("allowedListedClasses"), "", "");
 			if (studentMethod != null) {
-				String caller = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
-				refuseForbiddenFetch("connect", getValueFromSettings("hostsAllowedToBeConnectedTo"),
-						getValueFromSettings("portsAllowedToBeConnectedTo"), endpoint, parsing, studentMethod, caller);
-				refuseForbiddenFetch("receive", getValueFromSettings("hostsAllowedToBeReceivedFrom"),
-						getValueFromSettings("portsAllowedToBeReceivedFrom"), endpoint, parsing, studentMethod, caller);
-				refuseForbiddenFetch("send", getValueFromSettings("hostsAllowedToBeSentTo"),
-						getValueFromSettings("portsAllowedToBeSentTo"), endpoint, parsing, studentMethod, caller);
+				refuseForbiddenConnection(endpoint, describeSignature(call), studentMethod,
+						findFirstMethodOutsideOfRestrictedPackage(restrictedPackage));
 			}
 		} finally {
 			exitAdvice();
@@ -2706,19 +2855,21 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	}
 
 	/**
-	 * Finds the parser call that the student code made and that is now connecting.
+	 * Finds the JDK call that the student code made and that is now connecting.
 	 *
 	 * @param restrictedPackage the package holding the student code
+	 * @param onlyXmlParsers    whether only the call of an XML parser counts
 	 * @return the call with its parameter types, or {@code null} if the newest
-	 *         student frame called no parser
+	 *         student frame made no such call
 	 */
 	@Nullable
-	private static String xmlParsingAboveStudentCode(@Nonnull String restrictedPackage) {
+	private static String jdkCallAboveStudentCode(@Nonnull String restrictedPackage, boolean onlyXmlParsers) {
 		return CLASS_WALKER.walk(frames -> frames
 				.takeWhile(frame -> !isStudentFrame(frame.getClassName(), restrictedPackage))
-				.filter(frame -> "parse".equals(frame.getMethodName()) && isXmlParser(frame.getDeclaringClass()))
+				.filter(frame -> !onlyXmlParsers
+						|| "parse".equals(frame.getMethodName()) && isXmlParser(frame.getDeclaringClass()))
 				.reduce((newer, older) -> older)
-				.map(frame -> frame.getClassName() + ".parse(" + String.join(",",
+				.map(frame -> frame.getClassName() + "." + frame.getMethodName() + "(" + String.join(",",
 						frame.getMethodType().parameterList().stream().map(Class::getName).toList()) + ")")
 				.orElse(null));
 	}
@@ -2735,28 +2886,33 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	}
 
 	/**
-	 * Refuses one part of a fetch if no rule allows it.
+	 * Refuses a connection unless the policy allows connecting to its other end,
+	 * sending to it and receiving from it.
 	 *
-	 * @param action              {@code connect}, {@code receive} or {@code send}
-	 * @param hosts               the hosts version 1 rules allow for it
-	 * @param ports               their ports
 	 * @param endpoint            where the connection leads
-	 * @param call                the parser call
+	 * @param call                the call
 	 * @param studentMethod       the student method
 	 * @param studentCalledMethod its caller, or {@code null}
-	 * @throws SecurityException if it is not allowed
+	 * @throws SecurityException if it does not
 	 */
-	private static void refuseForbiddenFetch(@Nonnull String action, @Nullable String[] hosts, @Nullable int[] ports,
-			@Nonnull Object endpoint, @Nonnull String call, @Nonnull String studentMethod,
-			@Nullable String studentCalledMethod) {
+	private static void refuseForbiddenConnection(@Nonnull Object endpoint, @Nonnull String call,
+			@Nonnull String studentMethod, @Nullable String studentCalledMethod) {
 		NetworkTarget target = variableToTarget(endpoint);
-		if (checkIfNetworkIsForbidden(target, hosts, ports)) {
-			int[] reachedPorts = getValueFromSettings("portsAllowedToBeReached");
-			boolean noRule = (hosts == null || hosts.length == 0) && (reachedPorts == null || reachedPorts.length == 0);
-			throw AresSecurityViolation.create("network", action, target.toDisplayString(),
-					localize("security.advice.illegal.network.execution", studentMethod, localizeAction(action),
-							target.toDisplayString(), describeSignature(call) + describeCaller(studentCalledMethod),
-							targetDenialReason(target, action, hosts, ports, noRule)));
+		if (target == null) {
+			return;
+		}
+		for (String action : List.of("connect", "receive", "send")) {
+			String[] hosts = getValueFromSettings(CONNECTION_ACTIONS.get(action).get(0));
+			int[] ports = getValueFromSettings(CONNECTION_ACTIONS.get(action).get(1));
+			if (checkIfNetworkIsForbidden(target, hosts, ports)) {
+				int[] reachedPorts = getValueFromSettings("portsAllowedToBeReached");
+				boolean noRule = (hosts == null || hosts.length == 0)
+						&& (reachedPorts == null || reachedPorts.length == 0);
+				throw AresSecurityViolation.create("network", action, target.toDisplayString(),
+						localize("security.advice.illegal.network.execution", studentMethod, localizeAction(action),
+								target.toDisplayString(), call + describeCaller(studentCalledMethod),
+								targetDenialReason(target, action, hosts, ports, noRule)));
+			}
 		}
 	}
 
@@ -2764,20 +2920,49 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 
 	before():
 			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJNetworkSystemPointcutDefinitions.networkXmlParsingMethods() {
-		watchConnectionsOfXmlParsers();
+		watchProxies();
+	}
+
+	/** Puts the selector of Ares before the one the code chose for a client. */
+	HttpClient.Builder around(ProxySelector chosen):
+			call(java.net.http.HttpClient$Builder java.net.http.HttpClient$Builder+.proxy(java.net.ProxySelector))
+					&& args(chosen) {
+		return proceed((ProxySelector) watched(chosen));
+	}
+
+	/** Puts the selector of Ares before the new default one. */
+	void around(ProxySelector chosen):
+			call(void java.net.ProxySelector.setDefault(java.net.ProxySelector)) && args(chosen)
+					&& !within(JavaAspectJNetworkSystemAdviceDefinitions) {
+		proceed(watchedDefault(chosen));
 	}
 
 	/** Listed for method references too, whose choice Ares checks afterwards. */
 	before():
 			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJNetworkSystemPointcutDefinitions.networkProxyChoices()
 					&& !within(JavaAspectJNetworkSystemAdviceDefinitions) {
-		watchConnectionsOfXmlParsers();
+		watchProxies();
 	}
 
 	after():
 			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJNetworkSystemPointcutDefinitions.networkProxyChoices()
 					&& !within(JavaAspectJNetworkSystemAdviceDefinitions) {
-		watchConnectionsOfXmlParsers();
+		watchProxies();
+	}
+
+	after() returning(HttpClient client):
+			(call(* java.net.http.HttpClient.newHttpClient(..)) || call(* java.net.http.HttpClient$Builder+.build(..)))
+					&& !within(JavaAspectJNetworkSystemAdviceDefinitions) {
+		Object builder = thisJoinPoint.getTarget();
+		rememberClient(client,
+				builder == null ? thisJoinPointStaticPart.getSignature().getDeclaringType() : builder.getClass());
+	}
+
+	/** Shows the code the selector it chose instead of the one of Ares. */
+	Object around():
+			call(java.util.Optional java.net.http.HttpClient+.proxy())
+					&& !within(JavaAspectJNetworkSystemAdviceDefinitions) {
+		return withoutAres(proceed());
 	}
 
 	before():

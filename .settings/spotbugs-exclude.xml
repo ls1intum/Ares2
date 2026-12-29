@@ -18,7 +18,7 @@
 		such an assignment is never read again, so it reports a dead store that is not one.
 	-->
 	<Match>
-		<Class name="~de\.tum\.cit\.ase\.ares\.api\.aop\.java\.instrumentation\.advice\.JavaInstrumentation(OpenWithOptionSet|CreatePath|FinishWorker)MethodAdvice"/>
+		<Class name="~de\.tum\.cit\.ase\.ares\.api\.aop\.java\.instrumentation\.advice\.JavaInstrumentation(OpenWithOptionSet|CreatePath|ChooseProxy|FinishWorker)MethodAdvice"/>
 		<Method name="~onEnter|onExit"/>
 		<Bug pattern="DLS_DEAD_LOCAL_STORE,IP_PARAMETER_IS_DEAD_BUT_OVERWRITTEN"/>
 	</Match>

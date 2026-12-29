@@ -84,4 +84,9 @@ A file entry with `executeAllFiles: true` narrows the permitted commands. With s
 The arguments must match one by one. An allowed argument that is a relative path matches its absolute form as well, seen from the
 folder the tests start in: `data.txt` covers `/exercise/data.txt` when they start in `/exercise`, and no other folder.
 
+An entry that names its arguments permits the command only in the folder the tests start in, because the same words can mean
+another file elsewhere. Student code picks another folder with `ProcessBuilder.directory(...)` or with the last argument of
+`Runtime.exec(...)`. Ares compares the text of the path, so a detour such as `src/..` or a link counts as another folder. The single
+argument `"*"` lets a command run in every folder, and permits every argument as well. Ares 2.2.2 and older did not check the folder. An exercise whose solution runs a command in a subfolder needs that entry now.
+
 The argument list is copied defensively and wrapped unmodifiable, so the record is genuinely immutable and a caller cannot widen a permission after construction.

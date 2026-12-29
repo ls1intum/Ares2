@@ -24,6 +24,7 @@ import net.bytebuddy.utility.JavaModule;
 
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAcceptNetworkMethodAdvice;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceAbstractToolbox;
+import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationChooseProxyMethodAdvice;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationConnectNetworkConstructorAdvice;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationConnectNetworkMethodAdvice;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationCreatePathConstructorAdvice;
@@ -712,6 +713,31 @@ public final class JavaInstrumentationBindingDefinitions {
 		} catch (Exception e) {
 			throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
 					.localize("security.instrumentation.accept.network.binding.error"), e);
+		}
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="Network proxies">
+	/**
+	 * Lets Ares check the proxies a selector names.
+	 *
+	 * @param builder          the current dynamic type builder
+	 * @param typeDescription  the type being transformed
+	 * @param classLoader      the loader that defined the type
+	 * @param javaModule       the module of the type (not used)
+	 * @param protectionDomain the protection domain of the type (not used)
+	 * @return the builder with the binding
+	 * @throws SecurityException if the binding cannot be created
+	 */
+	public static DynamicType.Builder<?> createChooseProxyMethodBinding(DynamicType.Builder<?> builder,
+			TypeDescription typeDescription, ClassLoader classLoader, JavaModule javaModule,
+			ProtectionDomain protectionDomain) {
+		try {
+			return builder.visit(resolvedAdvice(JavaInstrumentationChooseProxyMethodAdvice.class)
+					.on(JavaInstrumentationPointcutDefinitions.getChooseProxyMatcher()));
+		} catch (Exception e) {
+			throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
+					.localize("security.instrumentation.choose.proxy.binding.error"), e);
 		}
 	}
 	// </editor-fold>

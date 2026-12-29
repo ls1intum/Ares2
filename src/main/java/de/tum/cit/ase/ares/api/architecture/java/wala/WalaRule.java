@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import com.ibm.wala.classLoader.BytecodeClass;
 import com.ibm.wala.classLoader.CallSiteReference;
@@ -166,7 +167,77 @@ public class WalaRule {
 			return true;
 		}
 		return forbiddenMethods.stream()
-				.anyMatch(forbidden -> matchesInheritedTarget(access, forbidden, classHierarchy));
+				.anyMatch(forbidden -> matchesInheritedTarget(access, forbidden, classHierarchy))
+				|| matchesInheritedImplementation(access, classHierarchy);
+	}
+
+	/**
+	 * Tells whether a call on a type the student wrote can run a forbidden method
+	 * that a class behind that type inherits.
+	 *
+	 * @param access         the access to check
+	 * @param classHierarchy WALA's class hierarchy, or {@code null} if there is
+	 *                       none
+	 * @return {@code true} if it can
+	 * @throws SecurityException if a class hierarchy cannot be classified
+	 */
+	private boolean matchesInheritedImplementation(JavaAccess<?> access, IClassHierarchy classHierarchy) {
+		return classHierarchy == null ? ForbiddenMethodMatcher.matchesInheritedImplementation(access, forbiddenMethods)
+				: ForbiddenMethodMatcher.matchesInheritedImplementation(access, forbiddenMethods,
+						new WalaClasses(classHierarchy));
+	}
+
+	/**
+	 * Looks classes up in WALA's class hierarchy.
+	 *
+	 * @param classHierarchy WALA's class hierarchy
+	 */
+	private record WalaClasses(IClassHierarchy classHierarchy) implements ForbiddenMethodMatcher.UnknownClasses {
+
+		/** Decides with the class and its superclasses, as WALA read them. */
+		@Override
+		public boolean inherits(String className, String forbiddenOwner) {
+			return matchesUsingWalaHierarchy(className, forbiddenOwner, classHierarchy);
+		}
+
+		/** Goes up the superclasses until one has the method with a body. */
+		@Override
+		public Optional<String> implementingClass(String className, String method) {
+			IClass current = lookupClass(classHierarchy, className);
+			if (current == null || lacksASuperclass(current)) {
+				throw new SecurityException(Messages.localized(
+						"security.architecture.wala.inherited.target.hierarchy.incomplete", className, method));
+			}
+			while (current != null && inheritedMethodsOf(current, method).findAny().isEmpty()) {
+				current = current.getSuperclass();
+			}
+			return Optional.ofNullable(current)
+					.filter(type -> !inheritedMethodsOf(type, method).allMatch(IMethod::isAbstract))
+					.map(WalaClasses::binaryName);
+		}
+
+		/**
+		 * Lists the methods of a class that subclasses inherit, with or without a body.
+		 *
+		 * @param type   the class
+		 * @param method the method name and its parameter types in parentheses
+		 * @return the methods of that name and with these parameters
+		 */
+		private static Stream<? extends IMethod> inheritedMethodsOf(IClass type, String method) {
+			String wanted = ForbiddenMethodMatcher.canonicalise(binaryName(type) + "." + method);
+			return type.getDeclaredMethods().stream().filter(declared -> !declared.isStatic() && !declared.isPrivate())
+					.filter(declared -> wanted.equals(ForbiddenMethodMatcher.canonicalise(declared.getSignature())));
+		}
+
+		/**
+		 * Returns the name Java uses for a class.
+		 *
+		 * @param type the class as WALA read it
+		 * @return its binary name
+		 */
+		private static String binaryName(IClass type) {
+			return type.getName().toString().substring(1).replace('/', '.');
+		}
 	}
 
 	static boolean matchesInheritedTarget(JavaAccess<?> access, String forbidden) {
@@ -230,14 +301,16 @@ public class WalaRule {
 	/**
 	 * Tells whether WALA replaced a superclass it does not know by {@code Object},
 	 * for the class or for one of its superclasses. Such a hierarchy cannot prove
-	 * that the class does not inherit a forbidden method.
+	 * that the class does not inherit a forbidden method. {@code Object} itself has
+	 * no superclass, and asking WALA for its name fails, so the search ends there.
 	 *
 	 * @param target the class to look at
 	 * @return whether a superclass named in a class file is missing
 	 */
 	private static boolean lacksASuperclass(IClass target) {
 		IClass current = target;
-		while (current instanceof BytecodeClass<?> written && written.getSuperName() != null) {
+		while (current instanceof BytecodeClass<?> written
+				&& !TypeReference.JavaLangObject.getName().equals(current.getName())) {
 			IClass superclass = current.getSuperclass();
 			if (superclass == null || !written.getSuperName().equals(superclass.getName())) {
 				return true;

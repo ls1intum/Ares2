@@ -970,6 +970,27 @@ public final class JavaInstrumentationPointcutDefinitions {
 			"sun.nio.ch.WindowsAsynchronousServerSocketChannelImpl$AcceptTask", List.of("<init>"));
 	// </editor-fold>
 
+	// <editor-fold desc="Network proxies">
+	/**
+	 * The method the JDK asks for a proxy before it connects. A selector of the
+	 * student code is watched too. Only the classes are chosen through this map,
+	 * the method is chosen by {@link #getChooseProxyMatcher()}.
+	 */
+	public static final Map<String, List<String>> METHODS_WHICH_CHOOSE_PROXIES = Map.of("java.net.ProxySelector",
+			List.of("select"));
+
+	/**
+	 * Selects the method that names the proxies for an address, but no other method
+	 * of the same name.
+	 *
+	 * @return the matcher of that method
+	 */
+	static ElementMatcher.Junction<MethodDescription> getChooseProxyMatcher() {
+		return ElementMatchers.<MethodDescription>named("select")
+				.and(ElementMatchers.takesArguments(java.net.URI.class));
+	}
+	// </editor-fold>
+
 	// <editor-fold desc="Network connect">
 	/**
 	 * This map contains the methods which can connect to network targets.
