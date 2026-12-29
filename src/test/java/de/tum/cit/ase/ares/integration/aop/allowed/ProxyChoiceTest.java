@@ -15,6 +15,7 @@ import java.net.http.HttpClient;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
@@ -157,9 +158,34 @@ class ProxyChoiceTest {
 			}
 		}
 		HttpClient silent = (HttpClient) HttpClient.class.getMethod("newHttpClient").invoke(null);
-		String message = assertThrows(SecurityException.class, () -> ProxiesMain.send(silent)).getMessage();
-		assertTrue(message.contains("(*)") && message.contains("(0)"), message);
+		assertUnknown(() -> ProxiesMain.send(silent));
+		HttpClient.Builder answering = builderThatAnswers(silent);
+		Supplier<HttpClient> reference = answering::build;
+		assertAll(() -> assertUnknown(() -> ProxiesMain.send(answering.build())),
+				() -> assertUnknown(() -> ProxiesMain.send(reference.get())));
 		showNoSelectorWhereThereIsNone(choice);
+	}
+
+	/**
+	 * Expects that Ares asks for an entry for every host, since it does not know
+	 * the proxy.
+	 *
+	 * @param call what sends the request
+	 */
+	private static void assertUnknown(Executable call) {
+		String message = assertThrows(SecurityException.class, call).getMessage();
+		assertTrue(message.contains("(*)") && message.contains("(0)"), message);
+	}
+
+	/**
+	 * Makes a builder that builds nothing and answers with a client that exists.
+	 *
+	 * @param client the client
+	 * @return the builder
+	 */
+	private static HttpClient.Builder builderThatAnswers(HttpClient client) {
+		return (HttpClient.Builder) java.lang.reflect.Proxy.newProxyInstance(ProxyChoiceTest.class.getClassLoader(),
+				new Class<?>[] { HttpClient.Builder.class }, (proxy, method, arguments) -> client);
 	}
 
 	/**

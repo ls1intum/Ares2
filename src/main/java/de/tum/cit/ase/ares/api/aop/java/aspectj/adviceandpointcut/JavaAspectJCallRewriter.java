@@ -504,8 +504,13 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 				visitOwnReader(method, target);
 			}
 			if (result.getSort() == Type.OBJECT) {
+				boolean onObject = !creates && reference.getTag() != Opcodes.H_INVOKESTATIC;
 				method.visitInsn(Opcodes.DUP);
-				visitStep(method, "opened", "(Ljava/lang/Object;)V", target);
+				if (onObject) {
+					method.visitVarInsn(Opcodes.ALOAD, 0);
+				}
+				visitStep(method, "opened",
+						onObject ? "(Ljava/lang/Object;Ljava/lang/Object;)V" : "(Ljava/lang/Object;)V", target);
 			}
 			method.visitInsn(result.getOpcode(Opcodes.IRETURN));
 			method.visitLabel(failed);

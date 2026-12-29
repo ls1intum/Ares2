@@ -594,12 +594,12 @@ public final class JavaAspectJCallCheck {
 	/**
 	 * Reports what the call returned, as the advice after a direct call does.
 	 *
-	 * @param values the returned object
+	 * @param values the returned object, and the object asked if there is one
 	 */
 	private void opened(@Nonnull Object[] values) {
 		CREATING.remove();
 		if (values[0] instanceof HttpClient client) {
-			JavaAspectJNetworkSystemAdviceDefinitions.rememberClient(client);
+			JavaAspectJNetworkSystemAdviceDefinitions.rememberClient(client, values.length > 1 ? values[1] : null);
 		}
 		if (isEnforcing() && isAboutFiles()) {
 			JavaAspectJFileSystemAdviceDefinitions.rememberOpened(values[0], onObject);
