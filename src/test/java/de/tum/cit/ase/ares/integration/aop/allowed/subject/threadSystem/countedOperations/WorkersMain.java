@@ -394,14 +394,20 @@ public final class WorkersMain {
 	 * that the pool wants another worker each time.
 	 *
 	 * @param pool    the pool
+	 * @param execute whether to hand the task over with {@code execute} instead of
+	 *                {@code invoke}
 	 * @param waits   how many gates
 	 * @param counter counts the workers
 	 * @return the number of workers before the last gate opens
 	 * @throws Exception if the wait is interrupted
 	 */
-	public static int waitInTurn(ForkJoinPool pool, int waits, IntSupplier counter) throws Exception {
+	public static int waitInTurn(ForkJoinPool pool, boolean execute, int waits, IntSupplier counter) throws Exception {
 		List<CompletableFuture<Void>> gates = Stream.generate(CompletableFuture<Void>::new).limit(waits).toList();
-		pool.invoke(new Gates(gates));
+		if (execute) {
+			pool.execute(new Gates(gates));
+		} else {
+			pool.invoke(new Gates(gates));
+		}
 		for (int i = waits - 1; i > 0; i--) {
 			Thread.sleep(50);
 			gates.get(i).complete(null);

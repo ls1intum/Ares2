@@ -11,6 +11,8 @@ regardingTheSupervisedCode:
     regardingCommandExecutions: [ ]
     regardingThreadCreations:
       - createTheFollowingNumberOfThreads: 1
+        ofThisClass: "de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.WorkersMain$Gates"
+      - createTheFollowingNumberOfThreads: 1
         ofThisClass: "de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.WorkersMain$Lingering"
       - createTheFollowingNumberOfThreads: 1
         ofThisClass: "de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations.WorkersMain$Failing"

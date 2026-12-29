@@ -35,6 +35,9 @@ class ThreadWorkerLimitTest {
 	/** The policy, below a mode's folder. */
 	private static final String POLICY = "/PolicyWorkerLimit.yaml";
 
+	/** The policy without an entry for workers. */
+	private static final String POLICY_WITHOUT_NUMBER = "/PolicyWorkerWithoutNumber.yaml";
+
 	/** Where the supervised subject's classes are. */
 	private static final String WITHIN_PATH = "test-classes/de/tum/cit/ase/ares/integration/aop/allowed/subject/threadSystem/countedOperations";
 
@@ -121,7 +124,8 @@ class ThreadWorkerLimitTest {
 		ForkJoinPool other = WorkersMain.pool(1);
 		ForkJoinPool pool = WorkersMain.poolOfForeignWorkers(other);
 		try {
-			assertEquals(2, WorkersMain.waitInTurn(pool, 12, () -> livingWorkersOf(pool) + livingWorkersOf(other)));
+			assertEquals(2,
+					WorkersMain.waitInTurn(pool, false, 12, () -> livingWorkersOf(pool) + livingWorkersOf(other)));
 		} finally {
 			pool.shutdownNow();
 			other.shutdownNow();
@@ -146,6 +150,22 @@ class ThreadWorkerLimitTest {
 		} finally {
 			pool.shutdownNow();
 			end.complete(null);
+		}
+	}
+
+	/**
+	 * Counts the workers of a pool that gets its first task with {@code execute}
+	 * and then wants another worker each time one waits.
+	 *
+	 * @return the number of workers
+	 * @throws Exception if the wait is interrupted
+	 */
+	private static int workersAfterExecute() throws Exception {
+		ForkJoinPool pool = WorkersMain.poolThatKeeps(1);
+		try {
+			return WorkersMain.waitInTurn(pool, true, 12, () -> livingWorkersOf(pool));
+		} finally {
+			pool.shutdownNow();
 		}
 	}
 
@@ -579,5 +599,51 @@ class ThreadWorkerLimitTest {
 	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
 	void failingChainMavenWalaInstrumentation() throws Exception {
 		failing(WorkersMain::chainOfFailingWorkers);
+	}
+
+	/**
+	 * The task pays for the first worker, the number holds for the others.
+	 *
+	 * @throws Exception if the wait is interrupted
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void executeIsLimitedMavenArchunitInstrumentation() throws Exception {
+		assertEquals(3, workersAfterExecute());
+	}
+
+	/**
+	 * Without an entry for workers, the pool grows as Java wants.
+	 *
+	 * @throws Exception if the wait is interrupted
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY_WITHOUT_NUMBER, withinPath = WITHIN_PATH)
+	void executeWithoutANumberMavenArchunitInstrumentation() throws Exception {
+		int workers = workersAfterExecute();
+		assertTrue(workers > 8, () -> workers + " workers");
+	}
+
+	/**
+	 * The task pays for the first worker, the number holds for the others.
+	 *
+	 * @throws Exception if the wait is interrupted
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void executeIsLimitedMavenWalaInstrumentation() throws Exception {
+		assertEquals(3, workersAfterExecute());
+	}
+
+	/**
+	 * Without an entry for workers, the pool grows as Java wants.
+	 *
+	 * @throws Exception if the wait is interrupted
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY_WITHOUT_NUMBER, withinPath = WITHIN_PATH)
+	void executeWithoutANumberMavenWalaInstrumentation() throws Exception {
+		int workers = workersAfterExecute();
+		assertTrue(workers > 8, () -> workers + " workers");
 	}
 }

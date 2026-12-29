@@ -236,7 +236,10 @@ A pool that already has an idle worker needs no new one, so with instrumentation
 the same pool can need no unit. A new worker needs none either if it replaces one that ended.
 
 A `ForkJoinPool` starts further workers on its own, for example when one waits for a result. Once Ares has
-counted a worker of a pool, instrumentation limits these workers with the same number. A pool that gets no
+counted a worker of a pool, instrumentation limits these workers with the same number. A worker that starts
+while the student calls `submit` or `execute` needs no unit, as Ares counts the task. Ares limits its pool too
+if the policy has an entry for the worker, by its class, by a superclass or by `*`. Without such an entry the
+pool grows as Java wants. A pool that gets no
 further worker keeps running its tasks on those it has, and nobody sees a refusal. Tasks that wait for each
 other can then block until the time limit of the test. A pool whose workers have all ended still gets
 one, so that its tasks run. Up to Java 18, the student sees the refusal of a worker class that overrides `start`.

@@ -1207,9 +1207,10 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	private static final SecurityException WORKER_WITHHELD = new SecurityException(CREATE_WORKER);
 
 	/**
-	 * The fork-join pools the supervised code made start a counted worker, compared
-	 * by identity and held weakly. A later test limits them too, apart from the
-	 * common pool, which all code of the JVM shares.
+	 * The fork-join pools the supervised code made start a counted worker, or one
+	 * whose class the policy names, compared by identity and held weakly. A later
+	 * test limits them too, apart from the common pool, which all code of the JVM
+	 * shares.
 	 */
 	private static final List<WeakReference<Object>> POOLS_WITH_COUNTED_WORKERS = new ArrayList<>();
 
@@ -1518,13 +1519,35 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	}
 
 	/**
+	 * Limits the pool of a worker that needs no unit, since the task handed over
+	 * with {@code submit} or {@code execute} was counted for it. This holds only if
+	 * the policy has an entry for its class, which then says how many more the pool
+	 * may start itself.
+	 *
+	 * @param methodName           the method that starts the thread
+	 * @param instance             the thread, or {@code null}
+	 * @param allowedThreadClasses the current thread allowances
+	 */
+	private static void limitThePoolOfACoveredWorker(@Nonnull String methodName, @Nullable Object instance,
+			@Nullable String[] allowedThreadClasses) {
+		if (allowedThreadClasses == null || !isStartOfAThread(methodName, instance)
+				|| !(instance instanceof ForkJoinWorkerThread worker) || !isStartedByItsPool(CREATE_WORKER)
+				|| allowanceIndex(variableToClassname(worker), allowedThreadClasses) < 0) {
+			return;
+		}
+		synchronized (COUNTED_WORKERS) {
+			keepOnlyWorkersOf(allowedThreadClasses);
+			rememberKnownWorker(startingPoolOf(worker), worker);
+		}
+	}
+
+	/**
 	 * Limits a worker that a fork-join pool starts without the supervised code on
-	 * the call stack, once the policy has counted a worker of that pool. It takes
-	 * the place of one that ended, otherwise a unit. With neither, the pool goes on
-	 * with the workers it has, and only a pool without any gets one, so that its
-	 * tasks run. The replacement of an uncounted worker that ends needs no unit,
-	 * since the pool does not grow. A worker of another pool always needs a place
-	 * or a unit.
+	 * the call stack, once that pool is limited. It takes the place of one that
+	 * ended, otherwise a unit. With neither, the pool goes on with the workers it
+	 * has, and only a pool without any gets one, so that its tasks run. The
+	 * replacement of an uncounted worker that ends needs no unit, since the pool
+	 * does not grow. A worker of another pool always needs a place or a unit.
 	 *
 	 * @param methodName           the method that starts the thread
 	 * @param instance             the thread, or {@code null}
@@ -3168,6 +3191,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			if (outcome != null) {
 				outcome[OUTCOME_EXEMPTED] = Boolean.TRUE;
 			}
+			limitThePoolOfACoveredWorker(methodName, instance, threadClassAllowedToBeCreated);
 			if (!isStartOfAThread(methodName, instance) || fieldsNameNoStartedThread(instance, null)) {
 				return;
 			}
