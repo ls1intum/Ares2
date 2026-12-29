@@ -291,7 +291,7 @@ public final class WorkersMain {
 	 * @throws Exception if the task fails
 	 */
 	public static void runUntilTheWorkerEnds(ForkJoinPool pool) throws Exception {
-		pool.invoke(new Waiting(CompletableFuture.completedFuture(null), new ForkJoinTask<?>[1]));
+		pool.invoke(new Waiting(CompletableFuture.completedFuture(null), new ForkJoinTask<?>[0]));
 		do {
 			Thread.sleep(50);
 		} while (pool.getPoolSize() > 0);
@@ -457,7 +457,7 @@ public final class WorkersMain {
 	 * @return a new pool
 	 */
 	public static ForkJoinPool poolOfLingeringWorkers(CompletableFuture<?> end) {
-		return new ForkJoinPool(1, pool -> new Lingering(pool, end), null, false, 0, 1, 0, null, 20,
+		return new ForkJoinPool(4, pool -> new Lingering(pool, end), null, false, 0, 4, 0, null, 20,
 				TimeUnit.MILLISECONDS);
 	}
 }

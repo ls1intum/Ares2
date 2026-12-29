@@ -5,12 +5,17 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.ForkJoinWorkerThread;
+import java.util.concurrent.Phaser;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
@@ -118,6 +123,49 @@ class ThreadWorkerLimitTest {
 		} finally {
 			end.complete(null);
 			pool.shutdownNow();
+		}
+	}
+
+	/**
+	 * Tasks that come while the last worker is ending run as soon as that one has
+	 * ended, without a further task, also if several threads hand them over.
+	 *
+	 * @throws Exception if a task does not run
+	 */
+	private static void endingSoon() throws Exception {
+		CompletableFuture<Void> end = new CompletableFuture<>();
+		CountDownLatch ran = new CountDownLatch(8);
+		ForkJoinPool pool = WorkersMain.poolOfLingeringWorkers(end);
+		ExecutorService asking = Executors.newFixedThreadPool(8);
+		try {
+			WorkersMain.runUntilTheWorkerEnds(pool);
+			Phaser together = new Phaser(9);
+			for (int i = 0; i < 8; i++) {
+				CompletableFuture.runAsync(together::arriveAndAwaitAdvance, asking).thenRunAsync(ran::countDown, pool);
+			}
+			together.arrive();
+			waitUntilAresHoldsUpAWorker();
+			assertEquals(8, ran.getCount());
+			end.complete(null);
+			assertTrue(ran.await(5, TimeUnit.SECONDS), () -> ran.getCount() + " tasks left");
+		} finally {
+			end.complete(null);
+			asking.shutdownNow();
+			pool.shutdownNow();
+		}
+	}
+
+	/**
+	 * Waits until a thread that asks for a worker waits in the check of Ares.
+	 *
+	 * @throws InterruptedException if interrupted
+	 */
+	private static void waitUntilAresHoldsUpAWorker() throws InterruptedException {
+		long start = System.nanoTime();
+		while (Thread.getAllStackTraces().values().stream().flatMap(Arrays::stream)
+				.noneMatch(frame -> "limitAWorkerThePoolWants".equals(frame.getMethodName()))) {
+			assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(5), "no thread waits");
+			Thread.sleep(1);
 		}
 	}
 
@@ -707,5 +755,27 @@ class ThreadWorkerLimitTest {
 		ForkJoinPool pool = WorkersMain.pool(4);
 		WorkersMain.submitInRounds(pool, 20, 8);
 		assertTrue(WorkersMain.end(pool));
+	}
+
+	/**
+	 * See {@link #endingSoon()}.
+	 *
+	 * @throws Exception if the task does not run
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void endingSoonMavenArchunitInstrumentation() throws Exception {
+		endingSoon();
+	}
+
+	/**
+	 * See {@link #endingSoon()}.
+	 *
+	 * @throws Exception if the task does not run
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void endingSoonMavenWalaInstrumentation() throws Exception {
+		endingSoon();
 	}
 }

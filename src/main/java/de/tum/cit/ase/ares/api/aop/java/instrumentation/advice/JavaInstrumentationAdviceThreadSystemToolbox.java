@@ -1273,8 +1273,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	/**
 	 * Lets the only worker of a pool start without a unit, so that the tasks of the
 	 * pool run. Any worker that has not ended counts, even if the pool has given it
-	 * up, so there is never more than one such worker at a time. Tasks handed over
-	 * just then wait for the next worker.
+	 * up, so there is never more than one such worker at a time.
 	 *
 	 * @param pool   the pool that starts the worker
 	 * @param worker the new worker
@@ -1574,25 +1573,72 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 			rememberKnownWorker(pool, worker);
 			return;
 		}
+		long start = System.nanoTime();
+		while (!mayStartForItsPool(worker, pool, allowedThreadClasses, allowedThreadNumbers)) {
+			if (hasAWorkingWorker(pool) || System.nanoTime() - start > WAIT_FOR_ENDING_WORKER_NANOS) {
+				throw WORKER_WITHHELD;
+			}
+			java.util.concurrent.locks.LockSupport.parkNanos(1_000_000);
+		}
+	}
+
+	/** How long Ares waits for the last worker of a pool to end: half a second. */
+	private static final long WAIT_FOR_ENDING_WORKER_NANOS = 500_000_000;
+
+	/**
+	 * Tells whether one of the known workers still works for a pool. A pool lists
+	 * the queue of each worker until it gives the worker up, while its thread may
+	 * go on. The number of workers in the bits from 32 of {@code ctl} drops a
+	 * little earlier, but includes the workers that threads are just asking for.
+	 *
+	 * @param pool the pool
+	 * @return whether one does
+	 */
+	private static boolean hasAWorkingWorker(@Nonnull Object pool) {
+		if ((short) ((long) readJdkField(ForkJoinPool.class, "ctl", pool) >>> 32) <= 1) {
+			return false;
+		}
+		Object[] queues = (Object[]) readJdkField(ForkJoinPool.class, "queues", pool);
+		synchronized (COUNTED_WORKERS) {
+			return queues != null && livingWorkersOf(pool).map(known -> ((WeakReference<?>) known[0]).get())
+					.filter(ForkJoinWorkerThread.class::isInstance)
+					.map(worker -> readJdkField(ForkJoinWorkerThread.class, "workQueue", worker))
+					.anyMatch(queue -> queue != null && Arrays.stream(queues).anyMatch(listed -> listed == queue));
+		}
+	}
+
+	/**
+	 * Decides whether a worker that a limited pool wants may start, and remembers
+	 * it if so. See {@link #limitAWorkerThePoolWants} for the rules.
+	 *
+	 * @param worker               the new worker
+	 * @param pool                 the pool that starts it
+	 * @param allowedThreadClasses the current thread allowances
+	 * @param allowedThreadNumbers how many are left of each
+	 * @return whether it may start
+	 */
+	private static boolean mayStartForItsPool(@Nonnull ForkJoinWorkerThread worker, @Nonnull Object pool,
+			@Nullable String[] allowedThreadClasses, @Nullable int[] allowedThreadNumbers) {
 		String workerClass = variableToClassname(worker);
 		Thread ending = replaceableWorkerOf(pool);
 		if (takesAFreePlace(worker, ending, allowedThreadClasses)) {
-			return;
+			return true;
 		}
 		boolean isItsOwn = poolOf(worker) == pool;
 		if (isItsOwn && ending != null && workerClass.equals(variableToClassname(ending))) {
 			rememberKnownWorker(pool, worker);
 			rememberReplacement(pool, ending);
-			return;
+			return true;
 		}
 		if (checkIfThreadIsForbidden(new ThreadTarget(workerClass), allowedThreadClasses, allowedThreadNumbers, true)) {
 			if (isItsOwn && startsAsTheOnlyOne(pool, worker, ending)) {
 				rememberReplacement(pool, ending);
-				return;
+				return true;
 			}
-			throw WORKER_WITHHELD;
+			return false;
 		}
 		rememberCountedWorker(worker, allowedThreadClasses);
+		return true;
 	}
 
 	/**
