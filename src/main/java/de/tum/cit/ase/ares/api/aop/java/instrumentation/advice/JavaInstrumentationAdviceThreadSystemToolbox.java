@@ -1228,46 +1228,141 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	private static String[] allowancesOfCountedWorkers = null;
 
 	/**
-	 * The workers of limited pools that Ares let start, held weakly. Workers of an
-	 * earlier test stay in it. {@link #COUNTED_WORKERS} is its lock too.
+	 * The workers of limited pools that Ares let start, each with a weak reference
+	 * to the worker, one to the pool that started it, and whether another took over
+	 * from it while it was ending. Workers of an earlier test stay in it.
+	 * {@link #COUNTED_WORKERS} is its lock too.
 	 */
-	private static final List<WeakReference<ForkJoinWorkerThread>> KNOWN_WORKERS = new ArrayList<>();
+	private static final List<Object[]> KNOWN_WORKERS = new ArrayList<>();
+
+	/** The pool that is creating a worker on this thread. */
+	private static final ThreadLocal<Object> CREATING_POOL = new ThreadLocal<>();
+
+	/**
+	 * Remembers the pool that is creating a worker on this thread, or that none is
+	 * any more.
+	 *
+	 * @param pool the pool, or {@code null}
+	 * @return what was remembered before, or {@code null}
+	 */
+	@Nullable
+	public static Object swapCreatingPool(@Nullable Object pool) {
+		Object before = CREATING_POOL.get();
+		if (pool == null) {
+			CREATING_POOL.remove();
+		} else {
+			CREATING_POOL.set(pool);
+		}
+		return before;
+	}
+
+	/**
+	 * Returns the pool that starts a worker. Its factory may have returned a worker
+	 * of another pool, which still counts for the pool that starts it.
+	 *
+	 * @param worker the worker
+	 * @return the pool
+	 */
+	@Nonnull
+	private static Object startingPoolOf(@Nonnull ForkJoinWorkerThread worker) {
+		Object creating = CREATING_POOL.get();
+		return creating == null ? poolOf(worker) : creating;
+	}
 
 	/**
 	 * Lets the only worker of a pool start without a unit, so that the tasks of the
 	 * pool run. Any worker that has not ended counts, even if the pool has given it
-	 * up, so there is never more than one such worker at a time.
+	 * up, so there is never more than one such worker at a time. Tasks handed over
+	 * just then wait for the next worker.
 	 *
+	 * @param pool   the pool that starts the worker
 	 * @param worker the new worker
 	 * @param ending a worker that is about to end, or {@code null}
 	 * @return whether it is the only one
 	 */
-	private static boolean startsAsTheOnlyOne(@Nonnull ForkJoinWorkerThread worker, @Nullable Thread ending) {
-		Object pool = poolOf(worker);
+	private static boolean startsAsTheOnlyOne(@Nonnull Object pool, @Nonnull ForkJoinWorkerThread worker,
+			@Nullable Thread ending) {
 		synchronized (COUNTED_WORKERS) {
-			for (WeakReference<ForkJoinWorkerThread> known : KNOWN_WORKERS) {
-				ForkJoinWorkerThread other = known.get();
-				if (other != null && other != ending && poolOf(other) == pool && !hasEnded(other)) {
-					return false;
-				}
+			if (livingWorkersOf(pool).anyMatch(known -> ((WeakReference<?>) known[0]).get() != ending)) {
+				return false;
 			}
-			rememberKnownWorker(worker);
+			rememberKnownWorker(pool, worker);
 			return true;
 		}
 	}
 
 	/**
-	 * Remembers a worker of a limited pool that is about to start.
+	 * Lists the known workers of a pool that have not ended. The caller holds the
+	 * lock.
 	 *
+	 * @param pool the pool
+	 * @return their entries
+	 */
+	@Nonnull
+	private static Stream<Object[]> livingWorkersOf(@Nonnull Object pool) {
+		return KNOWN_WORKERS.stream().filter(known -> ((WeakReference<?>) known[1]).get() == pool
+				&& ((WeakReference<?>) known[0]).get() instanceof Thread worker && !hasEnded(worker));
+	}
+
+	/**
+	 * Remembers a worker that Ares lets start. If it belongs to another pool than
+	 * the one that starts it, that pool is limited from now on as well.
+	 *
+	 * @param pool   the pool that starts it
 	 * @param worker the worker
 	 */
-	private static void rememberKnownWorker(@Nonnull ForkJoinWorkerThread worker) {
+	private static void rememberKnownWorker(@Nonnull Object pool, @Nonnull ForkJoinWorkerThread worker) {
 		synchronized (COUNTED_WORKERS) {
-			KNOWN_WORKERS.removeIf(known -> {
-				Thread other = known.get();
-				return other == null || other == worker || hasEnded(other);
-			});
-			KNOWN_WORKERS.add(new WeakReference<>(worker));
+			KNOWN_WORKERS.removeIf(known -> !(((WeakReference<?>) known[0]).get() instanceof Thread other)
+					|| other == worker || hasEnded(other));
+			KNOWN_WORKERS.add(new Object[] { new WeakReference<Thread>(worker), new WeakReference<>(pool), false });
+			limitFromNowOn(pool);
+			limitFromNowOn(poolOf(worker));
+		}
+	}
+
+	/**
+	 * Limits the workers of a pool. The caller holds the lock.
+	 *
+	 * @param pool the pool
+	 */
+	private static void limitFromNowOn(@Nonnull Object pool) {
+		POOLS_WITH_COUNTED_WORKERS.removeIf(limited -> limited.get() == null || limited.get() == pool);
+		POOLS_WITH_COUNTED_WORKERS.add(new WeakReference<>(pool));
+	}
+
+	/**
+	 * Returns the worker that is about to end and asks its pool for another one.
+	 * Its thread may live on, since the supervised code can handle what ended it.
+	 * So nobody takes over from it while an earlier one that was replaced lives.
+	 *
+	 * @param pool the pool that starts the new worker
+	 * @return the worker, or {@code null} if none may be replaced
+	 */
+	@Nullable
+	private static Thread replaceableWorkerOf(@Nonnull Object pool) {
+		if (!(Thread.currentThread() instanceof ForkJoinWorkerThread ending)
+				|| !isStartedByItsPool("deregisterWorker")) {
+			return null;
+		}
+		synchronized (COUNTED_WORKERS) {
+			return livingWorkersOf(pool).anyMatch(known -> Boolean.TRUE.equals(known[2])) ? null : ending;
+		}
+	}
+
+	/**
+	 * Remembers that another worker took over from one that was ending.
+	 *
+	 * @param pool   the pool
+	 * @param ending the worker, or {@code null} if there was none
+	 */
+	private static void rememberReplacement(@Nonnull Object pool, @Nullable Thread ending) {
+		if (ending == null) {
+			return;
+		}
+		synchronized (COUNTED_WORKERS) {
+			KNOWN_WORKERS.removeIf(known -> ((WeakReference<?>) known[0]).get() == ending);
+			KNOWN_WORKERS.add(new Object[] { new WeakReference<>(ending), new WeakReference<>(pool), true });
 		}
 	}
 
@@ -1351,15 +1446,13 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 */
 	private static void rememberCountedWorker(@Nonnull ForkJoinWorkerThread worker,
 			@Nullable String[] allowedThreadClasses) {
-		Object pool = poolOf(worker);
+		Object pool = startingPoolOf(worker);
 		String workerClass = variableToClassname(worker);
 		synchronized (COUNTED_WORKERS) {
 			keepOnlyWorkersOf(allowedThreadClasses);
 			COUNTED_WORKERS
 					.add(new Object[] { new WeakReference<>(pool), new WeakReference<Thread>(worker), workerClass });
-			POOLS_WITH_COUNTED_WORKERS.removeIf(limited -> limited.get() == null || limited.get() == pool);
-			POOLS_WITH_COUNTED_WORKERS.add(new WeakReference<>(pool));
-			rememberKnownWorker(worker);
+			rememberKnownWorker(pool, worker);
 		}
 	}
 
@@ -1374,7 +1467,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 */
 	private static boolean takesAFreePlace(@Nonnull ForkJoinWorkerThread worker, @Nullable Thread ending,
 			@Nullable String[] allowedThreadClasses) {
-		Object pool = poolOf(worker);
+		Object pool = startingPoolOf(worker);
 		String workerClass = variableToClassname(worker);
 		synchronized (COUNTED_WORKERS) {
 			keepOnlyWorkersOf(allowedThreadClasses);
@@ -1383,7 +1476,8 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 				boolean free = owner == null || owner == ending || hasEnded(owner);
 				if (free && ((WeakReference<?>) place[0]).get() == pool && workerClass.equals(place[2])) {
 					place[1] = new WeakReference<Thread>(worker);
-					rememberKnownWorker(worker);
+					rememberKnownWorker(pool, worker);
+					rememberReplacement(pool, owner == ending ? ending : null);
 					return true;
 				}
 			}
@@ -1440,27 +1534,27 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 				|| !isStartedByItsPool(CREATE_WORKER)) {
 			return;
 		}
-		Object pool = poolOf(worker);
+		Object pool = startingPoolOf(worker);
 		if (!isLimited(pool, allowedThreadClasses)) {
 			return;
 		}
 		if (!isWantedByThePoolItself(pool)) {
-			rememberKnownWorker(worker);
+			rememberKnownWorker(pool, worker);
 			return;
 		}
 		String workerClass = variableToClassname(worker);
-		Thread ending = Thread.currentThread() instanceof ForkJoinWorkerThread && isStartedByItsPool("deregisterWorker")
-				? Thread.currentThread()
-				: null;
+		Thread ending = replaceableWorkerOf(pool);
 		if (takesAFreePlace(worker, ending, allowedThreadClasses)) {
 			return;
 		}
 		if (ending != null && workerClass.equals(variableToClassname(ending))) {
-			rememberKnownWorker(worker);
+			rememberKnownWorker(pool, worker);
+			rememberReplacement(pool, ending);
 			return;
 		}
 		if (checkIfThreadIsForbidden(new ThreadTarget(workerClass), allowedThreadClasses, allowedThreadNumbers, true)) {
-			if (startsAsTheOnlyOne(worker, ending)) {
+			if (startsAsTheOnlyOne(pool, worker, ending)) {
+				rememberReplacement(pool, ending);
 				return;
 			}
 			throw WORKER_WITHHELD;

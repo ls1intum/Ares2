@@ -112,6 +112,42 @@ class ThreadWorkerLimitTest {
 	}
 
 	/**
+	 * Workers of another pool count for the pool that starts them.
+	 *
+	 * @throws Exception if the wait is interrupted
+	 */
+	private static void foreign() throws Exception {
+		ForkJoinPool other = WorkersMain.pool(1);
+		ForkJoinPool pool = WorkersMain.poolOfForeignWorkers(other);
+		try {
+			assertEquals(2, WorkersMain.waitInTurn(pool, 12, () -> livingWorkersOf(pool) + livingWorkersOf(other)));
+		} finally {
+			pool.shutdownNow();
+			other.shutdownNow();
+		}
+	}
+
+	/**
+	 * A worker that failed and lives on is replaced once, not again and again.
+	 *
+	 * @throws Exception if the wait is interrupted
+	 */
+	private static void failing() throws Exception {
+		CompletableFuture<Void> end = new CompletableFuture<>();
+		ForkJoinPool pool = WorkersMain.poolOfFailingWorkers(end);
+		try {
+			WorkersMain.handOver(pool);
+			Thread.sleep(1000);
+			int workers = (int) Thread.getAllStackTraces().keySet().stream()
+					.filter(WorkersMain.Failing.class::isInstance).count();
+			assertTrue(workers == 1 || workers == 2, () -> workers + " workers");
+		} finally {
+			pool.shutdownNow();
+			end.complete(null);
+		}
+	}
+
+	/**
 	 * Counts the threads of a pool, not what the pool says.
 	 *
 	 * @param pool the pool
@@ -475,5 +511,49 @@ class ThreadWorkerLimitTest {
 	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
 	void lingeringMavenWalaInstrumentation() throws Exception {
 		lingering();
+	}
+
+	/**
+	 * See {@link #foreign()}.
+	 *
+	 * @throws Exception if the wait is interrupted
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void foreignMavenArchunitInstrumentation() throws Exception {
+		foreign();
+	}
+
+	/**
+	 * See {@link #failing()}.
+	 *
+	 * @throws Exception if the wait is interrupted
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void failingMavenArchunitInstrumentation() throws Exception {
+		failing();
+	}
+
+	/**
+	 * See {@link #foreign()}.
+	 *
+	 * @throws Exception if the wait is interrupted
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void foreignMavenWalaInstrumentation() throws Exception {
+		foreign();
+	}
+
+	/**
+	 * See {@link #failing()}.
+	 *
+	 * @throws Exception if the wait is interrupted
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void failingMavenWalaInstrumentation() throws Exception {
+		failing();
 	}
 }

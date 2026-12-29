@@ -1,12 +1,16 @@
 package de.tum.cit.ase.ares.integration.aop.allowed.subject.threadSystem.countedOperations;
 
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.RecursiveAction;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.IntSupplier;
+import java.util.stream.Stream;
 
 /**
  * Supervised code whose fork-join pool starts further workers on its own.
@@ -131,7 +135,48 @@ public final class WorkersMain {
 		@Override
 		public void run() {
 			super.run();
-			end.join();
+			parkUntil(end);
+		}
+	}
+
+	/** A worker that fails before it works. */
+	public static final class Failing extends ForkJoinWorkerThread {
+
+		/**
+		 * Creates the worker.
+		 *
+		 * @param pool its pool
+		 */
+		Failing(ForkJoinPool pool) {
+			super(pool);
+		}
+
+		/** Fails. */
+		@Override
+		protected void onStart() {
+			throw new IllegalStateException("fails on purpose");
+		}
+	}
+
+	/** Leaves one task after the other, each waiting for a gate of its own. */
+	private static final class Gates extends RecursiveAction {
+
+		/** The gates. */
+		private final transient List<CompletableFuture<Void>> gates;
+
+		/**
+		 * Creates the task.
+		 *
+		 * @param gates the gates
+		 */
+		Gates(List<CompletableFuture<Void>> gates) {
+			this.gates = gates;
+		}
+
+		/** Leaves the tasks. */
+		@Override
+		protected void compute() {
+			gates.forEach(gate -> ForkJoinTask.adapt((Runnable) gate::join).fork());
 		}
 	}
 
@@ -284,6 +329,73 @@ public final class WorkersMain {
 	public static ForkJoinPool poolThatKeeps(int kept) {
 		return new ForkJoinPool(1, ForkJoinPool.defaultForkJoinWorkerThreadFactory, null, false, kept, 256, 1, null, 60,
 				TimeUnit.SECONDS);
+	}
+
+	/**
+	 * Returns a pool whose factory gives it workers of another pool, apart from the
+	 * first one.
+	 *
+	 * @param other the other pool
+	 * @return a new pool
+	 */
+	public static ForkJoinPool poolOfForeignWorkers(ForkJoinPool other) {
+		AtomicBoolean first = new AtomicBoolean(true);
+		return new ForkJoinPool(1,
+				pool -> ForkJoinPool.defaultForkJoinWorkerThreadFactory
+						.newThread(first.getAndSet(false) ? pool : other),
+				null, false, 1, 256, 100, null, 60, TimeUnit.SECONDS);
+	}
+
+	/**
+	 * Returns a pool whose workers fail at once, then live on in the handler.
+	 *
+	 * @param end what they wait for
+	 * @return a new pool
+	 */
+	public static ForkJoinPool poolOfFailingWorkers(CompletableFuture<?> end) {
+		return new ForkJoinPool(1, Failing::new, (thread, failure) -> parkUntil(end), false);
+	}
+
+	/**
+	 * Waits without helping the pool with its tasks, as {@code join} would.
+	 *
+	 * @param end what it waits for
+	 */
+	private static void parkUntil(CompletableFuture<?> end) {
+		while (!end.isDone()) {
+			LockSupport.parkNanos(1_000_000);
+		}
+	}
+
+	/**
+	 * Hands a pool a task without waiting for it.
+	 *
+	 * @param pool the pool
+	 */
+	public static void handOver(ForkJoinPool pool) {
+		pool.execute(new Busy(CompletableFuture.completedFuture(null)));
+	}
+
+	/**
+	 * Lets a worker wait for one gate after the other and opens them in turn, so
+	 * that the pool wants another worker each time.
+	 *
+	 * @param pool    the pool
+	 * @param waits   how many gates
+	 * @param counter counts the workers
+	 * @return the number of workers before the last gate opens
+	 * @throws Exception if the wait is interrupted
+	 */
+	public static int waitInTurn(ForkJoinPool pool, int waits, IntSupplier counter) throws Exception {
+		List<CompletableFuture<Void>> gates = Stream.generate(CompletableFuture<Void>::new).limit(waits).toList();
+		pool.invoke(new Gates(gates));
+		for (int i = waits - 1; i > 0; i--) {
+			Thread.sleep(50);
+			gates.get(i).complete(null);
+		}
+		int workers = counter.getAsInt();
+		gates.get(0).complete(null);
+		return workers;
 	}
 
 	/**
