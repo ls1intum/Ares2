@@ -68,9 +68,11 @@ public final class IgnoreValues {
 	@Nonnull
 	private static String localize(@Nonnull String key, @Nullable Object... args) {
 		try {
+			@Nullable
+			ClassLoader own = IgnoreValues.class.getClassLoader();
 			@Nonnull
 			Class<?> messagesClass = Class.forName("de.tum.cit.ase.ares.api.localization.Messages", true,
-					Thread.currentThread().getContextClassLoader());
+					own != null ? own : ClassLoader.getSystemClassLoader());
 			@Nonnull
 			Method localized = messagesClass.getDeclaredMethod("localized", String.class, Object[].class);
 			@Nullable
