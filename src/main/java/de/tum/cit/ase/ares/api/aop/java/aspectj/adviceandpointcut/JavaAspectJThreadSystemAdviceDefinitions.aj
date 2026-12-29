@@ -32,6 +32,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ForkJoinTask;
+import java.util.concurrent.SubmissionPublisher;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -40,8 +41,10 @@ import javax.annotation.Nullable;
 import javax.annotation.Nonnull;
 
 import org.aspectj.lang.JoinPoint;
+import org.aspectj.lang.Signature;
 import org.aspectj.lang.reflect.CodeSignature;
 import org.aspectj.lang.reflect.ConstructorSignature;
+import org.aspectj.lang.reflect.MethodSignature;
 //</editor-fold>
 
 @SuppressWarnings("AopLanguageInspection")
@@ -518,7 +521,8 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	 * only a plain list is searched, so a set such as the result value of
 	 * {@code submit} stays a plain value.
 	 */
-	private static final Set<String> TASK_COLLECTION_OPERATIONS = Set.of("invokeAll", "invokeAny");
+	private static final Set<String> TASK_COLLECTION_OPERATIONS = Set.of("invokeAll", "invokeAny",
+			"invokeAllUninterruptibly");
 
 	/**
 	 * The class whose methods make a stream from a {@code Spliterator}. With their
@@ -836,6 +840,43 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		default:
 			return null;
 		}
+	}
+
+	/**
+	 * Tells whether a call publishes an item: it names {@code SubmissionPublisher}
+	 * itself, or one of its methods on a class below it. An override with narrower
+	 * types is not such a method, but what it publishes through {@code super} is.
+	 *
+	 * @param called the called method
+	 * @return whether it publishes an item
+	 */
+	private static boolean isPublication(@Nonnull Signature called) {
+		if (!(called instanceof MethodSignature method)
+				|| !SubmissionPublisher.class.isAssignableFrom(called.getDeclaringType())) {
+			return false;
+		}
+		return called.getDeclaringType() == SubmissionPublisher.class || Arrays
+				.stream(SubmissionPublisher.class.getMethods())
+				.anyMatch(published -> published.getName().equals(method.getName())
+						&& Arrays.equals(published.getParameterTypes(), method.getParameterTypes()));
+	}
+
+	/**
+	 * Tells whether a call names a {@code submit} or {@code offer} the supervised
+	 * code wrote in a publisher class. Neither the publisher nor its fields are work
+	 * such a call starts; what its body publishes is checked there. A publisher that
+	 * is an executor or a completion service as well can start its argument, so it
+	 * does not count here.
+	 *
+	 * @param called the called method
+	 * @return whether it is such a method
+	 */
+	private static boolean isOwnPublisherMethod(@Nonnull Signature called) {
+		Class<?> type = called.getDeclaringType();
+		return ("submit".equals(called.getName()) || "offer".equals(called.getName()))
+				&& SubmissionPublisher.class.isAssignableFrom(type) && !isPublication(called)
+				&& !java.util.concurrent.Executor.class.isAssignableFrom(type)
+				&& !java.util.concurrent.CompletionService.class.isAssignableFrom(type);
 	}
 
 	/**
@@ -1190,11 +1231,37 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	 */
 	private static final String COMPLETABLE_FUTURE_STEP_PREFIX = "java.util.concurrent.CompletableFuture$";
 
+	/** How the JDK names the tasks {@code ForkJoinTask.adapt} wraps others in. */
+	private static final String ADAPTED_TASK_PREFIX = "java.util.concurrent.ForkJoinTask$Adapted";
+
+	/** The fields in which such a task keeps the one it wraps. */
+	private static final Set<String> ADAPTED_TASK_FIELDS = Set.of("runnable", "callable");
+
+	/**
+	 * Reads the task inside one that {@code ForkJoinTask.adapt} or
+	 * {@code adaptInterruptible} made.
+	 *
+	 * @param adapted the wrapping task
+	 * @return the task it runs
+	 * @throws SecurityException if it cannot be read
+	 */
+	@Nonnull
+	private static Object adaptedTask(@Nonnull Object adapted) {
+		for (Field field : adapted.getClass().getDeclaredFields()) {
+			Object task = ADAPTED_TASK_FIELDS.contains(field.getName()) ? readField(field, adapted) : null;
+			if (task != null) {
+				return task;
+			}
+		}
+		throw new SecurityException(localize("security.advice.thread.task.reflection.error", adapted.getClass()));
+	}
+
 	/**
 	 * Returns the class a task counts by: its own, or, for one of the JDK's
 	 * {@code CompletableFuture} steps, the class of the function the step runs, so
 	 * the policy names the class the supervised code wrote. A step without such a
-	 * function counts by its own class.
+	 * function counts by its own class. An adapted fork-join task counts by the
+	 * task it wraps.
 	 *
 	 * @param task the task
 	 * @return the class to look up in the policy
@@ -1202,6 +1269,9 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	@Nonnull
 	private static Class<?> countedTaskClass(@Nonnull Object task) {
 		String className = task.getClass().getName();
+		if (className.startsWith(ADAPTED_TASK_PREFIX) && task.getClass().getClassLoader() == null) {
+			return countedTaskClass(adaptedTask(task));
+		}
 		Object function = className.startsWith(COMPLETABLE_FUTURE_STEP_PREFIX)
 				? unwrapExact(task, className, "fn")
 				: null;
@@ -1860,6 +1930,86 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		return true;
 	}
 
+	/** The methods that run a fork-join task at once, without handing it over. */
+	private static final Set<String> RUNNING_AT_ONCE = Set.of("invoke", "quietlyInvoke");
+
+	/**
+	 * Tells whether a call hands tasks to a fork-join pool from outside of a task
+	 * that counted already. Such a task may split without counting its parts. A
+	 * static method of the supervised code that only shares the name hands over
+	 * nothing.
+	 *
+	 * @param thisJoinPoint the call
+	 * @return whether its tasks count
+	 */
+	private static boolean forksFromOutside(@Nonnull JoinPoint thisJoinPoint) {
+		Method called = ((MethodSignature) thisJoinPoint.getSignature()).getMethod();
+		return (called == null || called.getDeclaringClass() == ForkJoinTask.class) && !isInsideHandedOverTask();
+	}
+
+	/**
+	 * Tells whether the current code runs inside a fork-join task that was handed
+	 * over. The stack decides, not the thread: a thread that waits for a task helps
+	 * to run it, and JUnit may run a whole test on a thread of a pool. A task run
+	 * with {@code invoke} was not handed over.
+	 *
+	 * @return whether it does
+	 */
+	private static boolean isInsideHandedOverTask() {
+		return StackWalker.getInstance().walk(frames -> {
+			boolean runByTheFrameBefore = false;
+			for (Iterator<StackWalker.StackFrame> rest = frames.iterator(); rest.hasNext();) {
+				StackWalker.StackFrame frame = rest.next();
+				boolean ofATask = ForkJoinTask.class.getName().equals(frame.getClassName());
+				if (runByTheFrameBefore && !(ofATask && RUNNING_AT_ONCE.contains(frame.getMethodName()))) {
+					return true;
+				}
+				if (frame.getClassName().startsWith("org.junit.")) {
+					return false;
+				}
+				runByTheFrameBefore = ofATask && "doExec".equals(frame.getMethodName());
+			}
+			return false;
+		});
+	}
+
+	/**
+	 * Checks tasks handed to a fork-join pool that the call does not name. Each
+	 * counts by its class, while what it keeps in its fields does not count.
+	 *
+	 * @param thisJoinPoint the call
+	 * @param tasks         the tasks, or one array or collection of them
+	 */
+	private void checkForkedTasks(@Nonnull JoinPoint thisJoinPoint, @Nonnull Object... tasks) {
+		if (!forksFromOutside(thisJoinPoint) || !enterAdvice()) {
+			return;
+		}
+		try {
+			checkThreadSystemInteractionImpl("create", thisJoinPoint, true, tasks, false, null);
+		} finally {
+			exitAdvice();
+		}
+	}
+
+	/**
+	 * Checks an array or a collection of tasks handed to a fork-join pool that the
+	 * call does not name, on a copy the JDK is to run.
+	 *
+	 * @param thisJoinPoint the call
+	 * @param tasks         the array or collection
+	 * @return the copy, or {@code tasks} where they need no check
+	 */
+	@Nullable
+	public Object checkForkedBatch(@Nonnull JoinPoint thisJoinPoint, @Nullable Object tasks) {
+		if (tasks == null || !forksFromOutside(thisJoinPoint)) {
+			return tasks;
+		}
+		Object copy = tasks instanceof ForkJoinTask<?>[] array ? array.clone()
+				: snapshotTaskCollections(new Object[] { tasks })[0];
+		checkForkedTasks(thisJoinPoint, copy);
+		return copy;
+	}
+
 	/**
 	 * Closes the newest task scope of this thread, when its pool call returns or
 	 * throws.
@@ -1978,14 +2128,14 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		}
 		boolean throughSuper = JavaAspectJRewrittenClasses.SUPER_CALL.equals(joinPoint.getKind())
 				|| joinPoint.getKind().startsWith(JavaAspectJRewrittenClasses.OVERRIDDEN_CALL);
-		if (!JavaAspectJRewrittenClasses.hasCheckedOverride(
+		String override = JavaAspectJRewrittenClasses.checkedOverride(
 				throughSuper ? joinPoint.getSignature().getDeclaringType() : instance.getClass(),
-				calledMethod(joinPoint))) {
+				calledMethod(joinPoint));
+		if (override == null) {
 			return;
 		}
 		Deque<CountedOverride> overrides = COUNTED_OVERRIDES.get();
-		overrides.push(new CountedOverride(instance, calledMethod(joinPoint), policy, List.copyOf(COUNTED_NOW.get()),
-				tasks));
+		overrides.push(new CountedOverride(instance, override, policy, List.copyOf(COUNTED_NOW.get()), tasks));
 		if (overrides.size() > COUNTED_OVERRIDES_KEPT) {
 			overrides.removeLast();
 		}
@@ -2075,11 +2225,15 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		// an Ares-Code SecurityException that would abort otherwise legal student code.
 		// The security check still runs over the parameters and the accessible fields.
 		// Mirrors the instrumentation backend and the network AspectJ advice.
+		// A call that publishes an item reads the fields of the JDK's publisher, whose
+		// thread can pay for it, whichever class the supervised code wrote below it.
+		boolean publication = isPublication(thisJoinPoint.getSignature());
+		boolean publisherMethod = publication || isOwnPublisherMethod(thisJoinPoint.getSignature());
 		@Nonnull
 		Object[] attributes = new Object[0];
 		if (instance != null) {
 			@Nonnull
-			Field[] fields = instance.getClass().getDeclaredFields();
+			Field[] fields = (publication ? SubmissionPublisher.class : instance.getClass()).getDeclaredFields();
 			attributes = new Object[fields.length];
 			for (int i = 0; i < fields.length; i++) {
 				if (java.lang.reflect.Modifier.isStatic(fields[i].getModifiers())) {
@@ -2132,7 +2286,8 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 				: null;
 		boolean concurrentMapOperation = isConcurrentMapOperation(methodName, instance);
 		String implicitToken = concurrentMapOperation ? IMPLICIT_THREAD_OPERATION_PREFIX + "parallel>"
-				: implicitThreadOperationToken(declaringTypeName, methodName);
+				: implicitThreadOperationToken(
+						publication ? SubmissionPublisher.class.getName() : declaringTypeName, methodName);
 		boolean completionStep = isCompletionStep(methodName, instance);
 		boolean parallelOperation = ARRAYS_CLASS.equals(declaringTypeName)
 				|| implicitToken != null && implicitToken.startsWith(IMPLICIT_THREAD_OPERATION_PREFIX + "parallel");
@@ -2155,12 +2310,18 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		threadClassNames.addAll(taskOccurrences);
 		if (recordedThreadClass != null) {
 			threadClassNames.add(recordedThreadClass);
-		} else if (!parallelOperation && !completionStep) {
+		} else if (!parallelOperation && !completionStep && !publisherMethod) {
 			collectThreadClassNames(instance, threadClassNames);
+		}
+		// Before the publisher's thread is asked whether it can still pay. The numbers
+		// read above do not contain what is given back.
+		if (thisJoinPoint.getKind().startsWith(JavaAspectJRewrittenClasses.OVERRIDDEN_CALL)) {
+			giveBackCountOfOverride(instance, thisJoinPoint, allowedThreadClasses);
+			allowedThreadNumbers = getValueFromSettings("threadNumberAllowedToBeCreated");
 		}
 		String fallbackToken = null;
 		if (attributes != null && !parallelOperation && !completionStep
-				&& !fieldsNameNoStartedThread(instance, implicitToken)) {
+				&& !publisherMethod && !fieldsNameNoStartedThread(instance, implicitToken)) {
 			for (Object attribute : attributes) {
 				collectThreadClassNames(attribute, threadClassNames);
 			}
@@ -2186,9 +2347,6 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 			if (implicitToken != null && isImmediateCallerWithinRestrictedPackage(restrictedPackage)) {
 				threadClassNames.add(implicitToken);
 			}
-		}
-		if (thisJoinPoint.getKind().startsWith(JavaAspectJRewrittenClasses.OVERRIDDEN_CALL)) {
-			giveBackCountOfOverride(instance, thisJoinPoint, allowedThreadClasses);
 		}
 		COUNTED_NOW.get().clear();
 		for (String threadClassName : withEachTaskOccurrence(threadClassNames, taskOccurrences)) {
@@ -2257,6 +2415,20 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 		} finally {
 			closeTaskScope();
 		}
+	}
+
+	before(): de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemPointcutDefinitions.forkingCalls() {
+		if (thisJoinPoint.getTarget() == null) {
+			checkForkedTasks(thisJoinPoint, new Object[] { thisJoinPoint.getArgs() });
+		} else {
+			checkForkedTasks(thisJoinPoint, thisJoinPoint.getTarget());
+		}
+	}
+
+	Object around(Object tasks): de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJThreadSystemPointcutDefinitions.forkingBatchCalls() && args(tasks) {
+		Object handedOver = checkForkedBatch(thisJoinPoint, tasks);
+		Object returned = proceed(handedOver);
+		return returned == handedOver ? tasks : returned;
 	}
 
 	after() returning(Object returned):

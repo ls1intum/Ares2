@@ -249,6 +249,22 @@ jobs:
       - name: Architecture unit tests
         run: mvn test -Punit-architecture-tests,coverage,use-compiled-classes -f pom.xml
 
+      # Exercises may run on Java 17, whose pools and tasks differ from those of Java 25. The
+      # classes compiled above are tested on it, without a cache of its own to restore.
+      - name: Set up JDK 17 for the thread tests
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '17.0.21+100000002'
+          distribution: 'temurin'
+
+      # The reports get a suffix of their own, so they do not replace those of the steps above.
+      - name: Thread tests on JDK 17
+        run: >-
+          mvn test -f pom.xml -Puse-compiled-classes
+          -Dtest='ThreadForkingAndPublishingTest,JavaAspectJCheckedCallsTest'
+          -DfailIfNoTests=true
+          -Dsurefire.reportNameSuffix=jdk17
+
       # Both steps append into the same execution-data file. Uploaded even when a test
       # step failed, so the aggregate still reflects everything that did run.
       - name: Upload coverage execution data

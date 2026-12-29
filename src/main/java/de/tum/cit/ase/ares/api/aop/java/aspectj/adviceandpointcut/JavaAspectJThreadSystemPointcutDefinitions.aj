@@ -85,6 +85,10 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
             call(* java.util.concurrent.Executors$DelegatedExecutorService+.invokeAny(..)) ||
             call(* java.util.concurrent.Executors$DefaultThreadFactory+.newThread(..)) ||
             call(* java.util.concurrent.CompletionService+.submit(..)) ||
+            call(* java.util.concurrent.ForkJoinPool+.lazySubmit(..)) ||
+            call(* java.util.concurrent.ForkJoinPool+.externalSubmit(..)) ||
+            call(* java.util.concurrent.ForkJoinPool+.submitWithTimeout(..)) ||
+            call(* java.util.concurrent.ForkJoinPool+.invokeAllUninterruptibly(..)) ||
             call(* java.lang.Thread+.startVirtualThread(..)) ||
             call(* java.lang.Thread$Builder+.start(..)) ||
             call(* java.lang.Thread$Builder$OfPlatform+.start(..)) ||
@@ -103,7 +107,20 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
     // The pool calls that hand over a batch of tasks: checked on a copy, which the pool then runs.
     pointcut taskBatchCalls(): (
             call(* java.util.concurrent.ExecutorService+.invokeAll(java.util.Collection, ..)) ||
-            call(* java.util.concurrent.ExecutorService+.invokeAny(java.util.Collection, ..))
+            call(* java.util.concurrent.ExecutorService+.invokeAny(java.util.Collection, ..)) ||
+            call(* java.util.concurrent.ForkJoinPool+.invokeAllUninterruptibly(java.util.Collection, ..))
+            ) && !within(de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationThreadSystemCallSite);
+
+    // A task handed to a fork-join pool without naming the pool: the pool of the calling thread or the common one.
+    pointcut forkingCalls(): (
+            call(* java.util.concurrent.ForkJoinTask+.fork()) ||
+            call(* java.util.concurrent.ForkJoinTask+.invokeAll(java.util.concurrent.ForkJoinTask, java.util.concurrent.ForkJoinTask))
+            ) && !within(de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationThreadSystemCallSite);
+
+    // The same for an array or a collection of tasks: checked on a copy, which the JDK then runs.
+    pointcut forkingBatchCalls(): (
+            call(* java.util.concurrent.ForkJoinTask+.invokeAll(java.util.concurrent.ForkJoinTask...)) ||
+            call(* java.util.concurrent.ForkJoinTask+.invokeAll(java.util.Collection))
             ) && !within(de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationThreadSystemCallSite);
 
     // The pool calls that hand over one task: the task stays validated for the call.
@@ -113,7 +130,10 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
             call(* java.util.concurrent.ScheduledExecutorService+.schedule(..)) ||
             call(* java.util.concurrent.ScheduledExecutorService+.scheduleAtFixedRate(..)) ||
             call(* java.util.concurrent.ScheduledExecutorService+.scheduleWithFixedDelay(..)) ||
-            call(* java.util.concurrent.CompletionService+.submit(..))
+            call(* java.util.concurrent.CompletionService+.submit(..)) ||
+            call(* java.util.concurrent.ForkJoinPool+.lazySubmit(..)) ||
+            call(* java.util.concurrent.ForkJoinPool+.externalSubmit(..)) ||
+            call(* java.util.concurrent.ForkJoinPool+.submitWithTimeout(..))
             ) && !within(de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationThreadSystemCallSite);
 
     // A pool of the supervised code that wraps the tasks it is given itself.
