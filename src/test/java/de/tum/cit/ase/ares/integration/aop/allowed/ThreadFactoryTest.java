@@ -137,10 +137,20 @@ class ThreadFactoryTest {
 		assertRefused(() -> FactoriesMain.growWithWaitingTasks(true), WORKER);
 	}
 
-	/** A factory that makes no thread uses up nothing. */
+	/**
+	 * A factory that makes no thread, or one that counts by its own task, uses up
+	 * no unit for a thread without a task.
+	 */
 	private static void noThreadNoUnit() {
 		assertDoesNotThrow(() -> FactoriesMain.prestartInVain(false));
 		assertDoesNotThrow(() -> FactoriesMain.prestartInVain(true));
+		for (int i = 0; i < 4; i++) {
+			assertRefused(() -> FactoriesMain.prestartAll(new FactoriesMain.AnsweringPool()), UNLISTED);
+			assertRefused(
+					() -> FactoriesMain
+							.prestartAll(new FactoriesMain.PoolWithFactory(new FactoriesMain.Substituting())),
+					UNLISTED);
+		}
 		assertEquals(3, FactoriesMain.prestartAll(FactoriesMain.threeThreads()));
 	}
 

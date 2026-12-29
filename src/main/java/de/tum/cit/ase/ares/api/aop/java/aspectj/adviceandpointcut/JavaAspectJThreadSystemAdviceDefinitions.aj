@@ -2255,10 +2255,12 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	 */
 	static void beginStartingWorkers(@Nonnull JoinPoint call) {
 		ThreadPoolExecutor pool = (ThreadPoolExecutor) call.getTarget();
-		if (!(pool.getThreadFactory() instanceof CheckingThreadFactory)) {
-			pool.setThreadFactory((ThreadFactory) checkingFactory(pool.getThreadFactory(), pool));
+		ThreadFactory used = pool.getThreadFactory();
+		if (!(used instanceof CheckingThreadFactory)) {
+			pool.setThreadFactory((ThreadFactory) checkingFactory(used, pool));
+			used = pool.getThreadFactory();
 		}
-		if (!(pool.getThreadFactory() instanceof CheckingThreadFactory checking)) {
+		if (!(used instanceof CheckingThreadFactory checking)) {
 			throw new SecurityException(
 					localize("security.advice.thread.task.reflection.error", pool.getClass().getName()));
 		}
