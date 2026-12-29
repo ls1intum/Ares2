@@ -599,7 +599,8 @@ public final class JavaAspectJCallCheck {
 	private void opened(@Nonnull Object[] values) {
 		CREATING.remove();
 		if (values[0] instanceof HttpClient client) {
-			JavaAspectJNetworkSystemAdviceDefinitions.rememberClient(client, values.length > 1 ? values[1] : null);
+			JavaAspectJNetworkSystemAdviceDefinitions.rememberClient(client,
+					values.length > 1 ? values[1].getClass() : owner);
 		}
 		if (isEnforcing() && isAboutFiles()) {
 			JavaAspectJFileSystemAdviceDefinitions.rememberOpened(values[0], onObject);

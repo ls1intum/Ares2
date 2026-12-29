@@ -163,7 +163,27 @@ class ProxyChoiceTest {
 		Supplier<HttpClient> reference = answering::build;
 		assertAll(() -> assertUnknown(() -> ProxiesMain.send(answering.build())),
 				() -> assertUnknown(() -> ProxiesMain.send(reference.get())));
+		AnsweringClient.answer = silent;
+		Supplier<HttpClient> sameName = AnsweringClient::newHttpClient;
+		assertAll(() -> assertUnknown(() -> ProxiesMain.send(AnsweringClient.newHttpClient())),
+				() -> assertUnknown(() -> ProxiesMain.send(sameName.get())));
 		showNoSelectorWhereThereIsNone(choice);
+	}
+
+	/** A client class with a method named like the one of the JDK. */
+	private abstract static class AnsweringClient extends HttpClient {
+
+		/** The client it answers with. */
+		private static HttpClient answer;
+
+		/**
+		 * Makes no client but answers with one that exists.
+		 *
+		 * @return the client
+		 */
+		public static HttpClient newHttpClient() {
+			return answer;
+		}
 	}
 
 	/**

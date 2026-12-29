@@ -2761,15 +2761,15 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 
 	/**
 	 * Remembers a client the JDK built just now, unless its default selector is not
-	 * the one of Ares. A builder of other code may return an older client, so its
-	 * answer is not remembered.
+	 * the one of Ares. Other code may return an older client, so its answer is not
+	 * remembered.
 	 *
-	 * @param client  the client
-	 * @param builder its builder, or {@code null} for a client without one
+	 * @param client the client
+	 * @param maker  the class of its builder, or the one whose static method made it
 	 */
-	static void rememberClient(@Nonnull HttpClient client, @Nullable Object builder) {
+	static void rememberClient(@Nonnull HttpClient client, @Nonnull Class<?> maker) {
 		if (ProxySelector.getDefault() instanceof CheckingProxySelector
-				&& (builder == null || !isFromOutsideTheJdk(builder.getClass()))) {
+				&& !isFromOutsideTheJdk(maker)) {
 			WATCHED_CLIENTS.add(client);
 		}
 	}
@@ -2933,7 +2933,9 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	after() returning(HttpClient client):
 			(call(* java.net.http.HttpClient.newHttpClient(..)) || call(* java.net.http.HttpClient$Builder+.build(..)))
 					&& !within(JavaAspectJNetworkSystemAdviceDefinitions) {
-		rememberClient(client, thisJoinPoint.getTarget());
+		Object builder = thisJoinPoint.getTarget();
+		rememberClient(client,
+				builder == null ? thisJoinPointStaticPart.getSignature().getDeclaringType() : builder.getClass());
 	}
 
 	/** Shows the code the selector it chose instead of the one of Ares. */
