@@ -913,9 +913,9 @@ jobs:
           '-Dtest=${{ format(matrix.selector, matrix.method-suffixes, matrix.architecture-method-suffixes) }}'
           -Dsurefire-reuse-forks=${{ matrix.reuse-forks }}
 
-      # As in the `enforcement-integration-tests` job, in the row with the most time to spare.
+      # As in the `enforcement-integration-tests` job, in a row of the slot with the most time to spare.
       - name: Tests that name no mode
-        if: ${{ matrix.slug == 'wala-instrumentation-forbidden-file-system' }}
+        if: ${{ matrix.slug == 'wala-instrumentation-forbidden-other' }}
         run: >-
           mvn test -f pom.xml -Puse-compiled-classes
           '-Dtest=de.tum.cit.ase.ares.integration.aop.allowed.*Test,de.tum.cit.ase.ares.integration.aop.forbidden.*Test,de.tum.cit.ase.ares.integration.architecture.forbidden.*Test,!de.tum.cit.ase.ares.integration.aop.*.*Test#*MavenArchunitAspectJ+*_archunit_aspectj+*MavenArchunitInstrumentation+*_archunit_instrumentation+*MavenWalaAspectJ+*_wala_aspectj+*MavenWalaInstrumentation+*_wala_instrumentation,!de.tum.cit.ase.ares.integration.architecture.*.*Test#*MavenArchunitAspectJ+*MavenArchunitAspectJ_test+*MavenArchunitInstrumentation+*MavenArchunitInstrumentation_test+*MavenWalaAspectJ+*MavenWalaAspectJ_test+*MavenWalaInstrumentation+*MavenWalaInstrumentation_test'

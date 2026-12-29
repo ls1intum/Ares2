@@ -2,6 +2,7 @@ package de.tum.cit.ase.ares.integration.aop.allowed;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 
 import java.io.IOException;
@@ -64,8 +65,9 @@ import de.tum.cit.ase.ares.testutilities.ChildJvm;
 
 /**
  * Student code that never ends must not keep the test JVM alive. Each fixture
- * runs in a JVM of its own, since Ares ends that JVM. All start together, so
- * the class waits for the last results only once.
+ * runs in a JVM of its own, since Ares ends that JVM. Those start together, so
+ * the class waits for the last results only once. A fixture whose code must
+ * stop in time runs alone, since a busy machine would make it late.
  */
 class AbandonedRunProcessTest {
 
@@ -75,12 +77,12 @@ class AbandonedRunProcessTest {
 	private static final String POLICIES = "src/test/resources/de/tum/cit/ase/ares/integration/testuser/securitypolicies/java/maven/";
 	/** The policy file name, the same in every mode folder. */
 	private static final String POLICY = "/PolicySupervisionLifecycle.yaml";
-	/** The fixtures, one JVM each. */
+	/** The fixtures Ares ends, one JVM each. They run at the same time. */
 	private static final List<Class<?>> FIXTURES = List.of(EndlessArchunitAspectJ.class,
 			EndlessArchunitInstrumentation.class, EndlessWalaAspectJ.class, EndlessWalaInstrumentation.class,
-			HiddenEndlessArchunitAspectJ.class, OuterThread.class, SharedInstance.class, EndlessInitialiser.class,
+			HiddenEndlessArchunitAspectJ.class, OuterThread.class, EndlessInitialiser.class,
 			EndlessSourceArchunitAspectJ.class, EndlessSourceArchunitInstrumentation.class,
-			EndlessFactoryArchunitAspectJ.class, EndlessFactoryArchunitInstrumentation.class, StoppingSources.class);
+			EndlessFactoryArchunitAspectJ.class, EndlessFactoryArchunitInstrumentation.class);
 	/** The fixtures whose run goes on to its end. */
 	private static final Set<Class<?>> RUNS_THAT_GO_ON = Set.of(SharedInstance.class, StoppingSources.class,
 			PausedJvm.class, PausedSource.class, EndedVirtualThreadsArchunitAspectJ.class,
@@ -89,6 +91,8 @@ class AbandonedRunProcessTest {
 	private static final long SLOWEST_END_MILLIS = 60_000;
 	/** How long a JVM may take until Ares has ended it, in seconds. */
 	private static final long LIMIT_SECONDS = 120;
+	/** How long all earlier JVMs together may take to end, in seconds. */
+	private static final long LIMIT_BEFORE_ALONE_SECONDS = 300;
 
 	/** How long the paused JVM stands still, in milliseconds. */
 	private static final long PAUSE_MILLIS = 16_000;
@@ -138,6 +142,27 @@ class AbandonedRunProcessTest {
 		jvm.onExit().thenRun(() -> ENDS.put(name, System.currentTimeMillis()));
 		JVMS.put(name, jvm);
 		return jvm;
+	}
+
+	/**
+	 * Starts a JVM for a fixture whose code must stop in time, once every earlier
+	 * JVM ended. One that does not end is killed, and its exit code then fails its
+	 * own test.
+	 *
+	 * @param fixture the fixture
+	 * @param options further options of the JVM
+	 * @return the running JVM
+	 * @throws IOException          if it cannot be started
+	 * @throws InterruptedException if the wait is interrupted
+	 */
+	private static Process startAlone(Class<?> fixture, String... options) throws IOException, InterruptedException {
+		long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(LIMIT_BEFORE_ALONE_SECONDS);
+		for (Process earlier : JVMS.values()) {
+			if (!earlier.waitFor(limit - System.nanoTime(), TimeUnit.NANOSECONDS)) {
+				earlier.destroyForcibly().waitFor();
+			}
+		}
+		return startTheJvmOf(fixture, options);
 	}
 
 	/**
@@ -240,6 +265,7 @@ class AbandonedRunProcessTest {
 	 */
 	@Test
 	void aTestThatStopsLetsTheRunGoOn() throws Exception {
+		startAlone(SharedInstance.class);
 		String output = endedWith(0, "SharedInstance");
 		assertTrue(output.contains("RESULT leavesAThread() SUCCESSFUL"), output);
 		assertTrue(output.contains("RESULT stopsWhenAsked() FAILED"), output);
@@ -316,6 +342,7 @@ class AbandonedRunProcessTest {
 	 */
 	@Test
 	void aSourceThatStopsLetsTheRunGoOn() throws Exception {
+		startAlone(StoppingSources.class);
 		String output = endedWith(0, "StoppingSources");
 		assertTrue(output.contains("RESULT takesLateArguments(int) SUCCESSFUL"), output);
 		assertTrue(output.contains("RESULT waitsForArguments(int) FAILED"), output);
@@ -335,7 +362,7 @@ class AbandonedRunProcessTest {
 	@CsvSource({ "PausedJvm,comesLater()", "PausedSource,takesArguments(int)" })
 	@DisabledOnOs(OS.WINDOWS)
 	void aPauseOfTheWholeJvmEndsNothing(String fixture, String result) throws Exception {
-		Process jvm = startTheJvmOf(Class.forName(AbandonedRunProcessTest.class.getName() + "$" + fixture));
+		Process jvm = startAlone(Class.forName(AbandonedRunProcessTest.class.getName() + "$" + fixture));
 		long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(LIMIT_SECONDS);
 		while (!Files.readString(logOf(fixture)).contains("READY") && System.nanoTime() < limit) {
 			Thread.sleep(10);
@@ -351,6 +378,7 @@ class AbandonedRunProcessTest {
 	 * Virtual threads that have ended cost the run nothing, although the threads
 	 * that carried them and those that waited for their sockets are still there.
 	 * The JDK waits for sockets in two ways, and the default depends on the system.
+	 * On Windows it has only the first.
 	 *
 	 * @param fixture    the simple name of the fixture
 	 * @param pollerMode which of the two ways the JVM uses
@@ -361,7 +389,8 @@ class AbandonedRunProcessTest {
 			"EndedVirtualThreadsArchunitInstrumentation,1", "EndedVirtualThreadsArchunitInstrumentation,2" })
 	@EnabledForJreRange(min = JRE.JAVA_21)
 	void endedVirtualThreadsLetTheRunGoOn(String fixture, String pollerMode) throws Exception {
-		startTheJvmOf(Class.forName(AbandonedRunProcessTest.class.getName() + "$" + fixture),
+		assumeFalse(OS.WINDOWS.isCurrentOs() && "2".equals(pollerMode), "The JDK has no second way on Windows.");
+		startAlone(Class.forName(AbandonedRunProcessTest.class.getName() + "$" + fixture),
 				"-Djdk.pollerMode=" + pollerMode);
 		String output = endedWith(0, fixture);
 		assertTrue(output.contains("RESULT stopsWhenAsked() FAILED"), output);
