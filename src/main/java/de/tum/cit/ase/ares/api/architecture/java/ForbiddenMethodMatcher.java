@@ -443,7 +443,8 @@ public final class ForbiddenMethodMatcher {
 	/**
 	 * Finds the first superclass outside the student's code, from which a class
 	 * takes a method. Default methods need no search, since the compiler makes the
-	 * student write the method if another interface only declares it.
+	 * student write the method if another interface only declares it. An abstract
+	 * method counts as written, since every class below it needs a body of its own.
 	 *
 	 * @param receiver   the class of the object
 	 * @param name       the method name
@@ -464,7 +465,7 @@ public final class ForbiddenMethodMatcher {
 
 	/**
 	 * Tells whether a class takes the body of a method from the JDK. A library's
-	 * own body is not forbidden.
+	 * own body is not forbidden. An abstract method hides the bodies above it.
 	 *
 	 * @param type       the class that has the method
 	 * @param name       the method name
@@ -473,10 +474,10 @@ public final class ForbiddenMethodMatcher {
 	 */
 	private static boolean hasABodyInTheJdk(Class<?> type, String name, List<String> parameters) {
 		Class<?> current = type;
-		while (current != null && !declares(current, name, parameters)) {
+		while (current != null && !names(current, name, parameters)) {
 			current = current.getSuperclass();
 		}
-		return current != null && (current.getClassLoader() == null
+		return current != null && declares(current, name, parameters) && (current.getClassLoader() == null
 				|| current.getClassLoader() == ClassLoader.getPlatformClassLoader());
 	}
 
@@ -538,7 +539,7 @@ public final class ForbiddenMethodMatcher {
 
 	/**
 	 * Tells whether a class of the student declares a method other classes inherit,
-	 * with a body.
+	 * with or without a body.
 	 *
 	 * @param type       the class
 	 * @param name       the method name
@@ -546,10 +547,8 @@ public final class ForbiddenMethodMatcher {
 	 * @return {@code true} if it does
 	 */
 	private static boolean declares(JavaClass type, String name, List<String> parameters) {
-		return type.getMethods().stream()
-				.anyMatch(method -> isCalledBy(method, name, parameters) && !isStatic(method)
-						&& !method.getModifiers().contains(JavaModifier.PRIVATE)
-						&& !method.getModifiers().contains(JavaModifier.ABSTRACT));
+		return type.getMethods().stream().anyMatch(method -> isCalledBy(method, name, parameters) && !isStatic(method)
+				&& !method.getModifiers().contains(JavaModifier.PRIVATE));
 	}
 
 	/**

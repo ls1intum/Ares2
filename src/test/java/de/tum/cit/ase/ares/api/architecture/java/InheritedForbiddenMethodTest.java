@@ -98,6 +98,7 @@ class InheritedForbiddenMethodTest {
 			TERMINATE_JVM | interface Closer { void setDefaultCloseOperation(long o); } static class Frame extends javax.swing.JFrame implements Closer { long kept; public void setDefaultCloseOperation(long o) { kept = o; } } public static void call(Frame f) { Closer c = f; c.setDefaultCloseOperation(3L); }
 			TERMINATE_JVM | interface Closer { static void setDefaultCloseOperation(int o) { } } static class Frame extends javax.swing.JFrame implements Closer { } public static void call(Frame f) { Closer.setDefaultCloseOperation(3); }
 			TERMINATE_JVM | interface Closer { void setDefaultCloseOperation(int o); } static class Frame extends javax.swing.JFrame { } static class Door implements Closer { int kept; public void setDefaultCloseOperation(int o) { kept = o; } } public static void call(Door d, Frame f) { Closer c = d; c.setDefaultCloseOperation(3); }
+			TERMINATE_JVM | interface Closer { void setDefaultCloseOperation(int o); } static abstract class Base extends javax.swing.JFrame implements Closer { public abstract void setDefaultCloseOperation(int o); } static class Frame extends Base { int kept; public void setDefaultCloseOperation(int o) { kept = o; } } public static void call(Base f) { Closer c = f; c.setDefaultCloseOperation(3); }
 			THREAD_CREATION | interface Sized { int size(); } static class Texts extends java.util.ArrayList<String> implements Sized { } public static int call(Texts t) { Sized s = t; return s.size(); }
 			""")
 	void aCallThatCannotRunTheForbiddenMethodIsAllowed(JavaArchitectureTestCaseSupported rule, String members)
@@ -241,6 +242,29 @@ class InheritedForbiddenMethodTest {
 		assertThatThrownBy(
 				() -> new WalaRule("preferences", Set.copyOf(entry)).checkDirectAccesses(classes, Set.of(), hierarchy))
 						.isInstanceOf(AssertionError.class).hasMessageContaining("Calling.call(");
+	}
+
+	/**
+	 * A class of the student declares the method again as abstract, so no class
+	 * below it can run the body of the JDK. The call is allowed, whether the class
+	 * was imported or only WALA knows it.
+	 *
+	 * @throws IOException if the fixture cannot be written or changed
+	 */
+	@Test
+	void aMethodMadeAbstractAgainHidesTheBodyOfTheJdk() throws IOException {
+		Path classFolder = compileFixture("static abstract class Base extends java.util.prefs.AbstractPreferences { "
+				+ "Base() { super(null, \"\"); } public abstract String get(String key, String other); } "
+				+ "static abstract class Asked extends Base { } public static void call(Asked a) { a.get(\"\", \"\"); }");
+		List<String> entry = List.of("java.util.prefs.Preferences.get");
+		var hierarchy = callGraphOf(classFolder).getClassHierarchy();
+
+		assertThat(ForbiddenMethodMatcher.matchesInheritedImplementation(callOnAsked(classFolder), entry)).isFalse();
+		Files.delete(classFolder.resolve("student/inherit/Calling$Base.class"));
+		JavaClasses classes = new ClassFileImporter().importPath(classFolder);
+		assertThatCode(
+				() -> new WalaRule("preferences", Set.copyOf(entry)).checkDirectAccesses(classes, Set.of(), hierarchy))
+						.doesNotThrowAnyException();
 	}
 
 	/**

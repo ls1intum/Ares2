@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import com.ibm.wala.classLoader.BytecodeClass;
 import com.ibm.wala.classLoader.CallSiteReference;
@@ -207,24 +208,25 @@ public class WalaRule {
 				throw new SecurityException(Messages.localized(
 						"security.architecture.wala.inherited.target.hierarchy.incomplete", className, method));
 			}
-			while (current != null && !hasBodyOf(current, method)) {
+			while (current != null && inheritedMethodsOf(current, method).findAny().isEmpty()) {
 				current = current.getSuperclass();
 			}
-			return Optional.ofNullable(current).map(WalaClasses::binaryName);
+			return Optional.ofNullable(current)
+					.filter(type -> !inheritedMethodsOf(type, method).allMatch(IMethod::isAbstract))
+					.map(WalaClasses::binaryName);
 		}
 
 		/**
-		 * Tells whether a class has a method with a body that subclasses inherit.
+		 * Lists the methods of a class that subclasses inherit, with or without a body.
 		 *
 		 * @param type   the class
 		 * @param method the method name and its parameter types in parentheses
-		 * @return {@code true} if it does
+		 * @return the methods of that name and with these parameters
 		 */
-		private static boolean hasBodyOf(IClass type, String method) {
+		private static Stream<? extends IMethod> inheritedMethodsOf(IClass type, String method) {
 			String wanted = ForbiddenMethodMatcher.canonicalise(binaryName(type) + "." + method);
-			return type.getDeclaredMethods().stream()
-					.filter(declared -> !declared.isStatic() && !declared.isAbstract() && !declared.isPrivate())
-					.anyMatch(declared -> wanted.equals(ForbiddenMethodMatcher.canonicalise(declared.getSignature())));
+			return type.getDeclaredMethods().stream().filter(declared -> !declared.isStatic() && !declared.isPrivate())
+					.filter(declared -> wanted.equals(ForbiddenMethodMatcher.canonicalise(declared.getSignature())));
 		}
 
 		/**
