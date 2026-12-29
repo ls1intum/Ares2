@@ -80,12 +80,17 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 	private static final String XML_SOURCE = "Lorg/xml/sax/InputSource;";
 
 	/**
-	 * The methods that return the reader, parser or resolver inside another one.
+	 * The methods that return the reader, parser or resolver inside another one, or
+	 * the proxy selector of an HTTP client.
 	 */
 	@Nonnull
 	private static final Set<String> READER_GETTERS = Set.of("getXMLReader()Lorg/xml/sax/XMLReader;",
 			"getParent()Lorg/xml/sax/XMLReader;", "getParser()Lorg/xml/sax/Parser;",
-			"getEntityResolver()Lorg/xml/sax/EntityResolver;");
+			"getEntityResolver()Lorg/xml/sax/EntityResolver;", "proxy()Ljava/util/Optional;");
+
+	/** The descriptor of what chooses the proxies of an HTTP client. */
+	@Nonnull
+	private static final String PROXY_SELECTOR = "Ljava/net/ProxySelector;";
 
 	/** The descriptors of the handlers a {@code SAXParser} is given. */
 	@Nonnull
@@ -339,8 +344,8 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 		}
 
 		/**
-		 * Whether a call may return the guard Ares put before an XML reader, parser or
-		 * resolver.
+		 * Whether a call may return the guard Ares put before an XML reader, parser,
+		 * resolver or proxy selector.
 		 *
 		 * @param name       the method name
 		 * @param descriptor the method descriptor
@@ -351,8 +356,8 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 		}
 
 		/**
-		 * Replaces a guard the call returned by the reader, parser or resolver of the
-		 * code.
+		 * Replaces a guard the call returned by the reader, parser, resolver or proxy
+		 * selector of the code.
 		 *
 		 * @param method the method to write to
 		 * @param target the called method
@@ -451,6 +456,14 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 				method.visitVarInsn(Opcodes.ALOAD, slotOf(parameters, 2));
 				visitStep(method, "handHandler", "(" + parameters.get(0).getDescriptor() + type + ")" + type, target);
 				method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, 2));
+			}
+			if (reference.getTag() != Opcodes.H_INVOKESTATIC && "proxy".equals(reference.getName())
+					&& reference.getDesc().startsWith("(" + PROXY_SELECTOR + ")")) {
+				String type = parameters.get(1).getDescriptor();
+				method.visitVarInsn(Opcodes.ALOAD, slotOf(parameters, 1));
+				visitStep(method, "watchSelector", "(" + type + ")" + PROXY_SELECTOR, target);
+				method.visitTypeInsn(Opcodes.CHECKCAST, parameters.get(1).getInternalName());
+				method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, 1));
 			}
 			String arguments = descriptor.substring(0, descriptor.indexOf(')') + 1);
 			load(method, parameters);

@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.integration.aop.allowed;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -108,15 +109,19 @@ class ProxyChoiceTest {
 
 	/**
 	 * Expects that each way through an allowed proxy is tried, and none after it
-	 * that is not allowed. A client ignores a SOCKS proxy and connects directly.
+	 * that is not allowed. A client ignores a SOCKS proxy and a socket an HTTP
+	 * proxy, so both connect directly.
 	 */
 	private static void useAllowedProxies() throws Exception {
 		List<Proxy> http = List.of(proxy(Proxy.Type.HTTP, ALLOWED), proxy(Proxy.Type.HTTP, FORBIDDEN));
 		List<Proxy> socks = List.of(proxy(Proxy.Type.SOCKS, ALLOWED), proxy(Proxy.Type.SOCKS, FORBIDDEN));
-		assertAll(Stream.concat(attempts(ProxiesMain.throughHttp(), http), attempts(ProxiesMain.throughSocks(), socks)));
+		assertAll(
+				Stream.concat(attempts(ProxiesMain.throughHttp(), http), attempts(ProxiesMain.throughSocks(), socks)));
 		List<Proxy> ignored = List.of(proxy(Proxy.Type.SOCKS, FORBIDDEN));
 		assertThrows(IOException.class, () -> ProxiesMain.send(ProxiesMain.withOwn(ignored)));
 		assertThrows(IOException.class, () -> ProxiesMain.send(ProxiesMain.withOwn(List.of(Proxy.NO_PROXY))));
+		assertThrows(IOException.class, () -> ProxiesMain.openSocket(List.of(proxy(Proxy.Type.HTTP, FORBIDDEN))));
+		assertDoesNotThrow(ProxiesMain::prepareDirectConnection);
 		assertEquals(ignored, ProxiesMain.ask(ignored));
 		assertEquals(ignored, ProxiesMain.askOnAnotherThread(ignored));
 		assertTrue(ProxiesMain.keepsItsSelector());

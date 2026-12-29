@@ -1930,20 +1930,15 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	 * Lists the network actions one call has to be allowed to do. Most calls do
 	 * one, the default of their pointcut. A web request connects, sends and
 	 * receives, and so does reading a URL or its connection. Writing to a URL
-	 * connection connects and sends. So does a proxy, which also answers. Each is
-	 * checked on its own.
+	 * connection connects and sends. Each is checked on its own.
 	 *
 	 * @param defaultAction the action of the pointcut, such as {@code connect}
 	 * @param methodName    the method called
 	 * @param instance      the receiver, or {@code null}
-	 * @param parameters    the arguments, or {@code null}
 	 * @return the actions, each with {@code false}
 	 */
 	private static List<Map.Entry<String, Boolean>> deriveActionChecks(@Nonnull String defaultAction,
-			@Nonnull String methodName, @Nullable Object instance, @Nullable Object[] parameters) {
-		if (parameters != null && Arrays.stream(parameters).anyMatch(Proxy.class::isInstance)) {
-			return List.of(Map.entry("connect", false), Map.entry("send", false), Map.entry("receive", false));
-		}
+			@Nonnull String methodName, @Nullable Object instance) {
 		if (instance != null && ("send".equals(methodName) || "sendAsync".equals(methodName))) {
 			try {
 				Class<?> httpClientClass = Class.forName("java.net.http.HttpClient", false,
@@ -2566,9 +2561,7 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	/**
 	 * Checks the proxies a selector names, if the JDK asked for them and so is
 	 * about to connect. The JDK tries them in turn, so it gets those before the
-	 * first forbidden one. An {@code HttpClient} uses only the first one and only
-	 * for HTTP. The list may be of the student code, so it is copied before any
-	 * check and none of its methods runs during one.
+	 * first forbidden one. None of the student's methods runs during a check.
 	 *
 	 * @param chosen what the selector returned
 	 * @return the proxies the JDK may connect to
@@ -2581,14 +2574,7 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 		if (asking == null || !(chosen instanceof List<?> proxies)) {
 			return chosen;
 		}
-		List<Proxy> candidates = new ArrayList<>();
-		for (Object proxy : proxies) {
-			candidates.add(copyOf((Proxy) proxy));
-		}
-		if (asking.startsWith("jdk.internal.net.http.")) {
-			candidates.removeIf(candidate -> candidate != candidates.get(0));
-			candidates.replaceAll(first -> first.type() == Proxy.Type.HTTP ? first : Proxy.NO_PROXY);
-		}
+		List<Proxy> candidates = proxiesTriedBy(asking, proxies);
 		for (int i = 0; i < candidates.size(); i++) {
 			try {
 				checkNetworkSystemInteraction("connect", "java.net.ProxySelector", "select", "(java.net.URI)", null,
@@ -2604,15 +2590,31 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	}
 
 	/**
-	 * Copies a proxy, whose class may be of the student code.
+	 * Lists the proxies a class of the JDK would try, in turn. An
+	 * {@code HttpClient} tries the first one only. It connects directly instead of
+	 * using a proxy that is not for HTTP, and a socket does so at the first one
+	 * that is not for SOCKS. The list may be of the student code, so the proxies
+	 * are copied.
 	 *
-	 * @param proxy the proxy
-	 * @return a proxy of the JDK's own class
+	 * @param asking  the class of the JDK
+	 * @param proxies the proxies a selector names
+	 * @return the proxies, one without an address for a direct connection
 	 */
 	@Nonnull
-	private static Proxy copyOf(@Nonnull Proxy proxy) {
-		SocketAddress address = proxy.address();
-		return address == null ? Proxy.NO_PROXY : new Proxy(proxy.type(), address);
+	private static List<Proxy> proxiesTriedBy(@Nonnull String asking, @Nonnull List<?> proxies) {
+		boolean isClient = asking.startsWith("jdk.internal.net.http.");
+		Proxy.Type only = isClient ? Proxy.Type.HTTP
+				: "java.net.SocksSocketImpl".equals(asking) ? Proxy.Type.SOCKS : null;
+		List<Proxy> tried = new ArrayList<>();
+		for (Object candidate : proxies) {
+			Proxy proxy = (Proxy) candidate;
+			SocketAddress address = proxy == null || only != null && proxy.type() != only ? null : proxy.address();
+			tried.add(address == null ? Proxy.NO_PROXY : new Proxy(proxy.type(), address));
+			if (isClient || only != null && address == null) {
+				break;
+			}
+		}
+		return tried;
 	}
 
 	/**
@@ -2735,12 +2737,17 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 			return;
 		}
 		boolean onlyMovesBytes = onlyMovesBytes(action, instance);
-		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, methodName, instance,
-				parameters);
+		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, methodName, instance);
 		for (Map.Entry<String, Boolean> actionCheck : actionsToValidate) {
 			checkNetworkSystemInteractionForAction(actionCheck.getKey(), declaringTypeName, methodName,
 					onlyMovesBytes ? null : attributes, onlyMovesBytes ? null : parameters, instance,
 					networkSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
+		}
+		for (Object proxy : parameters == null ? new Object[0] : parameters) {
+			for (String use : proxy instanceof Proxy ? List.of("connect", "receive", "send") : List.<String>of()) {
+				checkNetworkSystemInteractionForAction(use, declaringTypeName, methodName, null, new Object[] { proxy },
+						null, networkSystemMethodToCheck, studentCalledMethod, fullMethodSignature);
+			}
 		}
 	}
 

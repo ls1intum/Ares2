@@ -14,6 +14,7 @@ import java.net.http.HttpResponse.BodyHandlers;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Function;
@@ -92,8 +93,8 @@ public final class ProxiesMain {
 	 */
 	public static Map<String, Way> throughHttp() {
 		Map<String, Way> ways = new LinkedHashMap<>();
-		ways.put("a client with the selector of the JDK", proxies -> send(HttpClient.newBuilder()
-				.proxy(ProxySelector.of((InetSocketAddress) proxies.get(0).address())).build()));
+		ways.put("a client with the selector of the JDK", proxies -> send(
+				HttpClient.newBuilder().proxy(ProxySelector.of((InetSocketAddress) proxies.get(0).address())).build()));
 		ways.put("a client with an own selector", proxies -> send(withOwn(proxies)));
 		ways.put("a client that sends later", proxies -> sendLater(withOwn(proxies)));
 		ways.put("a new client", proxies -> {
@@ -107,7 +108,7 @@ public final class ProxiesMain {
 		});
 		ways.put("a selector chosen by reference", proxies -> {
 			Function<ProxySelector, HttpClient.Builder> choice = HttpClient.newBuilder()::proxy;
-			send(choice.apply(ProxySelector.of((InetSocketAddress) proxies.get(0).address())).build());
+			send(choice.apply(new Own(proxies)).build());
 		});
 		ways.put("a connection with a proxy",
 				proxies -> TARGET.toURL().openConnection(proxies.get(0)).getInputStream().close());
@@ -134,10 +135,7 @@ public final class ProxiesMain {
 				socket.connect(proxy(Proxy.Type.SOCKS, 47124).address());
 			}
 		});
-		ways.put("a socket", proxies -> {
-			ProxySelector.setDefault(new Own(proxies));
-			new Socket(InetAddress.getByAddress(new byte[] { 127, 0, 0, 1 }), 47124).close();
-		});
+		ways.put("a socket", ProxiesMain::openSocket);
 		ways.put("a connection with a proxy",
 				proxies -> TARGET.toURL().openConnection(proxies.get(0)).getInputStream().close());
 		return ways;
@@ -160,7 +158,31 @@ public final class ProxiesMain {
 	 */
 	public static boolean keepsItsSelector() {
 		Own own = new Own(List.of());
-		return HttpClient.newBuilder().proxy(own).build().proxy().orElseThrow() == own;
+		HttpClient client = HttpClient.newBuilder().proxy(own).build();
+		Supplier<Optional<ProxySelector>> reference = client::proxy;
+		return client.proxy().orElseThrow() == own && reference.get().orElseThrow() == own;
+	}
+
+	/**
+	 * Connects a socket to the permitted address while the default selector names
+	 * the proxies.
+	 *
+	 * @param proxies the proxies it names
+	 * @throws IOException since nothing listens
+	 */
+	public static void openSocket(List<Proxy> proxies) throws IOException {
+		ProxySelector.setDefault(new Own(proxies));
+		new Socket(InetAddress.getByAddress(new byte[] { 127, 0, 0, 1 }), 47124).close();
+	}
+
+	/**
+	 * Prepares a connection without a proxy to an address the policy allows only to
+	 * connect to.
+	 *
+	 * @throws IOException if it cannot be prepared
+	 */
+	public static void prepareDirectConnection() throws IOException {
+		URI.create("http://127.0.0.1:47125/a").toURL().openConnection(Proxy.NO_PROXY);
 	}
 
 	/**

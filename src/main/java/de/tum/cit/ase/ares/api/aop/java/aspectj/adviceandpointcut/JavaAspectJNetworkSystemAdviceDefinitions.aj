@@ -1827,20 +1827,15 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	 * Lists the network actions one call has to be allowed to do. Most calls do
 	 * one, the default of their pointcut. A web request connects, sends and
 	 * receives, and so does reading a URL or its connection. Writing to a URL
-	 * connection connects and sends. So does a proxy, which also answers. Each is
-	 * checked on its own.
+	 * connection connects and sends. Each is checked on its own.
 	 *
 	 * @param defaultAction the action of the pointcut, such as {@code connect}
 	 * @param methodName    the method called
 	 * @param instance      the receiver, or {@code null}
-	 * @param parameters    the arguments
 	 * @return the actions, each with {@code false}
 	 */
 	private static List<Map.Entry<String, Boolean>> deriveActionChecks(@Nonnull String defaultAction,
-			@Nonnull String methodName, @Nullable Object instance, @Nonnull Object[] parameters) {
-		if (Arrays.stream(parameters).anyMatch(Proxy.class::isInstance)) {
-			return List.of(Map.entry("connect", false), Map.entry("send", false), Map.entry("receive", false));
-		}
+			@Nonnull String methodName, @Nullable Object instance) {
 		if (instance instanceof HttpClient && ("send".equals(methodName) || "sendAsync".equals(methodName))) {
 			return List.of(Map.entry("connect", false), Map.entry("send", false), Map.entry("receive", false));
 		}
@@ -2572,12 +2567,18 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		}
 		boolean onlyMovesBytes = onlyMovesBytes(action, instance);
 		boolean parametersNameNoPeer = onlyMovesBytes || onlyAsksForAnAnswer(action, methodName, instance);
-		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, methodName, instance, parameters);
+		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, methodName, instance);
 		for (Map.Entry<String, Boolean> actionCheck : actionsToValidate) {
 			checkNetworkSystemInteractionForAction(actionCheck.getKey(), thisJoinPoint,
 					fullMethodSignature, declaringTypeName, methodName, parametersNameNoPeer ? null : parameters,
 					onlyMovesBytes ? null : attributes, instance,
 					networkSystemMethodToCheck, studentCalledMethod);
+		}
+		for (Object parameter : parameters) {
+			if (parameter instanceof Proxy) {
+				refuseForbiddenConnection(parameter, describeDeniedCall(thisJoinPoint, fullMethodSignature),
+						networkSystemMethodToCheck, studentCalledMethod);
+			}
 		}
 		if (instance instanceof HttpClient client && parameters.length > 0
 				&& parameters[0] instanceof HttpRequest request) {
@@ -2593,9 +2594,9 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 
 	// <editor-fold desc="Proxies and connections of XML parsers">
 
-	/** The JDK package whose classes send the requests of an {@code HttpClient}. */
+	/** The selector of {@code ProxySelector.of}, which never changes. */
 	@Nonnull
-	private static final String HTTP_CLIENT_PACKAGE = "jdk.internal.net.http.";
+	private static final String FIXED_SELECTOR = "java.net.ProxySelector$StaticProxySelector";
 
 	/** The actions a connection is used for, each with its allowed hosts and ports. */
 	@Nonnull
@@ -2644,7 +2645,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 				checkConnection(uri, false);
 			}
 			List<Proxy> chosen = before == null ? List.of(Proxy.NO_PROXY) : before.select(uri);
-			return asking == null ? chosen : allowedOf(chosen, asking.startsWith(HTTP_CLIENT_PACKAGE));
+			return asking == null ? chosen : allowedOf(proxiesTriedBy(asking, chosen));
 		}
 
 		/** Passes the failure on. */
@@ -2676,26 +2677,42 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	}
 
 	/**
-	 * Keeps the proxies up to the first forbidden one, since the JDK tries them in
-	 * turn. An {@code HttpClient} uses only the first one and only for HTTP. The
-	 * list may be of the student code, so it is copied before any check and none of
-	 * its methods runs during one.
+	 * Lists the proxies a class of the JDK would try, in turn. An
+	 * {@code HttpClient} tries the first one only. It connects directly instead of
+	 * using a proxy that is not for HTTP, and a socket does so at the first one that
+	 * is not for SOCKS. The list may be of the student code, so the proxies are
+	 * copied.
 	 *
-	 * @param proxies     the proxies a selector names
-	 * @param forAClient whether an {@code HttpClient} asks
-	 * @return those the JDK may connect to
+	 * @param asking  the class of the JDK
+	 * @param proxies the proxies a selector names
+	 * @return the proxies, one without an address for a direct connection
+	 */
+	@Nonnull
+	private static List<Proxy> proxiesTriedBy(@Nonnull String asking, @Nonnull List<Proxy> proxies) {
+		boolean isClient = asking.startsWith("jdk.internal.net.http.");
+		Proxy.Type only = isClient ? Proxy.Type.HTTP
+				: "java.net.SocksSocketImpl".equals(asking) ? Proxy.Type.SOCKS : null;
+		List<Proxy> tried = new ArrayList<>();
+		for (Proxy proxy : proxies) {
+			SocketAddress address = proxy == null || only != null && proxy.type() != only ? null : proxy.address();
+			tried.add(address == null ? Proxy.NO_PROXY : new Proxy(proxy.type(), address));
+			if (isClient || only != null && address == null) {
+				break;
+			}
+		}
+		return tried;
+	}
+
+	/**
+	 * Keeps the proxies before the first forbidden one, since the JDK tries them in
+	 * turn. None of the student's methods runs during a check.
+	 *
+	 * @param candidates the proxies the JDK would try
+	 * @return those it may connect to
 	 * @throws SecurityException if the first one is forbidden
 	 */
 	@Nonnull
-	private static List<Proxy> allowedOf(@Nonnull List<Proxy> proxies, boolean forAClient) {
-		List<Proxy> candidates = new ArrayList<>();
-		for (Proxy proxy : proxies) {
-			candidates.add(proxy.address() == null ? Proxy.NO_PROXY : new Proxy(proxy.type(), proxy.address()));
-		}
-		if (forAClient) {
-			candidates.removeIf(candidate -> candidate != candidates.get(0));
-			candidates.replaceAll(first -> first.type() == Proxy.Type.HTTP ? first : Proxy.NO_PROXY);
-		}
+	private static List<Proxy> allowedOf(@Nonnull List<Proxy> candidates) {
 		for (int i = 0; i < candidates.size(); i++) {
 			try {
 				checkConnection(candidates.get(i), true);
@@ -2725,19 +2742,21 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	 * @return the selector of Ares, or {@code null} for none
 	 */
 	@Nullable
-	private static ProxySelector watched(@Nullable ProxySelector chosen) {
-		return chosen == null ? null : new CheckingProxySelector(chosen);
+	static Object watched(@Nullable Object chosen) {
+		return chosen instanceof ProxySelector selector ? new CheckingProxySelector(selector) : null;
 	}
 
 	/**
 	 * Takes the selector of Ares away.
 	 *
-	 * @param selector the selector of a client, if it has one
-	 * @return the selector the code chose, if any
+	 * @param selector the {@code Optional} a client returned
+	 * @return the same with the selector the code chose, if any
 	 */
-	@Nonnull
-	private static Optional<ProxySelector> withoutAres(@Nonnull Optional<ProxySelector> selector) {
-		return selector.map(chosen -> chosen instanceof CheckingProxySelector checking ? checking.before : chosen);
+	@Nullable
+	static Object withoutAres(@Nullable Object selector) {
+		return selector instanceof Optional<?> optional
+				&& optional.orElse(null) instanceof CheckingProxySelector checking ? Optional.of(checking.before)
+						: selector;
 	}
 
 	/**
@@ -2753,16 +2772,16 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	}
 
 	/**
-	 * Checks the proxies of a client that was not built in watched code. Any other
-	 * client asks the selector of Ares when it sends. Where the proxies cannot be
-	 * told, only a policy that allows every host and port permits the request.
+	 * Checks the proxies of a client that was not built in watched code. Only a
+	 * selector that never changes tells them. With any other, the policy must allow
+	 * every host and port.
 	 *
 	 * @param client              the client
-	 * @param request             the request, already checked
+	 * @param request             the request
 	 * @param studentMethod       the student method that sends it
 	 * @param call                the call
 	 * @param studentCalledMethod its caller, or {@code null}
-	 * @throws SecurityException if a proxy is forbidden or cannot be told
+	 * @throws SecurityException if a proxy is forbidden or unknown
 	 */
 	private static void checkProxiesOfClient(@Nonnull HttpClient client, @Nonnull HttpRequest request,
 			@Nonnull String studentMethod, @Nonnull String call, @Nullable String studentCalledMethod) {
@@ -2773,8 +2792,8 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		if (chosen instanceof CheckingProxySelector || chosen == null && WATCHED_CLIENTS.contains(client)) {
 			return;
 		}
-		if (chosen != null && !isFromOutsideTheJdk(chosen.getClass())) {
-			for (Proxy proxy : allowedOf(chosen.select(request.uri()), true)) {
+		if (chosen != null && FIXED_SELECTOR.equals(chosen.getClass().getName())) {
+			for (Proxy proxy : proxiesTriedBy(client.getClass().getName(), chosen.select(request.uri()))) {
 				refuseForbiddenConnection(proxy, call, studentMethod, studentCalledMethod);
 			}
 			return;
@@ -2888,6 +2907,13 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		watchProxies();
 	}
 
+	/** Puts the selector of Ares before the one the code chose for a client. */
+	HttpClient.Builder around(ProxySelector chosen):
+			call(java.net.http.HttpClient$Builder java.net.http.HttpClient$Builder+.proxy(java.net.ProxySelector))
+					&& args(chosen) {
+		return proceed((ProxySelector) watched(chosen));
+	}
+
 	/** Listed for method references too, whose choice Ares checks afterwards. */
 	before():
 			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJNetworkSystemPointcutDefinitions.networkProxyChoices()
@@ -2907,15 +2933,8 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		rememberClient(client);
 	}
 
-	/** Puts the selector of Ares before the one the code chose for a client. */
-	HttpClient.Builder around(ProxySelector chosen):
-			call(java.net.http.HttpClient$Builder java.net.http.HttpClient$Builder+.proxy(java.net.ProxySelector))
-					&& args(chosen) {
-		return proceed(watched(chosen));
-	}
-
 	/** Shows the code the selector it chose instead of the one of Ares. */
-	Optional<ProxySelector> around():
+	Object around():
 			call(java.util.Optional java.net.http.HttpClient+.proxy())
 					&& !within(JavaAspectJNetworkSystemAdviceDefinitions) {
 		return withoutAres(proceed());

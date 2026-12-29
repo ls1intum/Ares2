@@ -116,6 +116,7 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
     pointcut networkProxyChoices(): (
             call(* java.net.ProxySelector.setDefault(..)) ||
             call(* java.net.http.HttpClient.newHttpClient(..)) ||
-            call(* java.net.http.HttpClient$Builder+.build(..))
+            call(* java.net.http.HttpClient$Builder+.build(..)) ||
+            call(* java.net.http.HttpClient$Builder+.proxy(..))
             );
 }

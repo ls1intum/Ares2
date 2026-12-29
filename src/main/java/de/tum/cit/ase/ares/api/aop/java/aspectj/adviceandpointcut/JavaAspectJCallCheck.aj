@@ -17,6 +17,7 @@ import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -106,7 +107,7 @@ public final class JavaAspectJCallCheck {
 
 	/**
 	 * Whether the call may replace the proxy selector with which Ares watches
-	 * proxies, or creates an HTTP client that keeps it.
+	 * proxies, or concerns the one of a new HTTP client.
 	 */
 	private final boolean changesProxies;
 
@@ -229,8 +230,10 @@ public final class JavaAspectJCallCheck {
 			@Nonnull Class<?> owner, @Nonnull String member, @Nonnull MethodType descriptor, @Nonnull String form)
 			throws ReflectiveOperationException {
 		if ("ownReader".equals(step)) {
-			return new ConstantCallSite(MethodHandles.lookup().findStatic(JavaAspectJFileSystemAdviceDefinitions.class,
-					type.returnType() == EntityResolver.class ? "chosenResolver" : "usedObject",
+			boolean ofClient = type.returnType() == Optional.class;
+			return new ConstantCallSite(MethodHandles.lookup().findStatic(
+					ofClient ? JavaAspectJNetworkSystemAdviceDefinitions.class : JavaAspectJFileSystemAdviceDefinitions.class,
+					ofClient ? "withoutAres" : type.returnType() == EntityResolver.class ? "chosenResolver" : "usedObject",
 					MethodType.methodType(Object.class, Object.class)).asType(type));
 		}
 		List<String> parameters = Arrays.stream(descriptor.parameterArray()).map(Class::getName).toList();
@@ -248,7 +251,7 @@ public final class JavaAspectJCallCheck {
 				.findVirtual(JavaAspectJCallCheck.class, step,
 						MethodType.methodType(
 								step.endsWith("Options") || "handOver".equals(step) || "copySource".equals(step)
-										|| "handHandler".equals(step)
+										|| "handHandler".equals(step) || "watchSelector".equals(step)
 										? Object.class : void.class,
 								Object[].class))
 				.bindTo(check);
@@ -539,6 +542,17 @@ public final class JavaAspectJCallCheck {
 	private Object handHandler(@Nonnull Object[] values) {
 		return isAboutFiles() ? JavaAspectJFileSystemAdviceDefinitions.handedToReader(values[0],
 				descriptor.parameterArray(), values[1]) : values[1];
+	}
+
+	/**
+	 * Puts the selector of Ares before the one an HTTP client is given.
+	 *
+	 * @param values the selector
+	 * @return the selector to pass on, or {@code null}
+	 */
+	@Nullable
+	private Object watchSelector(@Nonnull Object[] values) {
+		return changesProxies ? JavaAspectJNetworkSystemAdviceDefinitions.watched(values[0]) : values[0];
 	}
 
 	/**
