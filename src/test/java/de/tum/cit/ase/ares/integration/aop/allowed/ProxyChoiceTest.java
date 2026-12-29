@@ -16,6 +16,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -239,6 +242,35 @@ class ProxyChoiceTest {
 		}
 	}
 
+	/**
+	 * Expects that another thread never finds the selector of the code as the
+	 * default one while the code changes it. A client built there would keep it.
+	 */
+	private static void hideTheOwnDefault() throws Exception {
+		List<Proxy> proxies = List.of(proxy(Proxy.Type.HTTP, FORBIDDEN));
+		AtomicBoolean over = new AtomicBoolean();
+		AtomicInteger found = new AtomicInteger();
+		CountDownLatch started = new CountDownLatch(1);
+		Thread looking = new Thread(() -> {
+			while (!over.get()) {
+				if (ProxySelector.getDefault() instanceof ProxiesMain.Own) {
+					found.incrementAndGet();
+				}
+				started.countDown();
+			}
+		});
+		looking.start();
+		try {
+			started.await();
+			ProxiesMain.changeTheDefaultOften(proxies);
+		} finally {
+			over.set(true);
+			looking.join();
+		}
+		assertEquals(0, found.get());
+		assertTrue(ProxiesMain.keepsItsOwnMethod(proxies));
+	}
+
 	/** Expects that a client the test built is checked when the code sends. */
 	private static void checkClientsOfTheTest() throws Exception {
 		InetSocketAddress forbidden = (InetSocketAddress) proxy(Proxy.Type.HTTP, FORBIDDEN).address();
@@ -346,5 +378,19 @@ class ProxyChoiceTest {
 	@Policy(value = POLICIES + "wala/aspectj/PolicyProxies.yaml", withinPath = WITHIN)
 	void test_clientOfALibraryIsCheckedMavenWalaAspectJ() throws Exception {
 		checkClientsOfALibrary();
+	}
+
+	/** Checks changes of the default selector with ArchUnit and AspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "archunit/aspectj/PolicyProxies.yaml", withinPath = WITHIN)
+	void test_ownDefaultStaysHiddenMavenArchunitAspectJ() throws Exception {
+		hideTheOwnDefault();
+	}
+
+	/** Checks changes of the default selector with WALA and AspectJ. */
+	@PublicTest
+	@Policy(value = POLICIES + "wala/aspectj/PolicyProxies.yaml", withinPath = WITHIN)
+	void test_ownDefaultStaysHiddenMavenWalaAspectJ() throws Exception {
+		hideTheOwnDefault();
 	}
 }

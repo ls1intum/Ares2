@@ -457,13 +457,14 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 				visitStep(method, "handHandler", "(" + parameters.get(0).getDescriptor() + type + ")" + type, target);
 				method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, 2));
 			}
-			if (reference.getTag() != Opcodes.H_INVOKESTATIC && "proxy".equals(reference.getName())
+			int selector = reference.getTag() == Opcodes.H_INVOKESTATIC ? 0 : 1;
+			if ((selector == 0 ? "setDefault" : "proxy").equals(reference.getName())
 					&& reference.getDesc().startsWith("(" + PROXY_SELECTOR + ")")) {
-				String type = parameters.get(1).getDescriptor();
-				method.visitVarInsn(Opcodes.ALOAD, slotOf(parameters, 1));
+				String type = parameters.get(selector).getDescriptor();
+				method.visitVarInsn(Opcodes.ALOAD, slotOf(parameters, selector));
 				visitStep(method, "watchSelector", "(" + type + ")" + PROXY_SELECTOR, target);
-				method.visitTypeInsn(Opcodes.CHECKCAST, parameters.get(1).getInternalName());
-				method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, 1));
+				method.visitTypeInsn(Opcodes.CHECKCAST, parameters.get(selector).getInternalName());
+				method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, selector));
 			}
 			String arguments = descriptor.substring(0, descriptor.indexOf(')') + 1);
 			load(method, parameters);

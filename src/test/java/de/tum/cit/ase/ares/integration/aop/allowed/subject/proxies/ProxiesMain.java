@@ -17,6 +17,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -68,6 +69,48 @@ public final class ProxiesMain {
 		@Override
 		public void connectFailed(URI uri, SocketAddress address, IOException failure) {
 		}
+	}
+
+	/**
+	 * Changes the default selector again and again.
+	 *
+	 * @param proxies the proxies each one names
+	 */
+	public static void changeTheDefaultOften(List<Proxy> proxies) {
+		Consumer<ProxySelector> reference = ProxySelector::setDefault;
+		for (int i = 0; i < 2000; i++) {
+			ProxySelector.setDefault(new Own(proxies));
+			reference.accept(new Own(proxies));
+		}
+	}
+
+	/** A selector class with a method named like the one of the JDK. */
+	private abstract static class Naming extends ProxySelector {
+
+		/** What the method was given last. */
+		private static ProxySelector given;
+
+		/**
+		 * Only keeps the selector.
+		 *
+		 * @param selector the selector
+		 */
+		public static void setDefault(ProxySelector selector) {
+			given = selector;
+		}
+	}
+
+	/**
+	 * Whether a method named like the one of the JDK gets the very object.
+	 *
+	 * @param proxies the proxies the selector names
+	 * @return whether it does through a reference
+	 */
+	public static boolean keepsItsOwnMethod(List<Proxy> proxies) {
+		ProxySelector own = new Own(proxies);
+		Consumer<ProxySelector> reference = Naming::setDefault;
+		reference.accept(own);
+		return Naming.given == own;
 	}
 
 	/** Not instantiable, as it only holds the student's calls. */

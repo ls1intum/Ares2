@@ -8,6 +8,7 @@ import java.lang.invoke.MethodType;
 import java.lang.invoke.SerializedLambda;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.net.ProxySelector;
 import java.net.http.HttpClient;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -545,14 +546,36 @@ public final class JavaAspectJCallCheck {
 	}
 
 	/**
-	 * Puts the selector of Ares before the one an HTTP client is given.
+	 * Puts the selector of Ares before the one an HTTP client is given, or before a
+	 * new default one.
 	 *
 	 * @param values the selector
 	 * @return the selector to pass on, or {@code null}
 	 */
 	@Nullable
 	private Object watchSelector(@Nonnull Object[] values) {
-		return changesProxies ? JavaAspectJNetworkSystemAdviceDefinitions.watched(values[0]) : values[0];
+		if (!changesProxies) {
+			return values[0];
+		}
+		if (!"setDefault".equals(member)) {
+			return JavaAspectJNetworkSystemAdviceDefinitions.watched(values[0]);
+		}
+		return setsTheDefaultOfTheJdk() ? JavaAspectJNetworkSystemAdviceDefinitions.watchedDefault(values[0])
+				: values[0];
+	}
+
+	/**
+	 * Whether the reference leads to the JDK, not to a method of the same name that
+	 * a subclass declares.
+	 *
+	 * @return whether it does
+	 */
+	private boolean setsTheDefaultOfTheJdk() {
+		try {
+			return owner.getMethod("setDefault", ProxySelector.class).getDeclaringClass() == ProxySelector.class;
+		} catch (NoSuchMethodException hidden) {
+			return false;
+		}
 	}
 
 	/**

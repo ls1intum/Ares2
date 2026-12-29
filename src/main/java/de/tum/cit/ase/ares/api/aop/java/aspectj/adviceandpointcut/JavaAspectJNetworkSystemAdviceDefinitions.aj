@@ -2747,6 +2747,19 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	}
 
 	/**
+	 * Puts the selector of Ares before a new default one before the JDK uses it, so
+	 * that no other thread ever finds an unchecked one.
+	 *
+	 * @param chosen the new default selector, or {@code null}
+	 * @return the selector of Ares
+	 */
+	@Nonnull
+	static ProxySelector watchedDefault(@Nullable Object chosen) {
+		return chosen instanceof CheckingProxySelector checking ? checking
+				: new CheckingProxySelector((ProxySelector) chosen);
+	}
+
+	/**
 	 * Takes the selector of Ares away.
 	 *
 	 * @param selector the {@code Optional} a client returned
@@ -2915,6 +2928,13 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 			call(java.net.http.HttpClient$Builder java.net.http.HttpClient$Builder+.proxy(java.net.ProxySelector))
 					&& args(chosen) {
 		return proceed((ProxySelector) watched(chosen));
+	}
+
+	/** Puts the selector of Ares before the new default one. */
+	void around(ProxySelector chosen):
+			call(void java.net.ProxySelector.setDefault(java.net.ProxySelector)) && args(chosen)
+					&& !within(JavaAspectJNetworkSystemAdviceDefinitions) {
+		proceed(watchedDefault(chosen));
 	}
 
 	/** Listed for method references too, whose choice Ares checks afterwards. */
