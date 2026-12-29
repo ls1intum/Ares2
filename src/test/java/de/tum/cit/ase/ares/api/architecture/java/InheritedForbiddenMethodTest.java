@@ -5,10 +5,14 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
+import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+
+import javax.swing.JFrame;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -16,12 +20,15 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import com.ibm.wala.ipa.callgraph.CallGraph;
+import com.tngtech.archunit.core.domain.JavaAccess;
+import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 
 import de.tum.cit.ase.ares.api.architecture.java.archunit.JavaArchunitTestCaseCollection;
 import de.tum.cit.ase.ares.api.architecture.java.wala.CustomCallgraphBuilder;
 import de.tum.cit.ase.ares.api.architecture.java.wala.JavaWalaTestCaseCollection;
+import de.tum.cit.ase.ares.api.architecture.java.wala.WalaRule;
 import de.tum.cit.ase.ares.testutilities.JavacFixtures;
 
 /**
@@ -141,6 +148,205 @@ class InheritedForbiddenMethodTest {
 	}
 
 	/**
+	 * The same holds for an entry that names a class of the JDK and no method, but
+	 * only for a method that class has. Any other call stays allowed.
+	 *
+	 * @throws IOException if the fixture cannot be written or changed
+	 */
+	@Test
+	void aMissingSuperclassIsNotTakenAsHarmlessForAWholeClass() throws IOException {
+		Path classFolder = compileFixture("interface Reader { Object readObject() throws Exception; int size(); } "
+				+ "static class Base extends java.io.ObjectInputStream { Base() throws java.io.IOException { } "
+				+ "public int size() { return 0; } } static class In extends Base implements Reader { "
+				+ "In() throws java.io.IOException { } } static class Reading { "
+				+ "static Object call(Reader r) throws Exception { return r.readObject(); } } "
+				+ "static class Sizing { static int call(Reader r) { return r.size(); } }");
+		Files.delete(classFolder.resolve("student/inherit/Calling$Base.class"));
+		JavaClasses classes = new ClassFileImporter().importPath(classFolder);
+
+		assertThatThrownBy(() -> checkWithArchunit(JavaArchitectureTestCaseSupported.SERIALIZATION, classes))
+				.isInstanceOf(SecurityException.class).hasMessageContaining("Calling$In");
+		Files.delete(classFolder.resolve("student/inherit/Calling$Reading.class"));
+		JavaClasses withoutReading = new ClassFileImporter().importPath(classFolder);
+		assertThatCode(() -> checkWithArchunit(JavaArchitectureTestCaseSupported.SERIALIZATION, withoutReading))
+				.doesNotThrowAnyException();
+	}
+
+	/**
+	 * With an unknown superclass, an entry that names a package, a class or an
+	 * abstract method is decided by the methods the JDK has there, in classes it
+	 * can extend. Any other method is allowed, and so is an entry for another Java
+	 * version.
+	 *
+	 * @param entry   the forbidden entry
+	 * @param method  the method the unknown superclass brings
+	 * @param call    how it is called
+	 * @param refused whether the call is refused
+	 * @throws IOException if the fixture cannot be written or changed
+	 */
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', textBlock = """
+			javax.net.ssl | String[] getDefaultCipherSuites() | getDefaultCipherSuites() | true
+			javax.net.ssl | int harmless() | harmless() | false
+			java.util.prefs.Preferences.get | String get(String key, String other) | get("", "") | true
+			java.util.prefs.Preferences.get | String getOther(String key, String other) | getOther("", "") | false
+			java.util.concurrent.Executor | void execute(Runnable task) | execute(null) | true
+			java.util.concurrent.ThreadPoolExecutor | void rejectedExecution(Runnable r, java.util.concurrent.ThreadPoolExecutor e) | rejectedExecution(null, null) | true
+			java.lang.reflect | String toString() | toString() | false
+			java.lang.invoke.MethodHandle | java.util.Optional describeConstable() | describeConstable() | false
+			java.lang.reflect.Executable | int getModifiers() | getModifiers() | false
+			java.net.URLConnection | String getContentType() | getContentType() | true
+			java.lang.missing.Version.method | int harmless() | harmless() | false
+			java.lang.missing | int harmless() | harmless() | false
+			""")
+	void anUnknownSuperclassIsDecidedByWhatTheEntryNames(String entry, String method, String call, boolean refused)
+			throws IOException {
+		Path classFolder = compileFixture("interface Asked { " + method + "; } static class Base { public " + method
+				+ " { throw new IllegalStateException(); } } static class In extends Base implements Asked { } "
+				+ "public static void call(Asked a) { a." + call + "; }");
+		Files.delete(classFolder.resolve("student/inherit/Calling$Base.class"));
+		JavaAccess<?> access = callOnAsked(classFolder);
+
+		if (refused) {
+			assertThatThrownBy(() -> ForbiddenMethodMatcher.matchesInheritedImplementation(access, List.of(entry)))
+					.isInstanceOf(SecurityException.class).hasMessageContaining("Calling$In");
+		} else {
+			assertThat(ForbiddenMethodMatcher.matchesInheritedImplementation(access, List.of(entry))).isFalse();
+		}
+	}
+
+	/**
+	 * An entry names the abstract method, and a class of the JDK below it has the
+	 * body the student's class inherits. The call is refused, whether the class
+	 * extends that one directly or through a superclass only WALA knows.
+	 *
+	 * @throws IOException if the fixture cannot be written or changed
+	 */
+	@Test
+	void anEntryForTheAbstractMethodCoversItsBody() throws IOException {
+		Path classFolder = compileFixture("interface Asked { String get(String key, String other); } "
+				+ "static abstract class Base extends java.util.prefs.AbstractPreferences { Base() { super(null, \"\"); } } "
+				+ "static class In extends Base implements Asked { protected void putSpi(String k, String v) { } "
+				+ "protected String getSpi(String k) { return null; } protected void removeSpi(String k) { } "
+				+ "protected void removeNodeSpi() { } protected String[] keysSpi() { return null; } "
+				+ "protected String[] childrenNamesSpi() { return null; } protected void syncSpi() { } "
+				+ "protected void flushSpi() { } protected java.util.prefs.AbstractPreferences childSpi(String n) { "
+				+ "return null; } } public static void call(Asked a) { a.get(\"\", \"\"); }");
+		List<String> entry = List.of("java.util.prefs.Preferences.get");
+		var hierarchy = callGraphOf(classFolder).getClassHierarchy();
+
+		assertThat(ForbiddenMethodMatcher.matchesInheritedImplementation(callOnAsked(classFolder), entry)).isTrue();
+		Files.delete(classFolder.resolve("student/inherit/Calling$Base.class"));
+		JavaClasses classes = new ClassFileImporter().importPath(classFolder);
+		assertThatThrownBy(
+				() -> new WalaRule("preferences", Set.copyOf(entry)).checkDirectAccesses(classes, Set.of(), hierarchy))
+						.isInstanceOf(AssertionError.class).hasMessageContaining("Calling.call(");
+	}
+
+	/**
+	 * A superclass nobody knows matters only for a call that could be forbidden.
+	 * WALA refuses that one and accepts any other.
+	 *
+	 * @throws IOException if the fixture cannot be written or changed
+	 */
+	@Test
+	void aSuperclassUnknownToWalaMattersOnlyForAForbiddenCall() throws IOException {
+		var hierarchy = callGraphOf(compileFixture("public static void call() { }")).getClassHierarchy();
+		Path classFolder = compileFixture("interface Asked { int harmless(); void setDefaultCloseOperation(int o); } "
+				+ "static class Base { public int harmless() { return 0; } public void setDefaultCloseOperation(int o) { "
+				+ "} } static class In extends Base implements Asked { } static class Harmless { static int call(Asked a) "
+				+ "{ return a.harmless(); } } static class Closing { static void call(Asked a) { "
+				+ "a.setDefaultCloseOperation(3); } }");
+		Files.delete(classFolder.resolve("student/inherit/Calling$Base.class"));
+		JavaClasses classes = new ClassFileImporter().importPath(classFolder);
+		WalaRule rule = JavaWalaTestCaseCollection.NO_CLASS_MUST_TERMINATE_JVM;
+
+		assertThatCode(() -> rule.checkDirectAccesses(classes.that(JavaClass.Predicates.simpleName("Harmless")),
+				Set.of(), hierarchy)).doesNotThrowAnyException();
+		assertThatThrownBy(() -> rule.checkDirectAccesses(classes.that(JavaClass.Predicates.simpleName("Closing")),
+				Set.of(), hierarchy)).isInstanceOf(SecurityException.class).hasMessageContaining("Calling$In");
+	}
+
+	/**
+	 * A superclass only WALA knows is looked up there. The call is refused if that
+	 * class inherits the forbidden method, and accepted if it has nothing to do
+	 * with it or overrides it.
+	 *
+	 * @param rule    the rule that checks the call
+	 * @param method  the method the interface declares
+	 * @param call    how it is called
+	 * @param base    what the superclass extends and declares
+	 * @param refused whether the call is refused
+	 * @throws IOException if the fixture cannot be written or changed
+	 */
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', textBlock = """
+			TERMINATE_JVM | void setDefaultCloseOperation(int o) | setDefaultCloseOperation(3) | { public void setDefaultCloseOperation(int o) { } } | false
+			TERMINATE_JVM | void setDefaultCloseOperation(int o) | setDefaultCloseOperation(3) | extends javax.swing.JFrame { public void setDefaultCloseOperation(int o) { } } | false
+			TERMINATE_JVM | void setDefaultCloseOperation(int o) | setDefaultCloseOperation(3) | extends javax.swing.JFrame { public void setDefaultCloseOperation(long o) { } } | true
+			SERIALIZATION | void close() throws java.io.IOException | close() | extends java.io.ObjectInputStream { Base() throws java.io.IOException { } public void close() { } } | false
+			SERIALIZATION | void close() throws java.io.IOException | close() | extends java.io.ObjectInputStream { Base() throws java.io.IOException { } } | true
+			""")
+	void aSuperclassOnlyWalaKnowsIsLookedUpThere(JavaArchitectureTestCaseSupported rule, String method, String call,
+			String base, boolean refused) throws IOException {
+		Path classFolder = compileFixture("interface Closer { " + method + "; } static class Base " + base
+				+ " static class Frame extends Base implements Closer { Frame() throws java.io.IOException { } } "
+				+ "public static void call(Frame f) throws java.io.IOException { Closer c = f; c." + call + "; }");
+		var hierarchy = callGraphOf(classFolder).getClassHierarchy();
+		Files.delete(classFolder.resolve("student/inherit/Calling$Base.class"));
+		JavaClasses classes = new ClassFileImporter().importPath(classFolder);
+
+		var check = assertThatCode(() -> walaRuleOf(rule).checkDirectAccesses(classes, Set.of(), hierarchy));
+		if (refused) {
+			check.isInstanceOf(AssertionError.class).hasMessageContaining("Calling.call(");
+		} else {
+			check.doesNotThrowAnyException();
+		}
+	}
+
+	/**
+	 * If the class of the JDK was read as well, its method is still not taken for
+	 * one the student wrote. The student's own override stays allowed.
+	 *
+	 * @param override the student's method, if any
+	 * @param refused  whether the call is refused
+	 * @throws IOException if the fixture cannot be written
+	 */
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', textBlock = """
+			'' | true
+			@Override public void setDefaultCloseOperation(int o) { } | false
+			""")
+	void anImportedClassOfTheJdkIsNotTheStudents(String override, boolean refused) throws IOException {
+		Path classFolder = compileFixture("interface Closer { void setDefaultCloseOperation(int o); } "
+				+ "static class Frame extends javax.swing.JFrame implements Closer { " + override + " } "
+				+ "public static void call(Frame f) { Closer c = f; c.setDefaultCloseOperation(3); }");
+		URL window = JFrame.class.getResource("JFrame.class");
+		JavaClasses imported = new ClassFileImporter().importUrls(List.of(classFolder.toUri().toURL(), window));
+
+		assertThat(imported.get(JFrame.class).isFullyImported()).isTrue();
+		JavaClasses checked = imported.that(JavaClass.Predicates.resideInAPackage("student.."));
+		var check = assertThatCode(() -> checkWithArchunit(JavaArchitectureTestCaseSupported.TERMINATE_JVM, checked));
+		if (refused) {
+			check.isInstanceOf(AssertionError.class).hasMessageContaining("Calling.call(");
+		} else {
+			check.doesNotThrowAnyException();
+		}
+	}
+
+	/**
+	 * Finds the call on the fixture's interface.
+	 *
+	 * @param classFolder the folder holding the class files
+	 * @return the call
+	 */
+	private static JavaAccess<?> callOnAsked(Path classFolder) {
+		return new ClassFileImporter().importPath(classFolder).get("student.inherit.Calling").getAccessesFromSelf()
+				.stream().filter(made -> made.getTargetOwner().getName().equals("student.inherit.Calling$Asked"))
+				.findFirst().orElseThrow();
+	}
+
+	/**
 	 * Checks classes with the ArchUnit rule of a category.
 	 *
 	 * @param rule    the category
@@ -159,14 +365,24 @@ class InheritedForbiddenMethodTest {
 	 */
 	private static void checkWithWala(JavaArchitectureTestCaseSupported rule, JavaClasses classes,
 			CallGraph callGraph) {
-		var walaRule = switch (rule) {
+		WalaRule walaRule = walaRuleOf(rule);
+		walaRule.checkDirectAccesses(classes, Set.of(), callGraph.getClassHierarchy());
+		walaRule.check(callGraph);
+	}
+
+	/**
+	 * Returns the WALA rule of a category.
+	 *
+	 * @param rule the category
+	 * @return its rule
+	 */
+	private static WalaRule walaRuleOf(JavaArchitectureTestCaseSupported rule) {
+		return switch (rule) {
 		case TERMINATE_JVM -> JavaWalaTestCaseCollection.NO_CLASS_MUST_TERMINATE_JVM;
 		case THREAD_CREATION -> JavaWalaTestCaseCollection.NO_CLASS_MUST_CREATE_THREADS;
 		case SERIALIZATION -> JavaWalaTestCaseCollection.NO_CLASS_MUST_SERIALIZE;
 		default -> throw new IllegalArgumentException(rule.name());
 		};
-		walaRule.checkDirectAccesses(classes, Set.of(), callGraph.getClassHierarchy());
-		walaRule.check(callGraph);
 	}
 
 	/**

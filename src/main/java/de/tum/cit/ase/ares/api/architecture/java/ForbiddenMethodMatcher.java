@@ -3,7 +3,9 @@ package de.tum.cit.ase.ares.api.architecture.java;
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
@@ -19,6 +21,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiPredicate;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
@@ -68,6 +71,14 @@ public final class ForbiddenMethodMatcher {
 	 * normally in a new Java virtual machine.
 	 */
 	private static final Map<Path, Set<String>> READ_LISTS = new ConcurrentHashMap<>();
+
+	/** How the address of a class file starts that comes with Java itself. */
+	private static final String JDK_SCHEME = "jrt";
+
+	/**
+	 * The modifiers of which a JDK class or constructor a student can use has one.
+	 */
+	private static final int USABLE = Modifier.PUBLIC | Modifier.PROTECTED;
 
 	private ForbiddenMethodMatcher() {
 		throw new SecurityException(
@@ -191,11 +202,53 @@ public final class ForbiddenMethodMatcher {
 	 * @throws SecurityException if a class hierarchy cannot be classified
 	 */
 	public static boolean matchesInheritedImplementation(JavaAccess<?> access, Collection<String> forbiddenMethods) {
+		return matchesInheritedImplementation(access, forbiddenMethods, null);
+	}
+
+	/**
+	 * Knows the superclasses that neither the import nor the running Java knows.
+	 */
+	public interface UnknownClasses {
+
+		/**
+		 * Tells whether a class inherits from the class of a forbidden method.
+		 *
+		 * @param className      the class
+		 * @param forbiddenOwner the class of the forbidden method
+		 * @return {@code true} if it does
+		 * @throws SecurityException if the hierarchy cannot tell
+		 */
+		boolean inherits(String className, String forbiddenOwner);
+
+		/**
+		 * Finds the class whose method runs when it is called on a class.
+		 *
+		 * @param className the class
+		 * @param method    the method name and its parameter types in parentheses
+		 * @return the class with the body of the method, or empty if there is none
+		 * @throws SecurityException if the hierarchy cannot tell
+		 */
+		Optional<String> implementingClass(String className, String method);
+	}
+
+	/**
+	 * Tells whether a call on a type the student wrote can run a forbidden method
+	 * that a class behind that type inherits.
+	 *
+	 * @param access           the access to check
+	 * @param forbiddenMethods the forbidden methods, with or without parameters
+	 * @param unknownClasses   looks up a class the running Java does not know, or
+	 *                         {@code null} if nothing else knows it
+	 * @return {@code true} if one of these classes inherits a forbidden method
+	 * @throws SecurityException if a class hierarchy cannot be classified
+	 */
+	public static boolean matchesInheritedImplementation(JavaAccess<?> access, Collection<String> forbiddenMethods,
+			@Nullable UnknownClasses unknownClasses) {
 		JavaClass type = access.getTargetOwner();
 		if (!(access.getTarget() instanceof AccessTarget.CodeUnitAccessTarget target)
 				|| target instanceof AccessTarget.ConstructorCallTarget
 				|| target instanceof AccessTarget.ConstructorReferenceTarget || forbiddenMethods.isEmpty()
-				|| type == null || !type.isFullyImported()) {
+				|| type == null || !isWrittenByTheStudent(type)) {
 			return false;
 		}
 		String name = target.getName();
@@ -208,7 +261,8 @@ public final class ForbiddenMethodMatcher {
 				.concat(Stream.of(type),
 						type.getAllSubclasses().stream()
 								.filter(subtype -> !subtype.getModifiers().contains(JavaModifier.ABSTRACT)))
-				.anyMatch(receiver -> inheritsForbiddenMethod(receiver, name, parameters, forbiddenMethods));
+				.anyMatch(receiver -> inheritsForbiddenMethod(receiver, name, parameters, forbiddenMethods,
+						unknownClasses));
 	}
 
 	/**
@@ -274,6 +328,18 @@ public final class ForbiddenMethodMatcher {
 	}
 
 	/**
+	 * Tells whether a class was read from the student's code. A class of the JDK is
+	 * not, even if the import read it as well.
+	 *
+	 * @param type the class
+	 * @return {@code true} if it was
+	 */
+	private static boolean isWrittenByTheStudent(JavaClass type) {
+		return type.isFullyImported()
+				&& type.getSource().filter(source -> JDK_SCHEME.equals(source.getUri().getScheme())).isEmpty();
+	}
+
+	/**
 	 * Tells whether a class runs a forbidden method it did not get from the
 	 * student's code.
 	 *
@@ -281,61 +347,193 @@ public final class ForbiddenMethodMatcher {
 	 * @param name             the method name
 	 * @param parameters       the binary names of the parameter types
 	 * @param forbiddenMethods the forbidden methods, with or without parameters
+	 * @param unknownClasses   looks up a class the running Java does not know, or
+	 *                         {@code null} if nothing else knows it
 	 * @return {@code true} if the method it runs is forbidden
+	 * @throws SecurityException if the class hierarchy cannot be classified
 	 */
 	private static boolean inheritsForbiddenMethod(JavaClass receiver, String name, List<String> parameters,
-			Collection<String> forbiddenMethods) {
-		Optional<String> declaringClass = inheritedDeclaration(receiver, name, parameters);
-		if (declaringClass.isEmpty()) {
+			Collection<String> forbiddenMethods, @Nullable UnknownClasses unknownClasses) {
+		Optional<JavaClass> foreign = foreignSuperclass(receiver, name, parameters);
+		if (foreign.isEmpty()) {
 			return false;
 		}
-		String call = "." + name + "(" + String.join(", ", parameters) + ")";
-		String inherited = declaringClass.get() + call;
-		return forbiddenMethods.stream().anyMatch(forbidden -> {
-			int parenthesis = forbidden.indexOf('(');
-			if (parenthesis < 0) {
-				return matches(inherited, forbidden);
-			}
-			String forbiddenOwner = forbidden.substring(0, forbidden.lastIndexOf('.', parenthesis));
-			return matches(forbiddenOwner + call, forbidden)
-					&& inheritsFrom(receiver, forbiddenOwner, usingPartlyImportedTypesOf(receiver));
-		});
+		BiPredicate<String, String> unknownClass = unknownClasses == null ? usingPartlyImportedTypesOf(receiver)
+				: unknownClasses::inherits;
+		String method = name + "(" + String.join(", ", parameters) + ")";
+		Optional<Class<?>> known = loadRuntimeClass(foreign.get().getName());
+		if (known.isEmpty()) {
+			return forbiddenMethods.stream().flatMap(forbidden -> ownersNamedBy(forbidden, name, parameters))
+					.anyMatch(owner -> inheritsFrom(receiver, owner, unknownClass) && (unknownClasses == null
+							|| unknownClasses.implementingClass(foreign.get().getName(), method)
+									.flatMap(ForbiddenMethodMatcher::loadRuntimeClass).isPresent()));
+		}
+		if (!hasABodyInTheJdk(known.get(), name, parameters)) {
+			return false;
+		}
+		Set<String> inherited = importedTypesOf(receiver).stream().filter(type -> !isWrittenByTheStudent(type))
+				.flatMap(type -> loadRuntimeClass(type.getName()).stream()).flatMap(type -> supertypesOf(type).stream())
+				.filter(type -> names(type, name, parameters)).map(type -> type.getName() + "." + method)
+				.collect(Collectors.toSet());
+		return forbiddenMethods.stream()
+				.anyMatch(forbidden -> ownerOf(forbidden, "." + method)
+						.map(owner -> inheritsFrom(receiver, owner, unknownClass))
+						.orElseGet(() -> inherited.stream().anyMatch(call -> matches(call, forbidden))));
 	}
 
 	/**
-	 * Finds the class outside the student's code from which a class takes a method.
-	 * Default methods need no search, since the compiler makes the student write
-	 * the method if another interface only declares it.
+	 * Reads the class of a forbidden entry with parameters, if the entry is for the
+	 * called method.
+	 *
+	 * @param forbidden the entry
+	 * @param call      a dot, the method name and its parameter types in
+	 *                  parentheses
+	 * @return the class, or empty for another method or an entry without parameters
+	 */
+	private static Optional<String> ownerOf(String forbidden, String call) {
+		int parenthesis = forbidden.indexOf('(');
+		if (parenthesis < 0) {
+			return Optional.empty();
+		}
+		String owner = forbidden.substring(0, forbidden.lastIndexOf('.', parenthesis));
+		return matches(owner + call, forbidden) ? Optional.of(owner) : Optional.empty();
+	}
+
+	/**
+	 * Lists the classes a student's class can inherit from whose version of a
+	 * called method an entry forbids.
+	 *
+	 * @param forbidden  the entry, with or without parameters
+	 * @param name       the name of the called method
+	 * @param parameters the binary names of its parameter types
+	 * @return the names of the classes, none if the entry is for other methods
+	 */
+	private static Stream<String> ownersNamedBy(String forbidden, String name, List<String> parameters) {
+		String call = "." + name + "(" + String.join(", ", parameters) + ")";
+		return forbidden.indexOf('(') >= 0 ? ownerOf(forbidden, call).stream()
+				: classesNamedBy(forbidden).filter(type -> (type.getModifiers() & USABLE) != 0)
+						.filter(type -> names(type, name, parameters) && matches(type.getName() + call, forbidden))
+						.filter(ForbiddenMethodMatcher::canBeInheritedFrom).map(Class::getName);
+	}
+
+	/**
+	 * Tells whether a class from outside the JDK can inherit from a JDK class or
+	 * interface, directly or through another JDK class. It never can from a final
+	 * class. A sealed class, or one without a constructor for others, leaves only
+	 * the way through its subclasses.
+	 *
+	 * @param type the JDK class or interface
+	 * @return {@code true} if it can
+	 * @throws SecurityException if the classes of its package cannot be listed
+	 */
+	private static boolean canBeInheritedFrom(Class<?> type) {
+		if (Modifier.isFinal(type.getModifiers())) {
+			return false;
+		}
+		if (type.isSealed()) {
+			return Arrays.stream(type.getPermittedSubclasses()).anyMatch(ForbiddenMethodMatcher::canBeInheritedFrom);
+		}
+		return type.isInterface()
+				|| (type.getModifiers() & USABLE) != 0 && Arrays.stream(type.getDeclaredConstructors())
+						.anyMatch(constructor -> (constructor.getModifiers() & USABLE) != 0)
+				|| classesOfPackage(type.getPackageName()).stream()
+						.anyMatch(subclass -> subclass.getSuperclass() == type && canBeInheritedFrom(subclass));
+	}
+
+	/**
+	 * Finds the first superclass outside the student's code, from which a class
+	 * takes a method. Default methods need no search, since the compiler makes the
+	 * student write the method if another interface only declares it.
 	 *
 	 * @param receiver   the class of the object
 	 * @param name       the method name
 	 * @param parameters the binary names of the parameter types
-	 * @return the name of the declaring class or of an unknown superclass, or empty
-	 *         if the student wrote the method or there is none
+	 * @return the superclass, or empty if the student wrote the method or there is
+	 *         none
 	 */
-	private static Optional<String> inheritedDeclaration(JavaClass receiver, String name, List<String> parameters) {
-		JavaClass current = receiver;
-		while (current.isFullyImported()) {
-			if (declares(current, name, parameters)) {
+	private static Optional<JavaClass> foreignSuperclass(JavaClass receiver, String name, List<String> parameters) {
+		Optional<JavaClass> current = Optional.of(receiver);
+		while (current.isPresent() && isWrittenByTheStudent(current.get())) {
+			if (declares(current.get(), name, parameters)) {
 				return Optional.empty();
 			}
-			Optional<JavaClass> superclass = current.getRawSuperclass();
-			if (superclass.isEmpty()) {
-				return Optional.empty();
+			current = current.get().getRawSuperclass();
+		}
+		return current;
+	}
+
+	/**
+	 * Tells whether a class takes the body of a method from the JDK. A library's
+	 * own body is not forbidden.
+	 *
+	 * @param type       the class that has the method
+	 * @param name       the method name
+	 * @param parameters the binary names of the parameter types
+	 * @return {@code true} if it does
+	 */
+	private static boolean hasABodyInTheJdk(Class<?> type, String name, List<String> parameters) {
+		Class<?> current = type;
+		while (current != null && !declares(current, name, parameters)) {
+			current = current.getSuperclass();
+		}
+		return current != null && (current.getClassLoader() == null
+				|| current.getClassLoader() == ClassLoader.getPlatformClassLoader());
+	}
+
+	/**
+	 * Lists the classes of the running Java a forbidden entry without parameters is
+	 * about: the class it names, the class of the method it names, or every class
+	 * of the package it names, each with its nested classes. An entry for another
+	 * Java version names none.
+	 *
+	 * @param forbidden the entry
+	 * @return the classes
+	 * @throws SecurityException if the classes of a package cannot be listed
+	 */
+	private static Stream<Class<?>> classesNamedBy(String forbidden) {
+		int member = Math.max(0, forbidden.lastIndexOf('.'));
+		return loadRuntimeClass(forbidden).or(() -> loadRuntimeClass(forbidden.substring(0, member)))
+				.map(ForbiddenMethodMatcher::withNestedClasses).orElseGet(() -> classesOfPackage(forbidden).stream());
+	}
+
+	/**
+	 * Lists a class and all classes nested in it.
+	 *
+	 * @param type the class
+	 * @return the classes
+	 */
+	private static Stream<Class<?>> withNestedClasses(Class<?> type) {
+		return Stream.concat(Stream.of(type),
+				Arrays.stream(type.getDeclaredClasses()).flatMap(ForbiddenMethodMatcher::withNestedClasses));
+	}
+
+	/**
+	 * Lists the classes the JDK has in a package and in the packages below it.
+	 *
+	 * @param packageName the package
+	 * @return the classes, none if this Java version has no such package
+	 * @throws SecurityException if they cannot be listed
+	 */
+	private static List<Class<?>> classesOfPackage(String packageName) {
+		Path modules = FileSystems.getFileSystem(URI.create(JDK_SCHEME + ":/")).getPath("/modules");
+		try (Stream<Path> folders = Files.list(modules)) {
+			List<Class<?>> classes = new ArrayList<>();
+			for (Path module : folders.toList()) {
+				Path folder = module.resolve(packageName.replace('.', '/'));
+				if (Files.isDirectory(folder)) {
+					try (Stream<Path> files = Files.walk(folder)) {
+						files.map(file -> module.relativize(file).toString()).filter(file -> file.endsWith(".class"))
+								.map(file -> file.substring(0, file.length() - ".class".length()).replace('/', '.'))
+								.flatMap(name -> loadRuntimeClass(name).stream()).forEach(classes::add);
+					}
+				}
 			}
-			current = superclass.get();
+			return classes;
+		} catch (IOException unreadable) {
+			throw new SecurityException(
+					Messages.localized("security.architecture.wala.inherited.target.unclassifiable", packageName),
+					unreadable);
 		}
-		Optional<Class<?>> runtimeClass = loadRuntimeClass(current.getName());
-		if (runtimeClass.isEmpty()) {
-			return Optional.of(current.getName());
-		}
-		while (runtimeClass.isPresent()) {
-			if (declares(runtimeClass.get(), name, parameters)) {
-				return runtimeClass.map(Class::getName);
-			}
-			runtimeClass = Optional.ofNullable(runtimeClass.get().getSuperclass());
-		}
-		return Optional.empty();
 	}
 
 	/**
@@ -365,8 +563,36 @@ public final class ForbiddenMethodMatcher {
 	 * @throws SecurityException if the methods of the class cannot be read
 	 */
 	private static boolean declares(Class<?> type, String name, List<String> parameters) {
+		return methodsCalledBy(type, name, parameters).anyMatch(method -> !Modifier.isAbstract(method.getModifiers()));
+	}
+
+	/**
+	 * Tells whether a class of the running Java has a method other classes inherit,
+	 * with or without a body.
+	 *
+	 * @param type       the class
+	 * @param name       the method name
+	 * @param parameters the binary names of the parameter types
+	 * @return {@code true} if it does
+	 * @throws SecurityException if the methods of the class cannot be read
+	 */
+	private static boolean names(Class<?> type, String name, List<String> parameters) {
+		return methodsCalledBy(type, name, parameters).findAny().isPresent();
+	}
+
+	/**
+	 * Lists the methods of a class of the running Java that have the name and the
+	 * parameters of a call and that other classes inherit.
+	 *
+	 * @param type       the class
+	 * @param name       the method name
+	 * @param parameters the binary names of the parameter types
+	 * @return the methods
+	 * @throws SecurityException if the methods of the class cannot be read
+	 */
+	private static Stream<Method> methodsCalledBy(Class<?> type, String name, List<String> parameters) {
 		try {
-			return Arrays.stream(type.getDeclaredMethods()).anyMatch(method -> method.getName().equals(name)
+			return Arrays.stream(type.getDeclaredMethods()).filter(method -> method.getName().equals(name)
 					&& isInherited(method)
 					&& Arrays.stream(method.getParameterTypes()).map(Class::getName).toList().equals(parameters));
 		} catch (LinkageError invalidRuntimeType) {
@@ -377,15 +603,14 @@ public final class ForbiddenMethodMatcher {
 	}
 
 	/**
-	 * Tells whether a class in another package inherits a method with its body.
+	 * Tells whether a class in another package inherits a method.
 	 *
 	 * @param method the method
 	 * @return {@code true} if it does
 	 */
 	private static boolean isInherited(Method method) {
 		int modifiers = method.getModifiers();
-		return (Modifier.isPublic(modifiers) || Modifier.isProtected(modifiers)) && !Modifier.isStatic(modifiers)
-				&& !Modifier.isAbstract(modifiers);
+		return (Modifier.isPublic(modifiers) || Modifier.isProtected(modifiers)) && !Modifier.isStatic(modifiers);
 	}
 
 	/**
@@ -494,24 +719,26 @@ public final class ForbiddenMethodMatcher {
 	 * @return whether the class or one of its supertypes has that name
 	 */
 	private static boolean hasNamedSupertype(Class<?> targetClass, String forbiddenOwner) {
-		Deque<Class<?>> pending = new ArrayDeque<>();
+		return supertypesOf(targetClass).stream().map(Class::getName).anyMatch(forbiddenOwner::equals);
+	}
+
+	/**
+	 * Lists a class with all its superclasses and interfaces.
+	 *
+	 * @param type the class
+	 * @return the types an object of the class has
+	 */
+	private static Set<Class<?>> supertypesOf(Class<?> type) {
+		Deque<Class<?>> pending = new ArrayDeque<>(List.of(type));
 		Set<Class<?>> visited = new HashSet<>();
-		pending.add(targetClass);
 		while (!pending.isEmpty()) {
 			Class<?> current = pending.removeFirst();
-			if (!visited.add(current)) {
-				continue;
+			if (visited.add(current)) {
+				Optional.ofNullable(current.getSuperclass()).ifPresent(pending::addLast);
+				pending.addAll(List.of(current.getInterfaces()));
 			}
-			if (forbiddenOwner.equals(current.getName())) {
-				return true;
-			}
-			Class<?> superclass = current.getSuperclass();
-			if (superclass != null) {
-				pending.addLast(superclass);
-			}
-			pending.addAll(List.of(current.getInterfaces()));
 		}
-		return false;
+		return visited;
 	}
 
 	/**
