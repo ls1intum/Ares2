@@ -446,7 +446,7 @@ public final class JavaArchunitSupervisedClasses {
 	 * @throws SecurityException if the folder of the languages cannot be read
 	 */
 	private static List<Path> furtherGradleOutputs(Path javaOutput) {
-		Path languages = javaOutput.getParent().getParent();
+		Path languages = javaOutput.resolve("../..").normalize();
 		Path resources = languages.resolveSibling(RESOURCES_OUTPUT);
 		if (!Files.isDirectory(languages)) {
 			return List.of(resources);
