@@ -27,6 +27,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import de.tum.cit.ase.ares.api.internal.SecurityViolationFeedbackTexts;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
 
@@ -142,6 +143,47 @@ class PrecompileGuardTest {
 	}
 
 	/**
+	 * What the guard says about a failed generated check follows the feedback level
+	 * of the policy: at MEDIUM and LOW only the fixed text, without the name of the
+	 * check or of the class, and at DEBUG the report with the category that would
+	 * allow the access, or the report alone, as here, for a fixed rule.
+	 *
+	 * @param analysis the engine, {@code ARCHUNIT} or {@code WALA}
+	 * @param tempDir  the folder for the made-up exercises
+	 * @throws Exception if a step fails to start
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "ARCHUNIT", "WALA" })
+	void aFailedGeneratedCheckFollowsTheFeedbackLevel(String analysis, @TempDir Path tempDir) throws Exception {
+		Map<String, String> sources = Map.of("Main", MAIN, "Reflective", REFLECTIVE);
+		for (String level : List.of("MEDIUM", "LOW")) {
+			String shortened = run(analysis, "INSTRUMENTATION", tempDir.resolve(level), sources, true, false, EXERCISE,
+					feedbackAt(level));
+
+			assertTrue(shortened.lines()
+					.anyMatch(("GUARD_REFUSED " + SecurityViolationFeedbackTexts.low())::equals), shortened);
+		}
+		String debug = run(analysis, "INSTRUMENTATION", tempDir.resolve("DEBUG"), sources, true, false, EXERCISE,
+				feedbackAt("DEBUG"));
+
+		assertTrue(debug.contains("GUARD_REFUSED " + Messages.localized("security.precompile.guard.check.failed",
+				"classLoadingShouldNotBeAccessed", "")) && debug.contains("Reflective"), debug);
+	}
+
+	/**
+	 * The policy lines that choose a feedback level.
+	 *
+	 * @param level the level
+	 * @return the lines, to be added at the end of a policy
+	 */
+	private static String feedbackAt(String level) {
+		return String.join("\n", "  theFollowingTestBehaviorIsConfigured:",
+				"    regardingTheFailureFeedbackForTheTestCases:",
+				"      onlyPrivilegedExceptionsAreReported: false",
+				"      theSecurityViolationFeedbackLevelIs: " + level, "");
+	}
+
+	/**
 	 * A student class in the package the Ares classes were copied into, which the
 	 * runtime would trust by name, stops the run in both engines, while the same
 	 * code elsewhere does not.
@@ -196,7 +238,7 @@ class PrecompileGuardTest {
 		String previous = "WALA".equals(analysis) ? "ARCHUNIT" : "WALA";
 		Path earlierTest = tempDir.resolve("project/src/test/java")
 				.resolve(generatedChecks(previous).replace('.', '/') + ".java");
-		generate(previous, "INSTRUMENTATION", tempDir, Map.of("Main", MAIN), false, EXERCISE);
+		generate(previous, "INSTRUMENTATION", tempDir, Map.of("Main", MAIN), false, EXERCISE, "");
 		assertTrue(Files.exists(earlierTest));
 		String regenerated = run(analysis, "INSTRUMENTATION", tempDir, Map.of("Main", MAIN), true, false);
 
@@ -324,10 +366,8 @@ class PrecompileGuardTest {
 	}
 
 	/**
-	 * Builds the exercise as
-	 * {@link #run(String, String, Path, Map, boolean, boolean)} does, with the
-	 * student sources in the exercise package and the policy naming the given
-	 * package.
+	 * Builds the exercise with the default test behaviour, see
+	 * {@link #run(String, String, Path, Map, boolean, boolean, String, String)}.
 	 *
 	 * @param analysis      the engine
 	 * @param aop           the runtime enforcement
@@ -343,7 +383,31 @@ class PrecompileGuardTest {
 	 */
 	private static String run(String analysis, String aop, Path root, Map<String, String> sources, boolean withAgent,
 			boolean weave, String policyPackage) throws Exception {
-		generate(analysis, aop, root, sources, weave, policyPackage);
+		return run(analysis, aop, root, sources, withAgent, weave, policyPackage, "");
+	}
+
+	/**
+	 * Builds the exercise as
+	 * {@link #run(String, String, Path, Map, boolean, boolean)} does, with the
+	 * student sources in the exercise package and the policy naming the given
+	 * package.
+	 *
+	 * @param analysis      the engine
+	 * @param aop           the runtime enforcement
+	 * @param root          the folder for this exercise
+	 * @param sources       the student sources, by class name below the exercise
+	 *                      package
+	 * @param withAgent     whether to start the run with the generated agent
+	 * @param weave         whether to compile the student classes with the
+	 *                      generated aspects
+	 * @param policyPackage the package the policy supervises
+	 * @param behaviour     the policy lines on the test behaviour, possibly none
+	 * @return what the run printed
+	 * @throws Exception if a step fails
+	 */
+	private static String run(String analysis, String aop, Path root, Map<String, String> sources, boolean withAgent,
+			boolean weave, String policyPackage, String behaviour) throws Exception {
+		generate(analysis, aop, root, sources, weave, policyPackage, behaviour);
 		Path project = root.resolve("project");
 		Path mainSources = project.resolve("src/main/java");
 		Path studentClasses = project.resolve("target/classes");
@@ -379,10 +443,11 @@ class PrecompileGuardTest {
 	 * @param sources       the student sources, by class name below the package
 	 * @param weave         whether the student classes are woven later
 	 * @param policyPackage the supervised package
+	 * @param behaviour     the policy lines on the test behaviour, possibly none
 	 * @throws Exception if a step fails
 	 */
 	private static void generate(String analysis, String aop, Path root, Map<String, String> sources, boolean weave,
-			String policyPackage) throws Exception {
+			String policyPackage, String behaviour) throws Exception {
 		Path project = Files.createDirectories(root.resolve("project"));
 		Files.writeString(project.resolve("pom.xml"), "<project/>");
 		Path mainSources = project.resolve("src/main/java");
@@ -394,7 +459,8 @@ class PrecompileGuardTest {
 			ExerciseCompiler.compile(mainSources, studentClasses, libraries(), root.resolve("ajc-classes.log"));
 		}
 		Path testSources = Files.createDirectories(project.resolve("src/test/java"));
-		Path policy = Files.writeString(root.resolve("policy.yaml"), policy(analysis, aop, policyPackage));
+		Path policy = Files.writeString(root.resolve("policy.yaml"), behaviour.isEmpty() ? policy(analysis, aop, policyPackage)
+				: policy(analysis, aop, policyPackage).replace("PolicyVersion: 1", "PolicyVersion: 2") + behaviour);
 		SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(policy).projectFolderPath(project).build()
 				.createTestCases().writeTestCases(testSources);
 	}

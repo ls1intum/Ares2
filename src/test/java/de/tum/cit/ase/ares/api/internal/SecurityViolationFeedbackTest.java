@@ -890,6 +890,70 @@ class SecurityViolationFeedbackTest {
 	}
 
 	/**
+	 * What the JVM throws when a class whose initialiser failed is used again: the
+	 * first failure is only kept as text, inside the cause.
+	 *
+	 * @param first the first failure
+	 * @return the failure of the later use
+	 */
+	private static NoClassDefFoundError laterUseAfter(Throwable first) {
+		NoClassDefFoundError later = new NoClassDefFoundError("Could not initialize class Student");
+		later.initCause(new ExceptionInInitializerError("Exception " + first + " [in thread \"main\"]"));
+		return later;
+	}
+
+	/**
+	 * A class whose initialiser Ares blocked fails again on every later use, and
+	 * the JVM then quotes the blocked action. MEDIUM, LOW and privileged-only
+	 * reporting show the fixed text instead, DEBUG the quoted text without a hint,
+	 * and HIGH the report as it is. The quote is found by the class of the blocked
+	 * action or by the opening of its message, in both languages.
+	 *
+	 * @throws ReflectiveOperationException if the violation cannot be created
+	 */
+	@Test
+	void aLaterUseOfAClassWithABlockedInitialiserFollowsTheLevel() throws ReflectiveOperationException {
+		Locale.setDefault(Locale.ENGLISH);
+		Throwable quoted = laterUseAfter(realViolation());
+		for (Throwable failure : List.of(quoted, laterUseAfter(new RuntimeException(realViolation())),
+				laterUseAfter(new IllegalStateException(HIGH)), new RuntimeException("around", quoted),
+				laterUseAfter(new IllegalStateException(
+						"Ares Sicherheitsfehler (Grund: Student-Code; Phase: Ausf\u00fchrung): /etc/passwd")))) {
+			for (String policy : List.of("lowPolicy", "privilegedHighPolicy", "privilegedDebugPolicy")) {
+				Throwable reported = ReportingUtils.processThrowable(failure, contextFor(policy));
+				assertThat(reported).isExactlyInstanceOf(SecurityException.class).hasMessage(LOW_TEXT).hasNoCause()
+						.hasNoSuppressedExceptions();
+				assertThat(reported.getStackTrace()).isEmpty();
+				assertThat(ReportingUtils.processLifecycleFailure(failure, contextFor(policy))).hasMessage(LOW_TEXT);
+			}
+		}
+		assertThat(ReportingUtils.processThrowable(quoted, contextFor("debugPolicy")))
+				.hasMessage(quoted.getCause().getMessage());
+		assertThat(ReportingUtils.processThrowable(quoted, contextFor("noPolicy")))
+				.isInstanceOf(NoClassDefFoundError.class).hasMessageContaining("Could not initialize class Student")
+				.hasRootCauseMessage(quoted.getCause().getMessage());
+		assertThat(ReportingUtils.processLifecycleFailure(quoted, contextFor("noPolicy"))).isSameAs(quoted);
+	}
+
+	/**
+	 * A class whose initialiser failed for a reason of its own keeps its report at
+	 * LOW, and a blocked action beside a quoted one is still the one reported.
+	 *
+	 * @throws ReflectiveOperationException if the violation cannot be created
+	 */
+	@Test
+	void aLaterUseAfterAnOrdinaryFailureKeepsItsReport() throws ReflectiveOperationException {
+		Locale.setDefault(Locale.ENGLISH);
+		Throwable ordinary = laterUseAfter(new IllegalStateException("no blocked action"));
+		assertThat(ReportingUtils.processThrowable(ordinary, contextFor("lowPolicy")))
+				.isInstanceOf(NoClassDefFoundError.class).hasRootCauseMessage(ordinary.getCause().getMessage());
+
+		Throwable both = laterUseAfter(realViolation());
+		both.addSuppressed(new RuntimeException(new RuntimeException(realViolation())));
+		assertThat(ReportingUtils.processThrowable(both, contextFor("privilegedHighPolicy"))).hasMessage(MEDIUM_TEXT);
+	}
+
+	/**
 	 * At HIGH, a failure whose own text already holds the blocked action's text
 	 * keeps its report.
 	 *

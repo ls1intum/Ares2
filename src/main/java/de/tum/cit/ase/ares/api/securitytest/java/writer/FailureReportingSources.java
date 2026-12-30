@@ -72,7 +72,8 @@ final class FailureReportingSources {
 	private static final String LISTENER_RULES = "@LISTENER_RULES@";
 
 	/**
-	 * Source text of the JUnit Jupiter hook, before the placeholders are filled.
+	 * Source text of the JUnit Jupiter hook, before the placeholders are filled. It
+	 * goes on in {@link #JUPITER_HOOK_COPY_SOURCE}.
 	 */
 	private static final String JUPITER_HOOK_SOURCE = """
 			package de.tum.cit.ase.ares.generated;
@@ -198,7 +199,12 @@ final class FailureReportingSources {
 							&& !type.equals("@PACKAGE@.ares.api.architecture.java.wala.JavaWalaTestCase")) {
 						return null;
 					}
-					return switch (context.getTestMethod().map(Method::getName).orElse("")) {
+					return categoryOfCheck(context.getTestMethod().map(Method::getName).orElse(""));
+				}
+
+				/** The policy category a generated architecture check belongs to, by its method name. */
+				private static String categoryOfCheck(String check) {
+					return switch (check) {
 					case "filesystemsShouldNotBeAccessed" -> "regardingFileSystemInteractions";
 					case "networkSystemShouldNotBeAccessed" -> "regardingNetworkConnections";
 					case "commandSystemShouldNotBeAccessed" -> "regardingCommandExecutions";
@@ -206,6 +212,18 @@ final class FailureReportingSources {
 					case "packageImportShouldNotBeAccessed" -> "regardingPackageImports";
 					default -> "theFollowingResourceAccessesArePermitted";
 					};
+				}
+
+				/**
+				 * A failed architecture check as the guard reports it, which runs the checks
+				 * before the first test: at the feedback level, as the test itself shows it.
+				 *
+				 * @param check     the method name of the check
+				 * @param throwable the real failure
+				 * @return the failure to report, the same one when it is shown unchanged
+				 */
+				public static Throwable failedCheck(String check, Throwable throwable) {
+					return architectureReplacementFor(throwable, categoryOfCheck(check));
 				}
 
 				/**
@@ -721,14 +739,15 @@ final class FailureReportingSources {
 				 * causes, suppressed failures and the members of an {@code assertAll} group,
 				 * visiting at most the traversal budget. A part it cannot read is skipped while the
 				 * rest is still searched, so a blocked action elsewhere is found; without one,
-				 * {@link #UNSEARCHED} when the budget ran out first or a part could not be read,
-				 * since a failure above it may quote it.
+				 * a failure of the JVM that quotes one, or {@link #UNSEARCHED} when the budget ran
+				 * out first or a part could not be read, since a failure above it may quote it.
 				 */
 				private static Throwable violationIn(Throwable throwable) {
 					java.util.Set<Throwable> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 					java.util.ArrayDeque<Throwable> pending = new java.util.ArrayDeque<>();
 					pending.add(throwable);
 					boolean complete = true;
+					Throwable quoting = null;
 					while (!pending.isEmpty() && seen.size() < TRAVERSAL_LIMIT) {
 						Throwable current = pending.poll();
 						if (!seen.add(current)) {
@@ -737,10 +756,31 @@ final class FailureReportingSources {
 						if (isViolation(current)) {
 							return current;
 						}
+						if (quoting == null && quotesAViolation(current)) {
+							quoting = current;
+						}
 						boolean causeReadable = safeCauseAccessor(current) || fromGeneratedHooks(current.getClass());
 						complete &= queueAttached(current, causeReadable, pending) && causeReadable;
 					}
+					if (quoting != null) {
+						return quoting;
+					}
 					return pending.isEmpty() && complete ? null : UNSEARCHED;
+				}
+
+				/** The opening of a blocked action's message, in English or in German. */
+				private static final java.util.regex.Pattern STUDENT_CODE_OPENING = java.util.regex.Pattern
+						.compile("Ares (Security Error [(]Reason|Sicherheitsfehler [(]Grund): Student-Code;");
+
+				/**
+				 * Whether a failure is the JVM's answer to using a class again whose initialiser
+				 * failed, and quotes a blocked action: the first failure is then only kept as text,
+				 * known by the class or the opening of the message. Its kind stays unknown.
+				 */
+				private static boolean quotesAViolation(Throwable failure) {
+					String text = failure.getClass() == ExceptionInInitializerError.class ? failure.getMessage() : null;
+					return text != null && (VIOLATION_TYPES.stream().anyMatch(text::contains)
+							|| STUDENT_CODE_OPENING.matcher(text).find());
 				}
 
 				/** What the search returns when its budget ran out before it saw every attached failure. */
@@ -851,6 +891,13 @@ final class FailureReportingSources {
 					}
 				}
 
+			""";
+
+	/**
+	 * The rest of that source text, which copies a failure and words a blocked
+	 * action. It is apart because one Java constant cannot hold both.
+	 */
+	private static final String JUPITER_HOOK_COPY_SOURCE = """
 				/** How long reading a failure for its copy may take, in milliseconds. */
 				private static final long COPY_BOUND_MILLIS = 2000;
 
@@ -1376,7 +1423,7 @@ final class FailureReportingSources {
 					if ("DEBUG".equals(@SETTINGS@.@LEVEL@) && !@SETTINGS@.@ENABLED@) {
 						Throwable full = fullViolation(violation);
 						String report = String.valueOf(full.getMessage());
-						rendered = new SecurityException("uninspectable".equals(kind) || "protected".equals(kind) ? report
+						rendered = new SecurityException(java.util.Set.of("uninspectable", "protected", "unknown").contains(kind) ? report
 								: report + System.lineSeparator() + hintOf(kind, action, target, report));
 						rendered.setStackTrace(full.getStackTrace());
 					} else {
@@ -1684,7 +1731,7 @@ final class FailureReportingSources {
 	@Nonnull
 	static String jupiterHook(@Nonnull String messagesClass, @Nonnull Optional<String> policyFile,
 			@Nonnull String failureMessage, int policyVersion) {
-		return fill(JUPITER_HOOK_SOURCE, messagesClass)
+		return fill(JUPITER_HOOK_SOURCE.concat(JUPITER_HOOK_COPY_SOURCE), messagesClass)
 				.replace(POLICY_FILE, policyFile.map(FailureReportingSources::javaLiteral).orElse("null"))
 				.replace(LISTENER_RULES, String.valueOf(policyVersion >= AresConstants.NETWORK_LISTENER_POLICY_VERSION))
 				.replace(FAILURE_MESSAGE, messageExpression(failureMessage));

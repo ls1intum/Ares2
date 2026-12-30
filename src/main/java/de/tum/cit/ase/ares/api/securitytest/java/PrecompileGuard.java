@@ -46,6 +46,12 @@ public final class PrecompileGuard implements LauncherSessionListener {
 	/** The copied weaving check, present when AspectJ was chosen. */
 	private static final String WEAVING_CHECK = "de.tum.cit.ase.ares.api.aop.java.aspectj.JavaAspectJWeavingCheck";
 
+	/**
+	 * The package of the classes Precompile generates. It is written in two pieces,
+	 * so the copy step does not rewrite it.
+	 */
+	private static final String GENERATED_PACKAGE = "de.tum." + "cit.ase.ares.generated.";
+
 	/** Creates the guard; JUnit calls this when it reads the registration. */
 	public PrecompileGuard() {
 		super();
@@ -202,11 +208,65 @@ public final class PrecompileGuard implements LauncherSessionListener {
 			try {
 				test.invoke(checks.getDeclaredConstructor().newInstance());
 			} catch (InvocationTargetException failed) {
-				throw refusal("security.precompile.guard.check.failed", failed.getCause(), test.getName(),
-						String.valueOf(failed.getCause().getMessage()));
+				throw failedCheck(test.getName(), failed.getCause(), feedbackLevel());
 			} catch (ReflectiveOperationException | RuntimeException unusable) {
 				throw refusal("security.precompile.guard.incomplete", unusable, checks.getName());
 			}
+		}
+	}
+
+	/**
+	 * Reads the feedback level of the policy. Precompile writes the class holding
+	 * it only when the policy asks for more than the defaults.
+	 *
+	 * @return the level, {@code HIGH} when the policy sets none
+	 * @throws SecurityException if the class is there but cannot be read
+	 */
+	@Nonnull
+	static String feedbackLevel() {
+		try {
+			return String.valueOf(Class.forName(GENERATED_PACKAGE + "GeneratedTestBehaviorSettings")
+					.getField("REGARDING_THE_FAILURE_FEEDBACK_THE_SECURITY_VIOLATION_FEEDBACK_LEVEL").get(null));
+		} catch (ClassNotFoundException noneSet) {
+			return "HIGH";
+		} catch (ReflectiveOperationException | RuntimeException | LinkageError unreadable) {
+			throw refusal("security.precompile.guard.settings.unreadable", unreadable,
+					GENERATED_PACKAGE + "GeneratedTestBehaviorSettings");
+		}
+	}
+
+	/**
+	 * Builds the refusal for a failed architecture check at the feedback level. The
+	 * generated failure reporting words it, so the guard says no more than the test
+	 * itself would. Without that class, only that something was blocked is said.
+	 *
+	 * @param check   the name of the check
+	 * @param failure why it failed
+	 * @param level   the feedback level
+	 * @return the refusal to throw
+	 */
+	@Nonnull
+	static SecurityException failedCheck(@Nonnull String check, @Nonnull Throwable failure, @Nonnull String level) {
+		Throwable shown = "HIGH".equals(level) ? failure : reportedFailure(check, failure);
+		if (shown == failure || "DEBUG".equals(level) && shown != null) {
+			return refusal("security.precompile.guard.check.failed", shown, check, String.valueOf(shown.getMessage()));
+		}
+		return refusal("reporting.security.violation.low", null);
+	}
+
+	/**
+	 * Asks the generated failure reporting how a failed check is shown.
+	 *
+	 * @param check   the name of the check
+	 * @param failure why it failed
+	 * @return the failure to show, or null if the reporting cannot be used
+	 */
+	private static Throwable reportedFailure(@Nonnull String check, @Nonnull Throwable failure) {
+		try {
+			return (Throwable) Class.forName(GENERATED_PACKAGE + "GeneratedFailureReporting")
+					.getMethod("failedCheck", String.class, Throwable.class).invoke(null, check, failure);
+		} catch (ReflectiveOperationException | RuntimeException | LinkageError unusable) {
+			return null;
 		}
 	}
 
