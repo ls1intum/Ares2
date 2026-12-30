@@ -68,6 +68,12 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	private static final String UNRESOLVED_THREAD_CLASS = "<unresolved-thread-class>";
 
 	/**
+	 * The generated hook that prepares every test, the only class that may renew
+	 * the thread numbers. The name is split so the copy step does not rewrite it.
+	 */
+	private static final String GENERATED_TEST_GATE = "de.tum.cit." + "ase.ares.generated.GeneratedTestGate";
+
+	/**
 	 * The generated precompile timeout, whose worker thread is exempt like
 	 * {@code TimeoutUtils}'s. Split so precompile copying, which rewrites every
 	 * "de.tum.cit.ase" in this file to the exercise package, leaves it intact.
@@ -2349,11 +2355,26 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	private static void acceptRegistration(@Nullable Class<?> hook, @Nonnull Class<?> caller,
 			@Nonnull String copiedChecksPrefix) {
 		if (hook != null && hook == caller && hook.getClassLoader() != null
-				&& hook.getName().equals(generatedHookOf(hook.getName()))
+				&& (GENERATED_TEST_GATE.equals(hook.getName())
+						|| hook.getName().equals(generatedHookOf(hook.getName())))
 				&& isTheGeneratedHook(hook, hook.getName(), copiedChecksPrefix, hook.getClassLoader())
 				&& !GENERATED_HOOK_LOADER.compareAndSet(null, hook.getClassLoader())
 				&& GENERATED_HOOK_LOADER.get() != hook.getClassLoader()) {
 			CONFLICTING_HOOK_REGISTRATION.set(true);
+		}
+	}
+
+	/**
+	 * Gives the next test the policy's thread numbers again. Only the generated
+	 * hook that prepares the tests may ask, from its own code; any other caller
+	 * changes nothing.
+	 */
+	public static void renewThreadNumbersForTheNextTest() {
+		Class<?> caller = java.lang.StackWalker.getInstance(java.lang.StackWalker.Option.RETAIN_CLASS_REFERENCE)
+				.getCallerClass();
+		if (GENERATED_TEST_GATE.equals(caller.getName())
+				&& isTheGeneratedHook(caller, GENERATED_TEST_GATE, copiedChecksPrefix(), trustedLoader())) {
+			renewThreadNumbers();
 		}
 	}
 

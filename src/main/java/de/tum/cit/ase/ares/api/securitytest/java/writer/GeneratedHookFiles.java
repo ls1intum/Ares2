@@ -219,6 +219,16 @@ final class GeneratedHookFiles {
 	}
 
 	/**
+	 * Whether the exercise certainly runs a JUnit version with class templates,
+	 * which came with 5.13.
+	 *
+	 * @return false when the version is older or unclear
+	 */
+	boolean knowsClassTemplates() {
+		return ExerciseJUnitVersion.isCertainlyAtLeast(projectRoot, 5, 13);
+	}
+
+	/**
 	 * Writes one generated source file into the reserved package.
 	 *
 	 * @param testFolderPath the test source root.

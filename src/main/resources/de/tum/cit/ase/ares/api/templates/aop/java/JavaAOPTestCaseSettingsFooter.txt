@@ -1,4 +1,11 @@
     /**
+     * The policy's thread numbers as written. Creating a thread lowers a copy, so
+     * the next test can start with these again.
+     */
+    private static final int[] THREAD_NUMBERS_OF_THE_POLICY = threadNumberAllowedToBeCreated == null ? null
+            : threadNumberAllowedToBeCreated.clone();
+
+    /**
      * Pins every file permission path when the generated settings are first used,
      * never at build time, and keeps the links the overwrite, create and delete
      * lists name with the very lists they belong to. Under AspectJ it also makes

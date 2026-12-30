@@ -205,6 +205,13 @@ final class HiddenTestsSources {
 					return opaque(failure);
 				}
 
+				/** The result of a hidden test another generated hook does not let run. */
+				static Throwable refused(ExtensionContext context) {
+					return isHeldBack(context)
+							? new HiddenTestScheduled(@MESSAGES@.localized("test_guard.hidden_test_before_deadline_message", @SETTINGS@.@DEADLINE_TEXT@))
+							: new HiddenTestFailure();
+				}
+
 				/**
 				 * Makes JUnit hand the constructor interception the context of the test method,
 				 * so a per-test instance is judged by its own test and the classes it builds. A

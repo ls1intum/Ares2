@@ -3,14 +3,22 @@ package de.tum.cit.ase.ares.api.securitytest.java;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.security.CodeSource;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.ServiceLoader;
 import java.util.Set;
 
 import javax.annotation.Nonnull;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.Extension;
+import org.junit.platform.engine.ConfigurationParameters;
+import org.junit.platform.engine.TestEngine;
+import org.junit.platform.launcher.LauncherDiscoveryListener;
+import org.junit.platform.launcher.LauncherDiscoveryRequest;
 import org.junit.platform.launcher.LauncherSession;
 import org.junit.platform.launcher.LauncherSessionListener;
 
@@ -52,21 +60,105 @@ public final class PrecompileGuard implements LauncherSessionListener {
 	 */
 	private static final String GENERATED_PACKAGE = "de.tum." + "cit.ase.ares.generated.";
 
+	/** The generated hook that lets every test of a refused exercise fail. */
+	private static final String GATE = GENERATED_PACKAGE + "GeneratedTestGate";
+
+	/** The only test engine whose tests that hook can refuse. */
+	private static final String JUPITER_ENGINE = "org.junit.jupiter.engine.JupiterTestEngine";
+
+	/** JUnit's settings for loading extensions, up to their last word. */
+	private static final String AUTODETECTION = "junit.jupiter.extensions.autodetection.";
+
+	/** Why no test may run, or null when the student's code passed. */
+	private static volatile SecurityException refusedCode = null;
+
 	/** Creates the guard; JUnit calls this when it reads the registration. */
 	public PrecompileGuard() {
 		super();
 	}
 
 	/**
-	 * Runs every check of {@link #verify()} when JUnit opens a test run, so a
-	 * failure stops the run before any test, and with it any student code, starts.
+	 * Runs every check of {@link #verify()} when JUnit opens a test run, before any
+	 * student code starts. Refused student code lets every test fail with the
+	 * reason where the generated hook can do that; anything else that fails, or a
+	 * missing hook, stops the whole run.
 	 *
 	 * @param session the test run JUnit opens
-	 * @throws SecurityException if Ares would not enforce the policy
+	 * @throws SecurityException if the run must stop
 	 */
 	@Override
 	public void launcherSessionOpened(@Nonnull LauncherSession session) {
-		verify();
+		refusedCode = null;
+		SecurityException refused = refusalOfTheCode();
+		if (refused == null) {
+			return;
+		}
+		if (!canRefuseEachTest()) {
+			throw refused;
+		}
+		refusedCode = refused;
+		session.getLauncher().registerLauncherDiscoveryListeners(new LauncherDiscoveryListener() {
+			@Override
+			public void launcherDiscoveryStarted(LauncherDiscoveryRequest request) {
+				if (!loadsTheGate(request.getConfigurationParameters())) {
+					throw refused;
+				}
+			}
+		});
+	}
+
+	/**
+	 * Why no test may run, for the generated hook that lets each test fail with it.
+	 *
+	 * @return the refusal, or null when the student's code passed
+	 */
+	public static SecurityException refusedCode() {
+		return refusedCode;
+	}
+
+	/**
+	 * Whether the generated hook can let each test fail: it was generated beside
+	 * this class, is registered with JUnit, and no other test engine could run
+	 * tests past it.
+	 *
+	 * @return true when it can
+	 */
+	private static boolean canRefuseEachTest() {
+		try {
+			Class<?> gate = Class.forName(GATE, false, PrecompileGuard.class.getClassLoader());
+			return locationOf(gate) != null && locationOf(gate).equals(locationOf(PrecompileGuard.class))
+					&& ServiceLoader.load(Extension.class).stream().anyMatch(provider -> provider.type() == gate)
+					&& ServiceLoader.load(TestEngine.class).stream()
+							.allMatch(provider -> JUPITER_ENGINE.equals(provider.type().getName()));
+		} catch (ClassNotFoundException | LinkageError | RuntimeException unusable) {
+			return false;
+		}
+	}
+
+	/**
+	 * The folder or archive a class was loaded from.
+	 *
+	 * @param type the class
+	 * @return its place as text, or null if it is not known
+	 */
+	private static String locationOf(@Nonnull Class<?> type) {
+		CodeSource source = type.getProtectionDomain().getCodeSource();
+		return source == null || source.getLocation() == null ? null : source.getLocation().toExternalForm();
+	}
+
+	/**
+	 * Whether a run's settings make JUnit load the generated hook: extensions are
+	 * detected, none is excluded, and the hook is among those included.
+	 *
+	 * @param settings the settings of the run
+	 * @return true when JUnit loads it
+	 */
+	private static boolean loadsTheGate(@Nonnull ConfigurationParameters settings) {
+		String included = settings.get(AUTODETECTION + "include").orElse("");
+		return settings.getBoolean(AUTODETECTION + "enabled").orElse(false)
+				&& settings.get(AUTODETECTION + "exclude").orElse("").isBlank()
+				&& (included.isBlank() || Arrays.stream(included.split(",")).map(String::strip)
+						.anyMatch(name -> "*".equals(name) || GATE.equals(name)));
 	}
 
 	/**
@@ -79,12 +171,47 @@ public final class PrecompileGuard implements LauncherSessionListener {
 	 * @throws SecurityException naming the first check that failed
 	 */
 	public static void verify() {
+		SecurityException refused = refusalOfTheCode();
+		if (refused != null) {
+			throw refused;
+		}
+	}
+
+	/**
+	 * Runs every check of {@link #verify()} and returns a refusal of the student's
+	 * code instead of throwing it.
+	 *
+	 * @return the refusal of a class outside the supervised package, else of the
+	 *         first failed architecture check, or null when the code passed
+	 * @throws SecurityException if Ares itself is not in place, naming a class
+	 *                           outside the package first
+	 */
+	private static SecurityException refusalOfTheCode() {
 		String aopMode = generatedAopMode();
-		JavaArchunitSupervisedClasses.requireEveryClassSupervised(SUPERVISED_PACKAGE, exemptedClasses());
-		requireRuntimeEnforcement(aopMode);
+		SecurityException unsupervised = unsupervisedClass();
+		try {
+			requireRuntimeEnforcement(aopMode);
+		} catch (SecurityException notInPlace) {
+			throw unsupervised != null ? unsupervised : notInPlace;
+		}
 		Class<?> checks = architectureChecks();
-		if (JavaArchunitSupervisedClasses.pinned(SUPERVISED_PACKAGE).iterator().hasNext()) {
-			runArchitectureChecks(checks);
+		if (unsupervised != null || !JavaArchunitSupervisedClasses.pinned(SUPERVISED_PACKAGE).iterator().hasNext()) {
+			return unsupervised;
+		}
+		return failedArchitectureCheck(checks);
+	}
+
+	/**
+	 * The refusal of a production class outside the supervised package.
+	 *
+	 * @return the refusal, or null when every class is supervised
+	 */
+	private static SecurityException unsupervisedClass() {
+		try {
+			JavaArchunitSupervisedClasses.requireEveryClassSupervised(SUPERVISED_PACKAGE, exemptedClasses());
+			return null;
+		} catch (SecurityException unsupervised) {
+			return unsupervised;
 		}
 	}
 
@@ -197,6 +324,21 @@ public final class PrecompileGuard implements LauncherSessionListener {
 	 * @throws SecurityException naming the failed check and its message
 	 */
 	static void runArchitectureChecks(@Nonnull Class<?> checks) {
+		SecurityException failed = failedArchitectureCheck(checks);
+		if (failed != null) {
+			throw failed;
+		}
+	}
+
+	/**
+	 * Runs the test methods of the generated class as
+	 * {@link #runArchitectureChecks} does, and returns the first failure.
+	 *
+	 * @param checks the generated test class
+	 * @return the refusal naming the failed check, or null when all passed
+	 * @throws SecurityException if a check cannot be run
+	 */
+	private static SecurityException failedArchitectureCheck(@Nonnull Class<?> checks) {
 		List<Method> tests = new ArrayList<>();
 		for (Method method : checks.getDeclaredMethods()) {
 			if (method.isAnnotationPresent(Test.class)) {
@@ -208,11 +350,12 @@ public final class PrecompileGuard implements LauncherSessionListener {
 			try {
 				test.invoke(checks.getDeclaredConstructor().newInstance());
 			} catch (InvocationTargetException failed) {
-				throw failedCheck(test.getName(), failed.getCause(), feedbackLevel());
+				return failedCheck(test.getName(), failed.getCause(), feedbackLevel());
 			} catch (ReflectiveOperationException | RuntimeException unusable) {
 				throw refusal("security.precompile.guard.incomplete", unusable, checks.getName());
 			}
 		}
+		return null;
 	}
 
 	/**

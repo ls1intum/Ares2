@@ -59,8 +59,8 @@ final class FailureReportingWriter {
 	 * Writes or removes the failure-reporting hooks for the policy's setting.
 	 *
 	 * @param configuration  the policy's behaviour configuration.
-	 * @param byDefault      whether to write the hook, without a sentinel test, even
-	 *                       if the policy does not need it.
+	 * @param byDefault      whether to write the hook, without a sentinel test,
+	 *                       even if the policy does not need it.
 	 * @param packageName    the exercise package the copied Ares classes live in.
 	 * @param testFolderPath the test source root.
 	 * @param policyFile     the policy's file name, which the DEBUG hints name;
@@ -83,11 +83,10 @@ final class FailureReportingWriter {
 		String messagesClass = packageName + ".ares.api.localization.Messages";
 		List<Path> written = new ArrayList<>();
 		written.add(hookFiles.writeSource(testFolderPath, FailureReportingSources.JUPITER_HOOK,
-						FailureReportingSources.jupiterHook(messagesClass, policyFile,
-								configuration.regardingTheFailureFeedbackForTheTestCases()
-										.theFailureMessageForOtherExceptionsIs(),
-								timeoutLength(configuration),
-								policyVersion)));
+				FailureReportingSources.jupiterHook(messagesClass, policyFile,
+						configuration.regardingTheFailureFeedbackForTheTestCases()
+								.theFailureMessageForOtherExceptionsIs(),
+						timeoutLength(configuration), policyVersion)));
 		if (contributes(configuration)) {
 			written.add(hookFiles.writeSource(testFolderPath, FailureReportingSources.JUPITER_SENTINEL,
 					FailureReportingSources.jupiterSentinel(messagesClass)));

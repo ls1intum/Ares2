@@ -414,6 +414,18 @@ public abstract class JavaInstrumentationAdviceAbstractToolbox {
 	}
 
 	/**
+	 * Gives the next test the thread numbers of the policy again, in one step with
+	 * the check in {@link #checkAndDecrementSettingsArrayValue}. Only generated
+	 * settings keep them.
+	 */
+	static void renewThreadNumbers() {
+		synchronized (getSettingsLock()) {
+			int[] numbers = getValueFromSettings("THREAD_NUMBERS_OF_THE_POLICY");
+			setValueToSettings("threadNumberAllowedToBeCreated", numbers == null ? null : numbers.clone());
+		}
+	}
+
+	/**
 	 * Gives the text for a key in the active language. A key without a text, or
 	 * without the class holding the texts, stands for itself.
 	 *

@@ -310,8 +310,8 @@ final class ExerciseJUnitVersion {
 	 */
 	static void requireIncludeFilterSupport(@Nonnull Path projectRoot) {
 		Map<String, List<Definition>> definitions = definitions(projectRoot);
-		versionsByFile(projectRoot).forEach(
-				(file, versions) -> versions.forEach(version -> requireSupported(file, version, definitions)));
+		versionsByFile(projectRoot)
+				.forEach((file, versions) -> versions.forEach(version -> requireSupported(file, version, definitions)));
 	}
 
 	/**
@@ -329,10 +329,11 @@ final class ExerciseJUnitVersion {
 		try {
 			Map<String, List<Definition>> definitions = definitions(projectRoot);
 			List<String> readings = new ArrayList<>();
-			versionsByFile(projectRoot).forEach((file, versions) -> versions.forEach(version -> resolved(file, version,
-					definitions).forEach(resolution -> readings.add(resolution.value()))));
-			return !readings.isEmpty() && readings.stream().allMatch(
-					reading -> VERSION_NUMBER.matcher(reading).matches() && !isOlder(reading, major, minor));
+			versionsByFile(projectRoot)
+					.forEach((file, versions) -> versions.forEach(version -> resolved(file, version, definitions)
+							.forEach(resolution -> readings.add(resolution.value()))));
+			return !readings.isEmpty() && readings.stream()
+					.allMatch(reading -> VERSION_NUMBER.matcher(reading).matches() && !isOlder(reading, major, minor));
 		} catch (SecurityException unreadable) {
 			return false;
 		}
@@ -803,7 +804,7 @@ final class ExerciseJUnitVersion {
 	/**
 	 * Whether a version number is older than another one.
 	 *
-	 * @param version       the version, such as {@code 5.11.4}.
+	 * @param version     the version, such as {@code 5.11.4}.
 	 * @param wantedMajor the other version's first number.
 	 * @param wantedMinor the other version's second number.
 	 * @return true when it is older, and for a number too long to read, which Ares

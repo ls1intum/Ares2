@@ -95,9 +95,9 @@ class GeneratedDefaultReportingTest {
 				.runFresh(GeneratedCodeRuns.classPath(List.of(compiled, resources)), FIXTURE, true, include,
 						Locale.ENGLISH)
 				.testEvents().finished().stream()
-				.forEach(event -> event.getPayload(TestExecutionResult.class)
-						.flatMap(TestExecutionResult::getThrowable).ifPresent(failure -> reports.put(
-								event.getTestDescriptor().getDisplayName().replace("()", ""), failure)));
+				.forEach(event -> event.getPayload(TestExecutionResult.class).flatMap(TestExecutionResult::getThrowable)
+						.ifPresent(failure -> reports.put(event.getTestDescriptor().getDisplayName().replace("()", ""),
+								failure)));
 	}
 
 	/**

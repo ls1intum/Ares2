@@ -523,8 +523,7 @@ class PrecompileGuardTest {
 	 * @param root      the folder the log is written to
 	 * @throws Exception if the compiler cannot be started
 	 */
-	private static void compileWithAjc(Path output, String classPath, List<String> arguments, Path root)
-			throws Exception {
+	static void compileWithAjc(Path output, String classPath, List<String> arguments, Path root) throws Exception {
 		List<String> command = new ArrayList<>(List.of(java(), "-cp", JceGeneratedExerciseTest.compiler().toString(),
 				"org.aspectj.tools.ajc.Main", "-17", "-nowarn", "-d", output.toString(), "-classpath", classPath));
 		command.addAll(arguments);
@@ -541,7 +540,7 @@ class PrecompileGuardTest {
 	 * @param compiled    the compiled test classes
 	 * @throws IOException if a file cannot be copied
 	 */
-	private static void copyTemplates(Path testSources, Path compiled) throws IOException {
+	static void copyTemplates(Path testSources, Path compiled) throws IOException {
 		List<Path> templates;
 		try (Stream<Path> files = Files.walk(testSources)) {
 			templates = files.filter(file -> file.toString().endsWith(".txt")).collect(Collectors.toList());
@@ -565,8 +564,7 @@ class PrecompileGuardTest {
 	 * @return the agent file
 	 * @throws IOException if the agent cannot be written
 	 */
-	private static Path agentJar(Path testSources, Path compiled, Path destination, String policyPackage)
-			throws IOException {
+	static Path agentJar(Path testSources, Path compiled, Path destination, String policyPackage) throws IOException {
 		Manifest manifest;
 		try (var input = Files
 				.newInputStream(testSources.resolve(policyPackage.replace('.', '/') + "/META-INF/MANIFEST.MF"))) {
@@ -591,7 +589,7 @@ class PrecompileGuardTest {
 	 * @param source     the source text
 	 * @throws IOException if the file cannot be written
 	 */
-	private static void write(Path sourceRoot, String className, String source) throws IOException {
+	static void write(Path sourceRoot, String className, String source) throws IOException {
 		Path file = sourceRoot.resolve(className.replace('.', '/') + ".java");
 		Files.createDirectories(file.getParent());
 		Files.writeString(file, source);
@@ -603,7 +601,7 @@ class PrecompileGuardTest {
 	 *
 	 * @return the archives, joined as a class path
 	 */
-	private static String libraries() {
+	static String libraries() {
 		return Arrays.stream(JceGeneratedExerciseTest.classpath().split(File.pathSeparator))
 				.filter(entry -> entry.endsWith(".jar")).collect(Collectors.joining(File.pathSeparator));
 	}
@@ -613,7 +611,7 @@ class PrecompileGuardTest {
 	 *
 	 * @return the path of the launcher
 	 */
-	private static String java() {
+	static String java() {
 		return Path.of(System.getProperty("java.home"), "bin", "java").toString();
 	}
 
@@ -626,7 +624,7 @@ class PrecompileGuardTest {
 	 * @return the exit status, a line break and the output
 	 * @throws Exception if the command cannot be started or times out
 	 */
-	private static String start(List<String> command, Path directory, Path log) throws Exception {
+	static String start(List<String> command, Path directory, Path log) throws Exception {
 		Process child = new ProcessBuilder(command).directory(directory.toFile()).redirectErrorStream(true)
 				.redirectOutput(log.toFile()).start();
 		try {

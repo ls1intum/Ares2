@@ -653,9 +653,11 @@ public class JavaWriter implements Writer {
 		GeneratedHookFiles.Contribution generated = failureReportingWriter
 				.write(effective, byDefault, packageName, validatedTestFolderPath, policyFile, policyVersion)
 				.and(strictTimeoutWriter.write(effective, packageName, validatedTestFolderPath))
-				.and(new OutputMirroringWriter(hookFiles).write(effective, packageName,
-						validatedTestFolderPath))
+				.and(new OutputMirroringWriter(hookFiles).write(effective, packageName, validatedTestFolderPath))
 				.and(hiddenTestsWriter.write(effective, packageName, validatedTestFolderPath));
+		generated = new TestGateWriter(hookFiles)
+				.write(!generated.jupiterHooks().isEmpty(), effective, packageName, validatedTestFolderPath)
+				.and(generated);
 		written.addAll(generated.written());
 		written.addAll(hookFiles.register(resolveResourcesFolderPath(validatedTestFolderPath), generated));
 		return written;

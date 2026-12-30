@@ -583,7 +583,7 @@ public class JavaWriterTest {
 
 				List<Path> result = writeWith(hiddenTestsConfigured());
 
-				assertEquals(10, result.size(), "5 released outputs, the settings class, 2 sources, 2 registrations");
+				assertEquals(11, result.size(), "5 released outputs, the settings class, 3 sources, 2 registrations");
 				assertTrue(Files.readString(generatedSettingsClassPath())
 						.contains("REGARDING_THE_VISIBILITY_AND_SCHEDULE_THE_DEADLINE = 946684800000L;"));
 				assertTrue(Files.exists(generatedSettingsClassPath().resolveSibling("GeneratedHiddenTests.java")));
@@ -753,7 +753,7 @@ public class JavaWriterTest {
 
 				List<Path> result = writeWith(strictTimeoutConfigured());
 
-				assertEquals(10, result.size(), "5 released outputs, the settings class, 2 sources, 2 registrations");
+				assertEquals(11, result.size(), "5 released outputs, the settings class, 3 sources, 2 registrations");
 				assertTrue(Files.readString(generatedSettingsClassPath())
 						.contains("REGARDING_THE_STRICT_TIMEOUT_THE_STRICT_TIMEOUT_NANOS = 2000000000L;"));
 				assertTrue(Files.exists(generatedSettingsClassPath().resolveSibling("GeneratedStrictTimeout.java")));
@@ -801,7 +801,7 @@ public class JavaWriterTest {
 
 				List<Path> result = writeWith(outputMirroringConfigured());
 
-				assertEquals(10, result.size(), "5 released outputs, the settings class, 2 sources, 2 registrations");
+				assertEquals(11, result.size(), "5 released outputs, the settings class, 3 sources, 2 registrations");
 				assertTrue(Files.readString(generatedSettingsClassPath())
 						.contains("REGARDING_THE_OUTPUT_THE_MAXIMUM_NUMBER_OF_OUTPUT_CHARACTERS = 10L;"));
 				assertTrue(Files.exists(generatedSettingsClassPath().resolveSibling("GeneratedOutputMirroring.java")));
@@ -994,7 +994,7 @@ public class JavaWriterTest {
 
 				List<Path> result = writeWith(privilegedExceptionsConfigured());
 
-				assertEquals(10, result.size(), "5 released outputs, the settings class and 4 failure-reporting files");
+				assertEquals(11, result.size(), "5 released outputs, the settings class and 5 failure-reporting files");
 				assertTrue(result.stream().anyMatch(path -> path.endsWith("GeneratedFailureReporting.java")));
 				Path written = generatedSettingsClassPath();
 				assertTrue(Files.exists(written));
