@@ -2028,7 +2028,7 @@ class GeneratedFailureReportingTest {
 								}
 
 								static class Broken {
-									static int value = Integer.parseInt("no com.example.ares.api.aop.java.aspectj.adviceandpointcut.AresSecurityViolation");
+									static int value = Integer.parseInt("no com.example.ares.api.aop.java.aspectj.adviceandpointcut.AresSecurityViolation: no number");
 								}
 
 								@Test

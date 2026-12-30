@@ -950,7 +950,7 @@ class SecurityViolationFeedbackTest {
 
 		String violationClass = realViolation().getClass().getName();
 		for (Throwable mention : List.of(new ExceptionInInitializerError("could not locate " + violationClass),
-				laterUseAfter(new IllegalStateException("could not locate " + violationClass)))) {
+				laterUseAfter(new IllegalStateException("could not locate " + violationClass + ": no such class")))) {
 			assertThat(ReportingUtils.processThrowable(mention, contextFor("lowPolicy")))
 					.isExactlyInstanceOf(mention.getClass()).satisfies(reported -> assertThat(reported)
 							.extracting(Throwable::toString).asString().doesNotContain(LOW_TEXT));

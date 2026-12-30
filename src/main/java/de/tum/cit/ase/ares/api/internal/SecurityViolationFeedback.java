@@ -59,6 +59,13 @@ public final class SecurityViolationFeedback {
 	 */
 	private static final String PREFERENCES_BACKING_STORE = "<java.util.prefs backing store>";
 
+	/**
+	 * A blocked action as the JVM quotes it, alone or as the cause that others
+	 * name.
+	 */
+	private static final Pattern QUOTED_VIOLATION = Pattern.compile("Exception (?:[^\\s:]+: )*(?:"
+			+ VIOLATION_CLASSES.stream().map(Pattern::quote).collect(Collectors.joining("|")) + "): ");
+
 	/** The highest port a network entry may name. */
 	private static final int MAXIMUM_PORT = 65_535;
 
@@ -120,9 +127,9 @@ public final class SecurityViolationFeedback {
 		if (text == null || !text.startsWith("Exception ") || !text.endsWith("\"]")) {
 			return Optional.empty();
 		}
-		return VIOLATION_CLASSES.stream().anyMatch(type -> text.contains(type + ": "))
-				|| STUDENT_CODE_OPENING.matcher(text).find() ? Optional.of(new Violation(QUOTED, QUOTED, QUOTED, text))
-						: Optional.empty();
+		return QUOTED_VIOLATION.matcher(text).lookingAt() || STUDENT_CODE_OPENING.matcher(text).find()
+				? Optional.of(new Violation(QUOTED, QUOTED, QUOTED, text))
+				: Optional.empty();
 	}
 
 	/**

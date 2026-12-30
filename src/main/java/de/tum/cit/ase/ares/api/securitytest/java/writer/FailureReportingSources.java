@@ -781,7 +781,7 @@ final class FailureReportingSources {
 				private static boolean quotesAViolation(Throwable failure) {
 					String text = failure.getClass() == ExceptionInInitializerError.class ? failure.getMessage() : null;
 					return text != null && text.startsWith("Exception ") && text.endsWith("\\"]")
-							&& (VIOLATION_TYPES.stream().anyMatch(type -> text.contains(type + ": "))
+							&& (QUOTED_VIOLATION.matcher(text).lookingAt()
 									|| STUDENT_CODE_OPENING.matcher(text).find());
 				}
 
@@ -838,6 +838,11 @@ final class FailureReportingSources {
 				private static final java.util.Set<String> VIOLATION_TYPES = java.util.Set.of(
 						"@PACKAGE@.ares.api.aop.java.aspectj.adviceandpointcut.AresSecurityViolation",
 						"@PACKAGE@.ares.api.aop.java.instrumentation.advice.AresSecurityViolation");
+
+				/** A blocked action as the JVM quotes it, alone or as the cause that others name. */
+				private static final java.util.regex.Pattern QUOTED_VIOLATION = java.util.regex.Pattern.compile(
+						"Exception (?:[^\\\\s:]+: )*(?:" + VIOLATION_TYPES.stream().map(java.util.regex.Pattern::quote)
+								.collect(java.util.stream.Collectors.joining("|")) + "): ");
 
 				/**
 				 * Whether a class is a blocked-action class of the copied Ares checks: named as
