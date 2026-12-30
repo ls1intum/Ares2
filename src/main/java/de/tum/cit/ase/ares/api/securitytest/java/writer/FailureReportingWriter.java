@@ -8,6 +8,7 @@ import java.util.Optional;
 import javax.annotation.Nonnull;
 
 import de.tum.cit.ase.ares.api.AresConstants;
+import de.tum.cit.ase.ares.api.internal.TimeoutUtils;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.FailureFeedbackConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedbackLevel;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfiguration;
@@ -81,10 +82,23 @@ final class FailureReportingWriter {
 						FailureReportingSources.jupiterHook(messagesClass, policyFile,
 								configuration.regardingTheFailureFeedbackForTheTestCases()
 										.theFailureMessageForOtherExceptionsIs(),
+								timeoutLength(configuration),
 								policyVersion)),
 				hookFiles.writeSource(testFolderPath, FailureReportingSources.JUPITER_SENTINEL,
 						FailureReportingSources.jupiterSentinel(messagesClass)));
 		return new GeneratedHookFiles.Contribution(written, List.of(FailureReportingSources.JUPITER_HOOK));
+	}
+
+	/**
+	 * The strict timeout as Ares's messages show it.
+	 *
+	 * @param configuration the policy's behaviour configuration.
+	 * @return its length, such as "2 s", or empty when the policy sets none
+	 */
+	@Nonnull
+	private static Optional<String> timeoutLength(@Nonnull TestBehaviorConfiguration configuration) {
+		return Optional.ofNullable(configuration.regardingTheStrictTimeoutForTheTestCases())
+				.map(category -> TimeoutUtils.formatDuration(category.timeout()));
 	}
 
 	/**

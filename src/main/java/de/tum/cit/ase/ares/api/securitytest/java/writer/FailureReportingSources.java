@@ -67,6 +67,12 @@ final class FailureReportingSources {
 	private static final String POLICY_FILE = "@POLICY_FILE@";
 
 	/**
+	 * Placeholder for how long the strict timeout lets a test run, a Java literal
+	 * or {@code null} without one.
+	 */
+	private static final String TIMEOUT_LENGTH = "@TIMEOUT_LENGTH@";
+
+	/**
 	 * Placeholder for whether the policy's version has rules for ports to wait on.
 	 */
 	private static final String LISTENER_RULES = "@LISTENER_RULES@";
@@ -659,7 +665,7 @@ final class FailureReportingSources {
 						return freshMarker(throwable);
 					}
 					if (isStrictTimeout(throwable)) {
-						return @SETTINGS@.@ENABLED@ ? timeoutReplacement() : freshMarker(throwable);
+						return @SETTINGS@.@ENABLED@ ? strictTimeoutReplacement() : freshMarker(throwable);
 					}
 					Throwable violation = violationIn(throwable);
 					if (violation == UNSEARCHED) {
@@ -683,7 +689,22 @@ final class FailureReportingSources {
 					return nonprivilegedFailure();
 				}
 
-				/** The fixed timeout text that privileged-only reporting shows for any timeout. */
+				/**
+				 * How long the strict timeout lets a test run, such as "2 s", or null when the policy
+				 * sets none. It is written into this hook like {@link #FAILURE_MESSAGE}.
+				 */
+				private static final String TIMEOUT_LENGTH = @TIMEOUT_LENGTH@;
+
+				/**
+				 * What privileged-only reporting shows for a test the strict timeout stopped: the
+				 * length the policy sets, never a text of the failure itself.
+				 */
+				private static SecurityException strictTimeoutReplacement() {
+					return TIMEOUT_LENGTH == null ? timeoutReplacement()
+							: new SecurityException(@MESSAGES@.localized("timeout.failure_message", TIMEOUT_LENGTH));
+				}
+
+				/** The fixed text that privileged-only reporting shows for a test's own timeout. */
 				private static SecurityException timeoutReplacement() {
 					return new SecurityException(@MESSAGES@.localized("generated.failure.reporting.timeout"));
 				}
@@ -1722,7 +1743,7 @@ final class FailureReportingSources {
 	@Nonnull
 	static String jupiterHook(@Nonnull String messagesClass) {
 		return jupiterHook(messagesClass, Optional.empty(), FailureFeedbackConfiguration.DEFAULT_FAILURE_MESSAGE,
-				AresConstants.MINIMUM_POLICY_VERSION);
+				Optional.empty(), AresConstants.MINIMUM_POLICY_VERSION);
 	}
 
 	/**
@@ -1731,15 +1752,18 @@ final class FailureReportingSources {
 	 * @param messagesClass  fully qualified name of the copied {@code Messages}.
 	 * @param policyFile     the policy's file name, empty when it is not known.
 	 * @param failureMessage the policy's message for other failures.
+	 * @param timeoutLength  the strict timeout as messages show it, empty when the
+	 *                       policy sets none.
 	 * @param policyVersion  the version of the policy format, which the hints
 	 *                       follow.
 	 * @return the source text
 	 */
 	@Nonnull
 	static String jupiterHook(@Nonnull String messagesClass, @Nonnull Optional<String> policyFile,
-			@Nonnull String failureMessage, int policyVersion) {
+			@Nonnull String failureMessage, @Nonnull Optional<String> timeoutLength, int policyVersion) {
 		return fill(JUPITER_HOOK_SOURCE.concat(JUPITER_HOOK_COPY_SOURCE), messagesClass)
 				.replace(POLICY_FILE, policyFile.map(FailureReportingSources::javaLiteral).orElse("null"))
+				.replace(TIMEOUT_LENGTH, timeoutLength.map(FailureReportingSources::javaLiteral).orElse("null"))
 				.replace(LISTENER_RULES, String.valueOf(policyVersion >= AresConstants.NETWORK_LISTENER_POLICY_VERSION))
 				.replace(FAILURE_MESSAGE, messageExpression(failureMessage));
 	}
