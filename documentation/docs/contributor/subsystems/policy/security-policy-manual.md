@@ -489,7 +489,7 @@ The feedback level decides every action Ares blocks at run time. In a precompile
 
 Every text exists in English and German.
 
-At `HIGH`, a blocked action inside another failure shows its full message first, and the failure around it follows as a suppressed one. This covers a blocked action in a static initialiser, which Java wraps in an `ExceptionInInitializerError`. A failure whose own text already holds the message keeps its report, except an abort: a test whose abort carries a blocked action fails. Java answers every later use of a class whose initialiser failed with a `NoClassDefFoundError`. That error holds no blocked action, so only the first use shows the message.
+At `HIGH`, a blocked action inside another failure shows its full message first, and the failure around it follows as a suppressed one. This covers a blocked action in a static initialiser, which Java wraps in an `ExceptionInInitializerError`. A failure whose own text already holds the message keeps its report, except an abort: a test whose abort carries a blocked action fails. Java answers every later use of a class whose initialiser failed with a `NoClassDefFoundError`. That error only quotes the blocked action. At `HIGH` it is reported as it is, and at `DEBUG` the quoted text shows without a hint. At `MEDIUM`, at `LOW` and with `onlyPrivilegedExceptionsAreReported` it shows the `LOW` text, since the quote does not say which kind of action was blocked.
 
 Errors in Ares itself (`Reason: Ares-Code`) are never shortened and never get a hint. A student who creates an exception that looks like a blocked action gets no special treatment: only the exceptions Ares's own checks create follow the level.
 
@@ -509,6 +509,8 @@ Ares writes no such line for a hidden test. It writes none for a public test eit
 - any refusal in a precompile exercise
 
 A refusal because the project does not fit the policy, such as a class outside the supervised package, always shows its full message, even at `LOW` or with `onlyPrivilegedExceptionsAreReported`. It names what has to be corrected before any test can run.
+
+A precompile exercise runs its generated architecture checks once before the first test. If one of them finds a blocked action, no test runs, and the message follows the level too: at `MEDIUM` and `LOW` it is the `LOW` text, without the name of the check.
 
 Ares spends at most two seconds searching a failure for a blocked action, and at most two more preparing its report. When student code inside the failure takes longer, for example a message that never returns, the student sees only the blocked action Ares found, or else that the failure could not be read. If that code ignores Ares's request to stop, Ares ends the test run, as it does for a test that ignores its strict timeout. At `MEDIUM` and `LOW`, Ares shows that a failure could not be read when student code changes any method of the failure, such as `getMessage`, `toString` or the reason of a file-system failure. The same holds when a group of AssertJ failures holds a list or a member written by the student. JUnit's and AssertJ's own assertion failures keep their text, JUnit 4's `assertEquals` included. AssertJ's `assumeThat` and JUnit 4's `Assume` build their text from the tested value, so at `MEDIUM` and `LOW` a failed one skips its test with the same fixed text.
 

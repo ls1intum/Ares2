@@ -160,14 +160,15 @@ class PrecompileGuardTest {
 			String shortened = run(analysis, "INSTRUMENTATION", tempDir.resolve(level), sources, true, false, EXERCISE,
 					feedbackAt(level));
 
-			assertTrue(shortened.lines()
-					.anyMatch(("GUARD_REFUSED " + SecurityViolationFeedbackTexts.low())::equals), shortened);
+			assertTrue(shortened.lines().anyMatch(("GUARD_REFUSED " + SecurityViolationFeedbackTexts.low())::equals),
+					shortened);
 		}
 		String debug = run(analysis, "INSTRUMENTATION", tempDir.resolve("DEBUG"), sources, true, false, EXERCISE,
 				feedbackAt("DEBUG"));
 
-		assertTrue(debug.contains("GUARD_REFUSED " + Messages.localized("security.precompile.guard.check.failed",
-				"classLoadingShouldNotBeAccessed", "")) && debug.contains("Reflective"), debug);
+		assertTrue(debug.contains("GUARD_REFUSED "
+				+ Messages.localized("security.precompile.guard.check.failed", "classLoadingShouldNotBeAccessed", ""))
+				&& debug.contains("Reflective"), debug);
 	}
 
 	/**
@@ -178,8 +179,7 @@ class PrecompileGuardTest {
 	 */
 	private static String feedbackAt(String level) {
 		return String.join("\n", "  theFollowingTestBehaviorIsConfigured:",
-				"    regardingTheFailureFeedbackForTheTestCases:",
-				"      onlyPrivilegedExceptionsAreReported: false",
+				"    regardingTheFailureFeedbackForTheTestCases:", "      onlyPrivilegedExceptionsAreReported: false",
 				"      theSecurityViolationFeedbackLevelIs: " + level, "");
 	}
 
@@ -282,8 +282,10 @@ class PrecompileGuardTest {
 	void aPolicyPackageHoldingNoStudentClassStopsTheRun(String analysis, @TempDir Path tempDir) throws Exception {
 		String output = run(analysis, "INSTRUMENTATION", tempDir, Map.of("Main", MAIN), true, false, FOREIGN);
 
-		assertTrue(output.contains("GUARD_REFUSED "
-				+ Messages.localized("security.policy.scope.class.unsupervised", EXERCISE + ".Main", FOREIGN)), output);
+		assertTrue(
+				output.contains("GUARD_REFUSED "
+						+ Messages.localized("security.policy.scope.class.unsupervised", EXERCISE + ".Main", FOREIGN)),
+				output);
 	}
 
 	/**
@@ -302,13 +304,13 @@ class PrecompileGuardTest {
 	void aStudentClassOutsideTheSupervisedPackageStopsTheRun(String analysis, String aop, @TempDir Path tempDir)
 			throws Exception {
 		String supervised = EXERCISE + ".inner";
-		String output = run(analysis, aop, tempDir,
-				Map.of("inner.Main", MAIN.replace("guard;", "guard.inner;"), "Outside",
-						MAIN.replace("class Main", "class Outside")),
-				"INSTRUMENTATION".equals(aop), false, supervised);
+		String output = run(analysis, aop, tempDir, Map.of("inner.Main", MAIN.replace("guard;", "guard.inner;"),
+				"Outside", MAIN.replace("class Main", "class Outside")), "INSTRUMENTATION".equals(aop), false,
+				supervised);
 
-		assertTrue(output.contains("GUARD_REFUSED " + Messages.localized("security.policy.scope.class.unsupervised",
-				EXERCISE + ".Outside", supervised)), output);
+		assertTrue(output.contains("GUARD_REFUSED "
+				+ Messages.localized("security.policy.scope.class.unsupervised", EXERCISE + ".Outside", supervised)),
+				output);
 	}
 
 	/**
@@ -459,7 +461,8 @@ class PrecompileGuardTest {
 			ExerciseCompiler.compile(mainSources, studentClasses, libraries(), root.resolve("ajc-classes.log"));
 		}
 		Path testSources = Files.createDirectories(project.resolve("src/test/java"));
-		Path policy = Files.writeString(root.resolve("policy.yaml"), behaviour.isEmpty() ? policy(analysis, aop, policyPackage)
+		Path policy = Files.writeString(root.resolve("policy.yaml"), behaviour.isEmpty()
+				? policy(analysis, aop, policyPackage)
 				: policy(analysis, aop, policyPackage).replace("PolicyVersion: 1", "PolicyVersion: 2") + behaviour);
 		SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(policy).projectFolderPath(project).build()
 				.createTestCases().writeTestCases(testSources);

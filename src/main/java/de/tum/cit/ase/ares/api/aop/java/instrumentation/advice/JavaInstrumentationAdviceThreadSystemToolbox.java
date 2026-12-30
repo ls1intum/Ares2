@@ -2120,6 +2120,93 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	}
 
 	/**
+	 * The JDK class that gathers random numbers with a thread of its own where the
+	 * system's source of them cannot be read.
+	 */
+	private static final String JDK_SEED_GENERATOR_CLASS = "sun.security.provider.SeedGenerator$ThreadedSeedGenerator";
+
+	/**
+	 * Tells whether the JDK starts its thread that gathers random numbers, with
+	 * only JDK code between that start and this check. The first random number a
+	 * student asks for may trigger it, but the thread is the JDK's own.
+	 *
+	 * @return whether the JDK's random number set-up acts
+	 */
+	private static boolean isJdkSeedGeneratorSetUp() {
+		return CLASS_STACK_WALKER.walk(frames -> Boolean.valueOf(isJdkSeedGeneratorSetUp(frames.iterator())));
+	}
+
+	/**
+	 * Reads a call stack, newest frame first, as that set-up: after Ares' own
+	 * frames, JDK frames only, up to a frame of {@link #JDK_SEED_GENERATOR_CLASS}.
+	 *
+	 * @param frames the stack, newest first
+	 * @return {@code true} for exactly that shape
+	 */
+	static boolean isJdkSeedGeneratorSetUp(@Nonnull java.util.Iterator<java.lang.StackWalker.StackFrame> frames) {
+		return isBelowJdkFramesOnly(frames, false, frame -> JDK_SEED_GENERATOR_CLASS.equals(frame.getClassName()));
+	}
+
+	/**
+	 * The methods of the JDK's channel providers that set up the one group of
+	 * threads all asynchronous channels without a group share, on Linux and macOS
+	 * and on Windows.
+	 */
+	@Nonnull
+	private static final Set<String> JDK_CHANNEL_GROUP_METHODS = Set.of("defaultEventPort", "defaultIocp");
+
+	/**
+	 * Tells whether the JDK sets up its shared group of channel threads, with only
+	 * JDK code between that set-up and this check. The first asynchronous channel a
+	 * student opens triggers it. A thread must also run only the JDK's work, since
+	 * the JVM can be told to take the threads from a factory of the student.
+	 *
+	 * @param instance the object the checked call is made on, or {@code null}
+	 * @return whether the JDK's channel set-up acts
+	 */
+	private static boolean isJdkChannelGroupSetUp(@Nullable Object instance) {
+		return CLASS_STACK_WALKER.walk(frames -> Boolean.valueOf(isJdkChannelGroupSetUp(frames.iterator())))
+				&& (!(instance instanceof Thread thread) || runsJdkChannelWork(thread));
+	}
+
+	/**
+	 * Reads a call stack, newest frame first, as that set-up: after Ares' own
+	 * frames, JDK frames only, up to one of {@link #JDK_CHANNEL_GROUP_METHODS} of a
+	 * channel provider.
+	 *
+	 * @param frames the stack, newest first
+	 * @return {@code true} for exactly that shape
+	 */
+	static boolean isJdkChannelGroupSetUp(@Nonnull java.util.Iterator<java.lang.StackWalker.StackFrame> frames) {
+		return isBelowJdkFramesOnly(frames, false,
+				frame -> frame.getClassName().startsWith("sun.nio.ch.")
+						&& frame.getClassName().endsWith("AsynchronousChannelProvider")
+						&& JDK_CHANNEL_GROUP_METHODS.contains(frame.getMethodName()));
+	}
+
+	/**
+	 * Tells whether a thread is of a JDK class, possibly one of its own subclasses,
+	 * and its task is a pool's worker or one of the JDK's own channel classes.
+	 * Student code cannot create the latter, and a worker runs only tasks handed to
+	 * its pool, which are checked there.
+	 *
+	 * @param thread the thread about to start
+	 * @return whether it runs only the JDK's channel work
+	 */
+	private static boolean runsJdkChannelWork(@Nonnull Thread thread) {
+		if (thread.getClass().getClassLoader() != null) {
+			return false;
+		}
+		try {
+			Object task = readThreadTask(thread);
+			return isPoolWorkerTask(task) || task != null && task.getClass().getClassLoader() == null
+					&& task.getClass().getName().startsWith("sun.nio.ch.");
+		} catch (SecurityException unreadable) {
+			return false;
+		}
+	}
+
+	/**
 	 * Tells whether a class name belongs to the JDK.
 	 *
 	 * @param className the binary class name
@@ -3251,7 +3338,8 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		if (isThreadCreationFromCommandExecution() || isThreadCreationFromAresTimeout(restrictedPackage)
 				|| isJdkShellFolderHandOffWithoutStudentCode()
 				|| isHttpClientOwnThreadOperation() && !isHttpClientOwnThread(instance) || isJdkImageDisposerSetUp()
-				|| isJdkHttpKeepAliveSetUp() || isInsideVirtualThreadCode()
+				|| isJdkHttpKeepAliveSetUp() || isJdkSeedGeneratorSetUp() || isJdkChannelGroupSetUp(instance)
+				|| isInsideVirtualThreadCode()
 				|| isWorkerOfAnAllowedParallelStream(instance, threadClassAllowedToBeCreated)) {
 			return;
 		}

@@ -72,9 +72,9 @@ public final class PrecompileGuard implements LauncherSessionListener {
 	/**
 	 * Checks that every production class lies in the supervised package and that
 	 * the runtime checks the policy chose are in place, then runs each generated
-	 * architecture check once. With no compiled supervised class there is
-	 * nothing those checks could judge, so they are skipped, as the copied class
-	 * that reads the compiled output intends.
+	 * architecture check once. With no compiled supervised class there is nothing
+	 * those checks could judge, so they are skipped, as the copied class that reads
+	 * the compiled output intends.
 	 *
 	 * @throws SecurityException naming the first check that failed
 	 */

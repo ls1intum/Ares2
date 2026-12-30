@@ -149,8 +149,9 @@ public class WalaRule {
 	public void checkDirectAccesses(JavaClasses javaClasses, Set<ClassPermission> allowedClasses,
 			IClassHierarchy classHierarchy) {
 		javaClasses.stream().flatMap(javaClass -> javaClass.getAccessesFromSelf().stream())
-				.sorted(Comparator.<JavaAccess<?>, String>comparing(
-						access -> access.getOrigin().getFullName() + "->" + access.getTarget().getFullName())
+				.sorted(Comparator
+						.<JavaAccess<?>, String>comparing(
+								access -> access.getOrigin().getFullName() + "->" + access.getTarget().getFullName())
 						.thenComparing(JavaAccess::getLineNumber))
 				.filter(access -> !ClassPermission.isAllowedClass(access.getOriginOwner().getFullName(),
 						allowedClasses))

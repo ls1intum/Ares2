@@ -93,9 +93,9 @@ class WalaViolationLocationTest {
 		Path classes = compiled(className);
 		WalaRule rule = new WalaRule("rule", Set.of(FORBIDDEN));
 
-		assertThatThrownBy(() -> rule.check(new CustomCallgraphBuilder(classes.toString())
-				.buildCallGraph(classes.toString()))).isInstanceOf(AssertionError.class)
-						.hasMessageContaining("(Main.java:" + line + ")");
+		assertThatThrownBy(
+				() -> rule.check(new CustomCallgraphBuilder(classes.toString()).buildCallGraph(classes.toString())))
+						.isInstanceOf(AssertionError.class).hasMessageContaining("(Main.java:" + line + ")");
 		assertThatThrownBy(() -> rule.checkDirectAccesses(new ClassFileImporter().importPath(classes), Set.of()))
 				.isInstanceOf(AssertionError.class).hasMessageContaining("(Main.java:" + line + ")");
 	}

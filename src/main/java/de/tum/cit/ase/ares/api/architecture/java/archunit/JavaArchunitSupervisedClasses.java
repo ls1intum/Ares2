@@ -381,9 +381,9 @@ public final class JavaArchunitSupervisedClasses {
 		String reserved = reservedPrefixOf(declared);
 		if (reserved != null) {
 			throw new SecurityException("Ares Security Error (Reason: Student-Code; Stage: Execution): "
-					+ "The compiled class " + className + " under " + outputRoot
-					+ " declares the reserved package " + declared + ", which lies inside the trusted " + "namespace "
-					+ reserved + ". Supervised code may not be placed in a trusted "
+					+ "The compiled class " + className + " under " + outputRoot + " declares the reserved package "
+					+ declared + ", which lies inside the trusted " + "namespace " + reserved
+					+ ". Supervised code may not be placed in a trusted "
 					+ "namespace, because the analysers and the runtime both treat those frames as the "
 					+ "framework's own.");
 		}

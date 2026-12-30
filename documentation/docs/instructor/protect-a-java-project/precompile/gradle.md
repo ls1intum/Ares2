@@ -537,13 +537,16 @@ Prove enforcement with the paired controls from the two controls above, then bre
 ### Run the tests
 
 Run the test task as usual, for example `./gradlew test`. Before the first test starts, the
-copied `PrecompileGuard` checks that the agent is attached and runs every generated architecture
-check once. If any of that fails, no test runs at all and the build stops with a message such as:
+copied `PrecompileGuard` checks that every production class lies in the supervised package and that
+the agent is attached, and runs every generated architecture check once. If any of that fails, no test runs at all and the build stops with a message such as:
 
 ```text
 Ares Security Error (Reason: Student-Code; Stage: Execution): Ares runs no test of this exercise,
 because the generated check reflectionShouldNotBeAccessed failed before the first test started: …
 ```
+
+If the policy sets the feedback level to `MEDIUM` or `LOW`, a failed check shows only the fixed text
+of that level, without the name of the check.
 
 This is how Precompile matches Postcompile, where a failed architecture check fails every test
 before student code runs. Without it, a submission that breaks a static rule would fail one
