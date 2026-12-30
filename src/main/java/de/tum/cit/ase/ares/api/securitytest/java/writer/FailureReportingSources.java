@@ -775,12 +775,14 @@ final class FailureReportingSources {
 				/**
 				 * Whether a failure is the JVM's answer to using a class again whose initialiser
 				 * failed, and quotes a blocked action: the first failure is then only kept as text,
-				 * known by the class or the opening of the message. Its kind stays unknown.
+				 * between "Exception" and the name of its thread, known by the class before the
+				 * message or by the opening of the message. Its kind stays unknown.
 				 */
 				private static boolean quotesAViolation(Throwable failure) {
 					String text = failure.getClass() == ExceptionInInitializerError.class ? failure.getMessage() : null;
-					return text != null && (VIOLATION_TYPES.stream().anyMatch(text::contains)
-							|| STUDENT_CODE_OPENING.matcher(text).find());
+					return text != null && text.startsWith("Exception ") && text.endsWith("\\"]")
+							&& (VIOLATION_TYPES.stream().anyMatch(type -> text.contains(type + ": "))
+									|| STUDENT_CODE_OPENING.matcher(text).find());
 				}
 
 				/** What the search returns when its budget ran out before it saw every attached failure. */

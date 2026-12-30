@@ -217,7 +217,8 @@ public final class PrecompileGuard implements LauncherSessionListener {
 
 	/**
 	 * Reads the feedback level of the policy. Precompile writes the class holding
-	 * it only when the policy asks for more than the defaults.
+	 * it only when the policy sets a test behaviour, and the level only when the
+	 * policy configures the failure feedback.
 	 *
 	 * @return the level, {@code HIGH} when the policy sets none
 	 * @throws SecurityException if the class is there but cannot be read
@@ -227,7 +228,7 @@ public final class PrecompileGuard implements LauncherSessionListener {
 		try {
 			return String.valueOf(Class.forName(GENERATED_PACKAGE + "GeneratedTestBehaviorSettings")
 					.getField("REGARDING_THE_FAILURE_FEEDBACK_THE_SECURITY_VIOLATION_FEEDBACK_LEVEL").get(null));
-		} catch (ClassNotFoundException noneSet) {
+		} catch (ClassNotFoundException | NoSuchFieldException noneSet) {
 			return "HIGH";
 		} catch (ReflectiveOperationException | RuntimeException | LinkageError unreadable) {
 			throw refusal("security.precompile.guard.settings.unreadable", unreadable,

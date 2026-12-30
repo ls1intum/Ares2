@@ -1515,7 +1515,8 @@ class GeneratedFailureReportingTest {
 		 * The JVM quotes a blocked action again when a class whose initialiser it
 		 * stopped is used a second time. At LOW and with privileged-only reporting only
 		 * the LOW text shows, at DEBUG the quoted text without a hint. An initialiser
-		 * that failed for its own reason keeps its report at LOW.
+		 * that failed for its own reason keeps its report at LOW, even one that only
+		 * names the class of a blocked action.
 		 *
 		 * @throws Exception if the run cannot be set up
 		 */
@@ -2027,7 +2028,7 @@ class GeneratedFailureReportingTest {
 								}
 
 								static class Broken {
-									static int value = Integer.parseInt("no number");
+									static int value = Integer.parseInt("no com.example.ares.api.aop.java.aspectj.adviceandpointcut.AresSecurityViolation");
 								}
 
 								@Test

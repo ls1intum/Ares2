@@ -948,6 +948,14 @@ class SecurityViolationFeedbackTest {
 		assertThat(ReportingUtils.processThrowable(ordinary, contextFor("lowPolicy")))
 				.isInstanceOf(NoClassDefFoundError.class).hasRootCauseMessage(ordinary.getCause().getMessage());
 
+		String violationClass = realViolation().getClass().getName();
+		for (Throwable mention : List.of(new ExceptionInInitializerError("could not locate " + violationClass),
+				laterUseAfter(new IllegalStateException("could not locate " + violationClass)))) {
+			assertThat(ReportingUtils.processThrowable(mention, contextFor("lowPolicy")))
+					.isExactlyInstanceOf(mention.getClass()).satisfies(reported -> assertThat(reported)
+							.extracting(Throwable::toString).asString().doesNotContain(LOW_TEXT));
+		}
+
 		Throwable both = laterUseAfter(realViolation());
 		both.addSuppressed(new RuntimeException(new RuntimeException(realViolation())));
 		assertThat(ReportingUtils.processThrowable(both, contextFor("privilegedHighPolicy"))).hasMessage(MEDIUM_TEXT);

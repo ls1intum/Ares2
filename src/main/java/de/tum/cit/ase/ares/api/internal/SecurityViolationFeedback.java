@@ -107,21 +107,22 @@ public final class SecurityViolationFeedback {
 
 	/**
 	 * Returns the blocked action the JVM quotes when a class whose initialiser
-	 * failed is used again. The first failure is then only kept as text, so the
-	 * quote is known by a violation class or by the opening of Ares's messages, and
-	 * the kind of action is not known.
+	 * failed is used again. The first failure is then only kept as text of the form
+	 * {@code Exception Type: message [in thread "name"]}, so the quote is known by
+	 * a violation class before its message or by the opening of Ares's messages.
+	 * The kind of action is not known.
 	 *
 	 * @param throwable the failure.
 	 * @return the quoted violation; empty for any other throwable.
 	 */
 	static Optional<Violation> quotedViolationOf(Throwable throwable) {
-		if (throwable.getClass() != ExceptionInInitializerError.class || throwable.getMessage() == null) {
+		String text = throwable.getClass() == ExceptionInInitializerError.class ? throwable.getMessage() : null;
+		if (text == null || !text.startsWith("Exception ") || !text.endsWith("\"]")) {
 			return Optional.empty();
 		}
-		String text = throwable.getMessage();
-		return VIOLATION_CLASSES.stream().anyMatch(text::contains) || STUDENT_CODE_OPENING.matcher(text).find()
-				? Optional.of(new Violation(QUOTED, QUOTED, QUOTED, text))
-				: Optional.empty();
+		return VIOLATION_CLASSES.stream().anyMatch(type -> text.contains(type + ": "))
+				|| STUDENT_CODE_OPENING.matcher(text).find() ? Optional.of(new Violation(QUOTED, QUOTED, QUOTED, text))
+						: Optional.empty();
 	}
 
 	/**

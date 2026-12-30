@@ -146,7 +146,8 @@ class PrecompileGuardTest {
 	 * What the guard says about a failed generated check follows the feedback level
 	 * of the policy: at MEDIUM and LOW only the fixed text, without the name of the
 	 * check or of the class, and at DEBUG the report with the category that would
-	 * allow the access, or the report alone, as here, for a fixed rule.
+	 * allow the access, or the report alone, as here, for a fixed rule. A policy
+	 * that only sets another test behaviour keeps the report of HIGH.
 	 *
 	 * @param analysis the engine, {@code ARCHUNIT} or {@code WALA}
 	 * @param tempDir  the folder for the made-up exercises
@@ -169,6 +170,16 @@ class PrecompileGuardTest {
 		assertTrue(debug.contains("GUARD_REFUSED "
 				+ Messages.localized("security.precompile.guard.check.failed", "classLoadingShouldNotBeAccessed", ""))
 				&& debug.contains("Reflective"), debug);
+		String otherBehaviour = run(analysis, "INSTRUMENTATION", tempDir.resolve("TIMEOUT"), sources, true, false,
+				EXERCISE,
+				String.join("\n", "  theFollowingTestBehaviorIsConfigured:",
+						"    regardingTheStrictTimeoutForTheTestCases:", "      theStrictTimeoutIs: \"60 SECONDS\"",
+						"      theGracePeriodIs: \"1 SECONDS\"", ""));
+
+		assertTrue(
+				otherBehaviour.contains("GUARD_REFUSED " + Messages.localized("security.precompile.guard.check.failed",
+						"classLoadingShouldNotBeAccessed", "")) && otherBehaviour.contains("Reflective"),
+				otherBehaviour);
 	}
 
 	/**
