@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import de.tum.cit.ase.ares.api.localization.Messages;
@@ -239,8 +240,33 @@ class PrecompileGuardTest {
 	void aPolicyPackageHoldingNoStudentClassStopsTheRun(String analysis, @TempDir Path tempDir) throws Exception {
 		String output = run(analysis, "INSTRUMENTATION", tempDir, Map.of("Main", MAIN), true, false, FOREIGN);
 
-		assertTrue(output.contains("GUARD_REFUSED"), output);
-		assertTrue(output.contains("\"" + FOREIGN + "\" matches no compiled production class"), output);
+		assertTrue(output.contains("GUARD_REFUSED "
+				+ Messages.localized("security.policy.scope.class.unsupervised", EXERCISE + ".Main", FOREIGN)), output);
+	}
+
+	/**
+	 * A production class outside the supervised package, which no check would look
+	 * at, stops the run before any test in every mode and is named, also when the
+	 * run lacks the aspects AspectJ needs. The class beside it, in the package,
+	 * starts in the tests above.
+	 *
+	 * @param analysis the engine, {@code ARCHUNIT} or {@code WALA}
+	 * @param aop      the runtime enforcement
+	 * @param tempDir  the folder for the made-up exercise
+	 * @throws Exception if a step fails to start
+	 */
+	@ParameterizedTest
+	@CsvSource({ "ARCHUNIT, INSTRUMENTATION", "WALA, INSTRUMENTATION", "ARCHUNIT, ASPECTJ", "WALA, ASPECTJ" })
+	void aStudentClassOutsideTheSupervisedPackageStopsTheRun(String analysis, String aop, @TempDir Path tempDir)
+			throws Exception {
+		String supervised = EXERCISE + ".inner";
+		String output = run(analysis, aop, tempDir,
+				Map.of("inner.Main", MAIN.replace("guard;", "guard.inner;"), "Outside",
+						MAIN.replace("class Main", "class Outside")),
+				"INSTRUMENTATION".equals(aop), false, supervised);
+
+		assertTrue(output.contains("GUARD_REFUSED " + Messages.localized("security.policy.scope.class.unsupervised",
+				EXERCISE + ".Outside", supervised)), output);
 	}
 
 	/**
