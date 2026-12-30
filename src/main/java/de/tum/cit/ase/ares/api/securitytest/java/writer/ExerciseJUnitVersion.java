@@ -6,6 +6,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -212,6 +213,12 @@ final class ExerciseJUnitVersion {
 			Pattern.compile("\\bset\\(\\s*['\"]([\\w.]+)['\"]\\s*,\\s*['\"]([^'\"\\n]*)['\"]"),
 			Pattern.compile("\\bval\\s+(\\w+)\\s+by\\s+extra\\(\\s*['\"]([^'\"\\n]*)['\"]"));
 
+	/** A Groovy map a Gradle build file sets: its name, then its entries. */
+	private static final Pattern GRADLE_MAP = Pattern.compile("\\b(?:ext\\.)?([A-Za-z_]\\w*)\\s*=\\s*\\[([^\\[\\]]*)]");
+
+	/** One entry of such a map: its key, then its quoted value. */
+	private static final Pattern GRADLE_MAP_ENTRY = Pattern.compile("\\b(\\w+)\\s*:\\s*['\"]([^'\"\\n]*)['\"]");
+
 	/** One line of a properties file: its name, then its value. */
 	private static final Pattern PROPERTY_LINE = Pattern.compile("^\\s*([\\w.\\-]+)\\s*[=:]\\s*(\\S[^\\n]*?)\\s*$",
 			Pattern.MULTILINE);
@@ -303,17 +310,51 @@ final class ExerciseJUnitVersion {
 	 */
 	static void requireIncludeFilterSupport(@Nonnull Path projectRoot) {
 		Map<String, List<Definition>> definitions = definitions(projectRoot);
+		versionsByFile(projectRoot).forEach(
+				(file, versions) -> versions.forEach(version -> requireSupported(file, version, definitions)));
+	}
+
+	/**
+	 * Whether the build certainly runs its tests with a JUnit version or a newer
+	 * one: it names at least one JUnit version, and every one it names is a plain
+	 * number Ares can read and not older. A range, a value set elsewhere or an
+	 * unreadable build file is not certain.
+	 *
+	 * @param projectRoot the exercise's root folder.
+	 * @param major       the oldest major version.
+	 * @param minor       the oldest minor version of it.
+	 * @return true only when nothing is left open
+	 */
+	static boolean isCertainlyAtLeast(@Nonnull Path projectRoot, int major, int minor) {
+		try {
+			Map<String, List<Definition>> definitions = definitions(projectRoot);
+			List<String> readings = new ArrayList<>();
+			versionsByFile(projectRoot).forEach((file, versions) -> versions.forEach(version -> resolved(file, version,
+					definitions).forEach(resolution -> readings.add(resolution.value()))));
+			return !readings.isEmpty() && readings.stream().allMatch(
+					reading -> VERSION_NUMBER.matcher(reading).matches() && !isOlder(reading, major, minor));
+		} catch (SecurityException unreadable) {
+			return false;
+		}
+	}
+
+	/**
+	 * The JUnit versions the exercise's build files and its version catalogue name,
+	 * as written.
+	 *
+	 * @param projectRoot the exercise's root folder.
+	 * @return the versions by the file that names them
+	 */
+	@Nonnull
+	private static Map<Path, List<String>> versionsByFile(@Nonnull Path projectRoot) {
+		Map<Path, List<String>> versions = new LinkedHashMap<>();
 		for (String buildFile : BUILD_FILES) {
 			Path path = projectRoot.resolve(buildFile);
-			String text = withoutComments(buildFile, read(path));
-			for (String version : namedVersions(text)) {
-				requireSupported(path, version, definitions);
-			}
+			versions.put(path, namedVersions(withoutComments(buildFile, read(path))));
 		}
 		Path catalogue = projectRoot.resolve(CATALOGUE);
-		for (String version : catalogueVersions(read(catalogue))) {
-			requireSupported(catalogue, version, definitions);
-		}
+		versions.put(catalogue, catalogueVersions(read(catalogue)));
+		return versions;
 	}
 
 	/**
@@ -417,11 +458,31 @@ final class ExerciseJUnitVersion {
 			for (Pattern variable : GRADLE_VARIABLES) {
 				collect(variable, text, path, definitions);
 			}
+			collectMaps(text, path, definitions);
 		}
 		Path properties = projectRoot.resolve(GRADLE_PROPERTIES);
 		collect(PROPERTY_LINE, HASH_COMMENT.matcher(read(properties)).replaceAll(" "), properties, definitions);
 		collectCatalogue(projectRoot.resolve(CATALOGUE), definitions);
 		return definitions;
+	}
+
+	/**
+	 * Adds the entries of every Groovy map a build file sets, each under the map's
+	 * name and its own, such as {@code ver.junit}.
+	 *
+	 * @param text        the build file's text, without comments.
+	 * @param source      the build file.
+	 * @param definitions where the entries are added.
+	 */
+	private static void collectMaps(@Nonnull String text, @Nonnull Path source,
+			@Nonnull Map<String, List<Definition>> definitions) {
+		Matcher map = GRADLE_MAP.matcher(text);
+		while (map.find()) {
+			Matcher entry = GRADLE_MAP_ENTRY.matcher(map.group(2));
+			while (entry.find()) {
+				add(definitions, map.group(1) + "." + entry.group(1), new Definition(entry.group(2), source));
+			}
+		}
 	}
 
 	/**
@@ -736,11 +797,24 @@ final class ExerciseJUnitVersion {
 	 *         number too long to read, which Ares cannot compare
 	 */
 	static boolean isTooOld(@Nonnull String version) {
+		return isOlder(version, MINIMUM_MAJOR, MINIMUM_MINOR);
+	}
+
+	/**
+	 * Whether a version number is older than another one.
+	 *
+	 * @param version       the version, such as {@code 5.11.4}.
+	 * @param wantedMajor the other version's first number.
+	 * @param wantedMinor the other version's second number.
+	 * @return true when it is older, and for a number too long to read, which Ares
+	 *         cannot compare
+	 */
+	private static boolean isOlder(@Nonnull String version, int wantedMajor, int wantedMinor) {
 		String[] parts = version.split("[.\\-+]");
 		try {
 			int major = Integer.parseInt(parts[0]);
 			int minor = parts.length > 1 ? Integer.parseInt(parts[1]) : 0;
-			return major < MINIMUM_MAJOR || major == MINIMUM_MAJOR && minor < MINIMUM_MINOR;
+			return major < wantedMajor || major == wantedMajor && minor < wantedMinor;
 		} catch (NumberFormatException unreadable) {
 			return true;
 		}

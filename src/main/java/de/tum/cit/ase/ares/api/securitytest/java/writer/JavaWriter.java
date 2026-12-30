@@ -643,16 +643,19 @@ public class JavaWriter implements Writer {
 			hookFiles.requireRegistrable(resolveResourcesFolderPath(validatedTestFolderPath));
 			ExerciseJUnitVersion.requireIncludeFilterSupport(projectRoot);
 		}
+		boolean byDefault = hookFiles.allowsHooksByDefault(resolveResourcesFolderPath(validatedTestFolderPath));
+		TestBehaviorConfiguration effective = byDefault ? testBehaviorConfiguration.withFailureFeedback()
+				: testBehaviorConfiguration;
 		List<Path> written = new ArrayList<>(writeTestCases(buildMode, architectureMode, aopMode, essentialPackages,
 				essentialClasses, testClasses, packageName, mainClassInPackageName, javaArchitectureTestCases,
 				javaAOPTestCases, javaPhobosTestCases, testFolderPath));
-		written.addAll(createTestBehaviorSettingsFiles(testBehaviorConfiguration, validatedTestFolderPath));
+		written.addAll(createTestBehaviorSettingsFiles(effective, validatedTestFolderPath));
 		GeneratedHookFiles.Contribution generated = failureReportingWriter
-				.write(testBehaviorConfiguration, packageName, validatedTestFolderPath, policyFile, policyVersion)
-				.and(strictTimeoutWriter.write(testBehaviorConfiguration, packageName, validatedTestFolderPath))
-				.and(new OutputMirroringWriter(hookFiles).write(testBehaviorConfiguration, packageName,
+				.write(effective, byDefault, packageName, validatedTestFolderPath, policyFile, policyVersion)
+				.and(strictTimeoutWriter.write(effective, packageName, validatedTestFolderPath))
+				.and(new OutputMirroringWriter(hookFiles).write(effective, packageName,
 						validatedTestFolderPath))
-				.and(hiddenTestsWriter.write(testBehaviorConfiguration, packageName, validatedTestFolderPath));
+				.and(hiddenTestsWriter.write(effective, packageName, validatedTestFolderPath));
 		written.addAll(generated.written());
 		written.addAll(hookFiles.register(resolveResourcesFolderPath(validatedTestFolderPath), generated));
 		return written;

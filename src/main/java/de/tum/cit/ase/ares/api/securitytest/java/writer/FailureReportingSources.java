@@ -627,12 +627,16 @@ final class FailureReportingSources {
 				 * anywhere in the failure shows only its kind, as at MEDIUM, or less at LOW, a
 				 * skipped test stays skipped without its reason, a timeout shows the fixed
 				 * text, and everything else the policy's message. It runs within a time limit;
-				 * past it the report is the policy's message or the type.
+				 * past it the report is the policy's message or the type. At HIGH without
+				 * privileged-only reporting, {@link #reportShowingTheReason} decides.
 				 *
 				 * @param throwable the real failure
 				 * @return the failure to report
 				 */
 				static Throwable replacementFor(Throwable throwable) {
+					if (showsFailuresAsTheyAre()) {
+						return reportShowingTheReason(throwable);
+					}
 					Throwable fallback = isAbort(throwable) ? new TestAbortedException()
 							: @SETTINGS@.@ENABLED@ ? nonprivilegedFailure()
 									: new DetachedFailure(throwable.getClass().getName(), new StackTraceElement[0]);
@@ -926,6 +930,114 @@ final class FailureReportingSources {
 	 * action. It is apart because one Java constant cannot hold both.
 	 */
 	private static final String JUPITER_HOOK_COPY_SOURCE = """
+				/**
+				 * Whether the policy shows failures as they are: the level is HIGH and other
+				 * failures are not replaced.
+				 */
+				private static boolean showsFailuresAsTheyAre() {
+					return "HIGH".equals(@SETTINGS@.@LEVEL@) && !@SETTINGS@.@ENABLED@;
+				}
+
+				/**
+				 * The report at HIGH: the failure itself, except that a blocked action inside
+				 * another failure is named first, and that a failure whose text comes from student
+				 * code is copied, so that code cannot break the report. Both steps run within a
+				 * time limit, and past the second one a blocked action is reported alone.
+				 *
+				 * @param throwable the real failure
+				 * @return the failure to report
+				 */
+				private static Throwable reportShowingTheReason(Throwable throwable) {
+					Throwable blocked = bounded(() -> blockedInside(throwable), null);
+					Throwable fallback = blocked != null ? blocked
+							: isAbort(throwable) ? new TestAbortedException()
+									: new DetachedFailure(unreadableTextOf(throwable), new StackTraceElement[0]);
+					return bounded(() -> reportNaming(blocked, throwable), fallback);
+				}
+
+				/**
+				 * The blocked action another failure carries, as a copy of its text and stack, or
+				 * null when the failure carries none or is one itself.
+				 */
+				private static Throwable blockedInside(Throwable throwable) {
+					Throwable violation = isHiddenResult(throwable) ? null : violationIn(throwable);
+					return violation == null || violation == throwable || !isViolation(violation) ? null
+							: fullViolation(violation);
+				}
+
+				/**
+				 * The failure as it is, or a copy where reading it runs student code. When it
+				 * carries a blocked action its own text does not show, that action with the failure
+				 * attached; an abort never stands alone then, since it would skip the test.
+				 */
+				private static Throwable reportNaming(Throwable blocked, Throwable throwable) {
+					if (isHiddenResult(throwable)) {
+						return freshMarker(throwable);
+					}
+					Throwable shown = runsNoStudentCode(throwable) ? throwable : copyOf(throwable);
+					if (blocked == null || !isAbort(shown) && String.valueOf(shown.getMessage()).contains(blocked.getMessage())) {
+						return shown;
+					}
+					blocked.addSuppressed(copyOf(throwable));
+					return blocked;
+				}
+
+				/** The most attached failures the check for student code visits. */
+				private static final int INSPECTION_LIMIT = 10_000;
+
+				/**
+				 * Whether JUnit and the build tool can print a failure and everything attached to it
+				 * without running student code. A failure with too much attached counts as one that
+				 * cannot, and its copy then stops at the budget.
+				 */
+				private static boolean runsNoStudentCode(Throwable throwable) {
+					java.util.Set<Throwable> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+					java.util.ArrayDeque<Throwable> pending = new java.util.ArrayDeque<>();
+					pending.add(throwable);
+					while (!pending.isEmpty()) {
+						Throwable current = pending.poll();
+						if (!seen.add(current)) {
+							continue;
+						}
+						java.util.List<Throwable> members = aggregateMembers(current);
+						if (seen.size() > INSPECTION_LIMIT || members == null || !readableAlone(current)) {
+							return false;
+						}
+						java.util.stream.Stream
+								.of(java.util.stream.Stream.ofNullable(causeOf(current)), java.util.Arrays.stream(current.getSuppressed()),
+										members.stream())
+								.flatMap(attached -> attached).filter(java.util.Objects::nonNull).forEach(pending::add);
+					}
+					return true;
+				}
+
+				/** Whether a failure's own cause, text and stack can be read without running student code. */
+				private static boolean readableAlone(Throwable failure) {
+					return safeCauseAccessor(failure) && reportsSafely(failure) && !overridesTrustedMethod(failure);
+				}
+
+				/**
+				 * The type and text of a failure whose text comes from student code: read here, on
+				 * the bounded worker, and only at HIGH, which hides nothing. The type and a fixed
+				 * note when that code fails.
+				 */
+				private static String textFromStudentCode(Throwable failure) {
+					if (!showsFailuresAsTheyAre()) {
+						return failure.getClass().getName();
+					}
+					try {
+						String text = failure.getMessage();
+						return text == null ? failure.getClass().getName() : failure.getClass().getName() + ": " + text;
+					} catch (Throwable faulty) {
+						return unreadableTextOf(failure);
+					}
+				}
+
+				/** The type of a failure and the fixed note that Ares could not read it. */
+				private static String unreadableTextOf(Throwable failure) {
+					return failure.getClass().getName() + ": " + @MESSAGES@.localized("reporting.failure.uninspectable");
+				}
+
 				/** How long reading a failure for its copy may take, in milliseconds. */
 				private static final long COPY_BOUND_MILLIS = 2000;
 
@@ -1008,7 +1120,7 @@ final class FailureReportingSources {
 					}
 					java.util.Map<Throwable, Throwable> copies = new java.util.IdentityHashMap<>();
 					Throwable copy = copyOf(failure, copies);
-					return copies.containsKey(TRUNCATED) ? truncated(failure, copy) : copy;
+					return copies.containsKey(TRUNCATED) && !showsFailuresAsTheyAre() ? truncated(failure, copy) : copy;
 				}
 
 				/**
@@ -1140,7 +1252,7 @@ final class FailureReportingSources {
 						StackTraceElement[] stack = trustedAccessor(failure, "getStackTrace") ? failure.getStackTrace()
 								: new StackTraceElement[0];
 						if (!readable(failure, 0, new int[] { TRAVERSAL_LIMIT })) {
-							return detached(failure, type, stack);
+							return detached(failure, textFromStudentCode(failure), stack);
 						}
 						String message = failure.getLocalizedMessage();
 						Throwable rebuilt = rebuilt(failure, message, cause);
