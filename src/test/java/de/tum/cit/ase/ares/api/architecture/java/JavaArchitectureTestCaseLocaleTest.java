@@ -120,7 +120,7 @@ class JavaArchitectureTestCaseLocaleTest {
 	void walaViolationWithTheTemplatePrefixIsStillParsed(Locale locale) {
 		AssertionError violation = new AssertionError(AdviceActionWording.inLocale(locale,
 				() -> Messages.localized("security.architecture.method.call.message",
-						ruleName("file.system.access", locale), "com.example.A.m()", "java.io.File.delete()", "File", 7,
+						ruleName("file.system.access", locale), "com.example.A.m()", "java.io.File.delete()", "A.java", 7,
 						"com.example.Entry.main()")));
 		String reported = AdviceActionWording.inLocale(locale,
 				() -> assertThrows(SecurityException.class, () -> JavaArchitectureTestCase.parseErrorMessage(violation))

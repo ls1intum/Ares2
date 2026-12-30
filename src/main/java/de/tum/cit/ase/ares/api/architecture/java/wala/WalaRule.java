@@ -18,10 +18,13 @@ import com.ibm.wala.classLoader.BytecodeClass;
 import com.ibm.wala.classLoader.CallSiteReference;
 import com.ibm.wala.classLoader.IClass;
 import com.ibm.wala.classLoader.IMethod;
+import com.ibm.wala.classLoader.ShrikeClass;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.ibm.wala.ipa.cha.IClassHierarchy;
+import com.ibm.wala.shrike.shrikeCT.ClassReader;
 import com.ibm.wala.shrike.shrikeCT.InvalidClassFileException;
+import com.ibm.wala.shrike.shrikeCT.SourceFileReader;
 import com.ibm.wala.ssa.SSAAbstractInvokeInstruction;
 import com.ibm.wala.ssa.SymbolTable;
 import com.ibm.wala.types.ClassLoaderReference;
@@ -146,8 +149,9 @@ public class WalaRule {
 	public void checkDirectAccesses(JavaClasses javaClasses, Set<ClassPermission> allowedClasses,
 			IClassHierarchy classHierarchy) {
 		javaClasses.stream().flatMap(javaClass -> javaClass.getAccessesFromSelf().stream())
-				.sorted(Comparator.comparing(
-						access -> access.getOrigin().getFullName() + "->" + access.getTarget().getFullName()))
+				.sorted(Comparator.<JavaAccess<?>, String>comparing(
+						access -> access.getOrigin().getFullName() + "->" + access.getTarget().getFullName())
+						.thenComparing(JavaAccess::getLineNumber))
 				.filter(access -> !ClassPermission.isAllowedClass(access.getOriginOwner().getFullName(),
 						allowedClasses))
 				.filter(access -> isDirectlyForbidden(access, classHierarchy)).findFirst()
@@ -353,9 +357,8 @@ public class WalaRule {
 	private void throwDirectAccessViolation(JavaAccess<?> access) {
 		String caller = writtenMethod(access.getOrigin()).getFullName();
 		String target = access.getTarget().getFullName();
-		String declaringClass = access.getTargetOwner().getSimpleName();
 		throw new AssertionError(Messages.localized("security.architecture.method.call.message", ruleName, caller, //$NON-NLS-1$
-				target, declaringClass, access.getLineNumber(), caller));
+				target, access.getSourceCodeLocation().getSourceFileName(), access.getLineNumber(), caller));
 	}
 
 	/**
@@ -384,7 +387,8 @@ public class WalaRule {
 	 * message format is identical to the previous inline reporting so both
 	 * architecture backends keep producing matching expected-exception fixtures.
 	 */
-	private Optional<AssertionError> evaluatePath(List<CGNode> path, Set<ClassPermission> allowedClasses) {
+	private Optional<AssertionError> evaluatePath(CallGraph cg, List<CGNode> path,
+			Set<ClassPermission> allowedClasses) {
 		if (path.isEmpty()) {
 			return Optional.empty();
 		}
@@ -411,21 +415,68 @@ public class WalaRule {
 			}
 			callerIdx = nonAllowedStudentIdx;
 		}
-		CGNode callerNode = (callerIdx == size - 1) ? path.get(0) : path.get(callerIdx);
+		int blamedIdx = callerIdx == size - 1 ? 0 : callerIdx;
+		CGNode callerNode = path.get(blamedIdx);
 		// Convert WALA's JVM-descriptor signatures to source-form so the resulting
 		// SecurityException matches the format ArchUnit produces.
 		String callerSignature = formatJvmSignature(callerNode.getMethod().getSignature());
 		String forbiddenSignature = formatJvmSignature(forbiddenNode.getMethod().getSignature());
-		String declaringClass = forbiddenNode.getMethod().getDeclaringClass().getName().getClassName().toString();
 		String entrySignature = formatJvmSignature(path.get(0).getMethod().getSignature());
-		try {
-			IMethod.SourcePosition sp = forbiddenNode.getMethod().getSourcePosition(0);
-			int lineNumber = sp != null ? sp.getFirstLine() : -1;
-			return Optional.of(new AssertionError(Messages.localized("security.architecture.method.call.message",
-					ruleName, callerSignature, forbiddenSignature, declaringClass, lineNumber, entrySignature)));
-		} catch (InvalidClassFileException e) {
-			throw new SecurityException(Messages.localized("security.architecture.invalid.class.file"));
+		int lineNumber = blamedIdx == size - 1 ? UNKNOWN_LINE : lineOfCall(cg, callerNode, path.get(blamedIdx + 1));
+		return Optional.of(new AssertionError(
+				Messages.localized("security.architecture.method.call.message", ruleName, callerSignature,
+						forbiddenSignature, sourceFileOf(callerNode.getMethod()), lineNumber, entrySignature)));
+	}
+
+	/** The line reported when the class file names none. */
+	private static final int UNKNOWN_LINE = -1;
+
+	/**
+	 * The line of the first call that leads from one node to the next, by its place
+	 * in the bytecode.
+	 *
+	 * @param cg     the call graph
+	 * @param caller the node that makes the call
+	 * @param callee the called node
+	 * @return the line, or {@link #UNKNOWN_LINE} if the class file names none
+	 */
+	private static int lineOfCall(CallGraph cg, CGNode caller, CGNode callee) {
+		int first = Integer.MAX_VALUE;
+		for (CallSiteReference site : Iterator2Iterable.make(cg.getPossibleSites(caller, callee))) {
+			first = Math.min(first, site.getProgramCounter());
 		}
+		return first == Integer.MAX_VALUE ? UNKNOWN_LINE : caller.getMethod().getLineNumber(first);
+	}
+
+	/**
+	 * The name of the file a method was written in, as its class file records it.
+	 * Without that record it is guessed from the outermost class.
+	 *
+	 * @param method the method
+	 * @return the file name
+	 * @throws SecurityException if the class file cannot be read
+	 */
+	private static String sourceFileOf(IMethod method) {
+		IClass owner = method.getDeclaringClass();
+		if (owner instanceof ShrikeClass compiled) {
+			try {
+				ClassReader.AttrIterator attributes = new ClassReader.AttrIterator();
+				compiled.getReader().initClassAttributeIterator(attributes);
+				for (; attributes.isValid(); attributes.advance()) {
+					if ("SourceFile".equals(attributes.getName())) { //$NON-NLS-1$
+						return new SourceFileReader(attributes).getSourceFile();
+					}
+				}
+			} catch (InvalidClassFileException unreadable) {
+				throw new SecurityException(Messages.localized("security.architecture.invalid.class.file"), //$NON-NLS-1$
+						unreadable);
+			}
+		}
+		String signature = method.getSignature();
+		String className = signature.substring(0, signature.lastIndexOf('.', signature.indexOf('(')));
+		String simpleName = className.substring(className.lastIndexOf('.') + 1);
+		int nested = simpleName.indexOf('$', 1);
+		return (nested < 0 ? simpleName : simpleName.substring(0, nested)) + ".java"; //$NON-NLS-1$
 	}
 
 	/** Forward BFS over successor edges from the entry points. */
@@ -564,7 +615,7 @@ public class WalaRule {
 		}
 		List<CGNode> full = new ArrayList<>(prefix);
 		full.addAll(suffix.subList(1, suffix.size()));
-		Optional<AssertionError> violation = evaluatePath(full, allowedClasses);
+		Optional<AssertionError> violation = evaluatePath(cg, full, allowedClasses);
 		if (violation.isPresent()) {
 			throw violation.get();
 		}
