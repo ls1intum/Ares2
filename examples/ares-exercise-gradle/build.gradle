@@ -12,7 +12,7 @@ plugins {
 }
 
 ext {
-    aresVersion = '2.2.2'
+    aresVersion = '2.3.0'
     aspectjVersion = '1.9.25.1'
 }
 

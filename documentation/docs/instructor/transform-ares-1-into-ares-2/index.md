@@ -15,9 +15,9 @@ the teacher.
 > **Audience:** IT-Education experts maintaining an existing Ares 1 exercise.
 > **Scope:** The whole exercise: build files, test sources, security configuration.
 > **From:** Ares 1 (`de.tum.in.ase:artemis-java-test-sandbox:1.15.0`)
-> **To:** Ares 2 (`de.tum.cit.ase:ares:2.2.2`)
+> **To:** Ares 2 (`de.tum.cit.ase:ares:2.3.0`)
 
-> **Version snapshot:** the configuration on these pages is correct for Ares 2.2.2. Later
+> **Version snapshot:** the configuration on these pages is correct for Ares 2.3.0. Later
 > releases may change it; check [Precompile or Postcompile](../protect-a-java-project/precompile-or-postcompile.md)
 > before copying it into a new exercise.
 
@@ -255,7 +255,7 @@ The `@Policy(value = ...)` on your tests must name the same path; the build-side
 `value` for each layout. The content is identical either way:
 
 ```yaml
-thisPolicyFileCompliesToThePolicyVersion: 1
+thisPolicyFileCompliesToThePolicyVersion: 2
 regardingTheSupervisedCode:
   theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ
   theSupervisedCodeUsesTheFollowingPackage: "org.example"
@@ -277,8 +277,7 @@ Three structural rules that cause immediate rejection when broken:
    schema-version guard, not an arbitrary constant. It pins the file to the policy format this Ares
    release understands, so a later release that changes the format can reject an old file instead
    of misreading it. A file that configures `theFollowingTestBehaviorIsConfigured` or
-   `regardingNetworkListeners` needs `2`; one without them, like the example above, keeps working
-   with `1`.
+   `regardingNetworkListeners` needs `2`; an older file without them keeps working with `1`.
 2. **All six** lists under `theFollowingResourceAccessesArePermitted` must be present, even when empty. `regardingTimeouts: [ ]` is required too, for the reason in the step named in section 6.2 of this guide.
 3. `theFollowingClassesAreTestClasses` must be present, though it may be empty.
 
@@ -297,8 +296,8 @@ Pick `theFollowingProgrammingLanguageConfigurationIsUsed` from these eight value
 
 ArchUnit is simpler and faster; WALA detects transitive violations through call chains. Configure both runtime mechanisms in the build regardless of which you name here, so that switching later is a policy edit rather than a build change.
 
-The permission entries have these shapes in version `1`. Version `2` writes
-[network rules](/instructor/policy-reference/network-system-access#the-two-formats) without the flags:
+The permission entries have these shapes in version `2`. Version `1` writes
+[network rules](/instructor/policy-reference/network-system-access#the-two-formats) with three more flags:
 
 ```yaml
 regardingFileSystemInteractions:
@@ -312,9 +311,6 @@ regardingFileSystemInteractions:
 regardingNetworkConnections:
   - onTheHost: "localhost"
     onThePort: 8080
-    openConnections: true
-    sendData: true
-    receiveData: true
 
 regardingCommandExecutions:
   - executeTheCommand: "echo"
@@ -358,7 +354,7 @@ Ares 1 and Ares 2 do not express the same things, so this is not a substitution 
 
 Notes on the rows that need them:
 
-**`@StrictTimeout` and `regardingTimeouts`.** Keep the annotation. `regardingTimeouts` is parsed and validated into the policy model, but timeouts belong to the **Phobos** test-case family, which Ares 2.2.2 generates without yet dispatching it from the in-process execution path. That stage of the pipeline has not been migrated across, so a timeout expressed in the policy does not bound a test today. The list must still be present in the file, because the schema requires all six; `regardingTimeouts: [ ]` is the clearest form unless you want to record an intended value for a later release. Use `@StrictTimeout` wherever a test needs a deadline.
+**`@StrictTimeout` and `regardingTimeouts`.** Keep the annotation. `regardingTimeouts` is parsed and validated into the policy model, but timeouts belong to the **Phobos** test-case family, which Ares 2.3.0 generates without yet dispatching it from the in-process execution path. That stage of the pipeline has not been migrated across, so a timeout expressed in the policy does not bound a test today. The list must still be present in the file, because the schema requires all six; `regardingTimeouts: [ ]` is the clearest form unless you want to record an intended value for a later release. Use `@StrictTimeout` wherever a test needs a deadline.
 
 **`@WhitelistPath` and path types.** Only the `STARTS_WITH` path type maps naturally onto `onThisPathAndAllPathsBelow`, which is prefix-shaped by construction. `PathType.GLOB` and regular-expression variants have no counterpart. A glob such as `@WhitelistPath(value = "../course1920xyz**", type = PathType.GLOB)` must be re-expressed as one or more concrete path prefixes, and the result is usually narrower than the original, which is the safe direction.
 
@@ -374,7 +370,7 @@ Notes on the rows that need them:
 
 **`@BlacklistPath`.** Ares 2 is allowlist-only. A blacklist that carved an exception out of a broader whitelist has no direct form. Sometimes you can reproduce the intent by granting several narrower paths instead of the parent, but "allow this directory except one file inside it" is not representable. The common Ares 1 idiom `@WhitelistPath("target")` with `@BlacklistPath("target/test-classes")` becomes: grant only the specific subdirectories the exercise legitimately needs.
 
-**`@AllowLocalPort`.** A fixed port becomes one `regardingNetworkConnections` entry on `localhost`. Ares 1's range-with-exclusions form has no counterpart; enumerate the ports you need. One special case is worth knowing: in Ares 2, `onThePort: 0` is a **wildcard** matching every port, not port zero. That makes an unrestricted Ares 1 `allowPortsAbove = 0` representable, and it makes writing `0` for anything else dangerously broad.
+**`@AllowLocalPort`.** A fixed port becomes one `regardingNetworkConnections` entry on `localhost`. In policy version 2, a port the code waits on goes into `regardingNetworkListeners` instead. Ares 1's range-with-exclusions form has no counterpart; enumerate the ports you need. One special case is worth knowing: in Ares 2, `onThePort: 0` is a **wildcard** matching every port, not port zero. That makes an unrestricted Ares 1 `allowPortsAbove = 0` representable, and it makes writing `0` for anything else dangerously broad.
 
 **`@AllowThreads`.** Ares 1 capped the number of *concurrently active* threads. Ares 2 counts threads per thread class through `createTheFollowingNumberOfThreads` and `ofThisClass`. The accounting differs, so a translated limit is an approximation, not a rename. Re-derive the number the exercise needs rather than copying `maxActiveCount`.
 
@@ -451,6 +447,6 @@ assertTrue(violation.getMessage().contains("secret.txt"),
 | **Instrumentation** | The other runtime mechanism: class bytecode modified at load time by a ByteBuddy `-javaagent`. |
 | **Reserved package** | A package prefix student code may not declare, because Ares trusts that identity by name. Enforced by the build, see the step named in section 8 of this guide. |
 | **`withinPath`** | The path to compiled student bytecode, relative to the build output directory. Differs between Gradle and Maven. |
-| **Phobos** | A test-case family covering the file-system, network and timeout domains. Ares 2.2.2 generates Phobos cases but does not yet dispatch them from the in-process execution path, so a policy timeout does not bound a test today. Use `@StrictTimeout` for a deadline. |
+| **Phobos** | A test-case family covering the file-system, network and timeout domains. Ares 2.3.0 generates Phobos cases but does not yet dispatch them from the in-process execution path, so a policy timeout does not bound a test today. Use `@StrictTimeout` for a deadline. |
 | **`@StrictTimeout`** | The annotation that bounds test execution. Applied to a test class or method, and unchanged from Ares 1 apart from its package. |
 | **Positive / negative control** | The paired checks of the step named in section 10 of this guide: one permitted operation that must succeed, one forbidden operation that must be rejected. Neither alone demonstrates that enforcement works. |

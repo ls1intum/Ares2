@@ -19,7 +19,7 @@ the rule sheet bounds nothing yet; the teacher's stopwatch does.
 
 > **Audience:** IT-Education experts with no security background.
 > **Scope:** All classes inside `SecurityPolicy.java`, and the `policySubComponents` package.
-> **Ares Version:** 2.2.2
+> **Ares Version:** 2.3.0
 
 **Related documentation:**
 - [Precompile or Postcompile](/instructor/protect-a-java-project/precompile-or-postcompile), and from there the walkthrough for your build tool
@@ -98,7 +98,7 @@ The architecture follows multiple well-known software design patterns. The table
 Create a file named `SecurityPolicy.yaml` in your project root:
 
 ```yaml
-thisPolicyFileCompliesToThePolicyVersion: 1
+thisPolicyFileCompliesToThePolicyVersion: 2
 regardingTheSupervisedCode:
   theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_GRADLE_ARCHUNIT_AND_INSTRUMENTATION
   theSupervisedCodeUsesTheFollowingPackage: "de.tum.cit.aet"
@@ -117,7 +117,7 @@ This policy forbids all file, network, command and thread operations.
 
 > **`thisPolicyFileCompliesToThePolicyVersion` is required.** Ares 2.2.2 accepts only `1`; Ares 2.3.0 accepts `1` and `2`, and needs `2` as soon as the policy sets a category under `theFollowingTestBehaviorIsConfigured` (7.7). Ares refuses a policy file that omits it or declares another value when it loads the file.
 
-> **On timeouts:** `regardingTimeouts` is parsed and validated into the policy model, but timeouts belong to the Phobos test-case family, whose in-process execution has not been migrated across yet, so a value there does not bound test execution in Ares 2.2.2. Use [`regardingTheStrictTimeoutForTheTestCases`](#77-test-behaviour-configuration) or [`@StrictTimeout`](#12-glossary) where a test needs a deadline. The policy setting needs Ares 2.3.0; on Ares 2.2.2, use `@StrictTimeout`. The list must still be present, because all six lists are structurally required. See [Section 8.6](#86-timeout-permissions).
+> **On timeouts:** `regardingTimeouts` is parsed and validated into the policy model, but timeouts belong to the Phobos test-case family, whose in-process execution has not been migrated across yet, so a value there does not bound test execution in Ares 2.3.0. Use [`regardingTheStrictTimeoutForTheTestCases`](#77-test-behaviour-configuration) or [`@StrictTimeout`](#12-glossary) where a test needs a deadline. The policy setting needs Ares 2.3.0; on Ares 2.2.2, use `@StrictTimeout`. The list must still be present, because all six lists are structurally required. See [Section 8.6](#86-timeout-permissions).
 
 ### 5.2 Step 2: Apply the Policy to Your Test
 
@@ -206,7 +206,7 @@ When you define a security policy file, you start with maximum security (everyth
 | Commands | Executing system commands with specific arguments | Allow running `python --version` |
 | Threads | Which thread classes can be created and how many of each | Allow up to 10 `java.lang.Thread` instances |
 | Packages | Importing Java packages | Allow `java.util` (including subpackages via prefix match) |
-| Timeouts | Declared maximum execution time. **Not enforced by the JUnit extension path in Ares 2.2.2**; use `@StrictTimeout` for an actual deadline | Record an intended limit of 10 seconds |
+| Timeouts | Declared maximum execution time. **Not enforced by the JUnit extension path in Ares 2.3.0**; use `@StrictTimeout` for an actual deadline | Record an intended limit of 10 seconds |
 
 ### 6.3 What Cannot Be Controlled?
 
@@ -649,27 +649,21 @@ regardingFileSystemInteractions:
 
 ### 8.2 Network Permissions
 
-Controls network connections. This section shows version 1, whose entries have three flags. In a
-version 2 file an entry has only `onTheHost` and `onThePort` and allows all three actions, and waiting
-for connections has a list of its own, `regardingNetworkListeners`. The
+Controls network connections. This section shows version 2, where an entry allows connecting, sending
+and receiving, and waiting for connections has a list of its own, `regardingNetworkListeners`. In a
+version 1 file every entry needs three flags as well: `openConnections`, `sendData` and `receiveData`. The
 [network reference](/instructor/policy-reference/network-system-access) describes both.
 
 ```yaml
 regardingNetworkConnections:
   - onTheHost: "api.example.com"
     onThePort: 443
-    openConnections: true
-    sendData: true
-    receiveData: true
 ```
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `onTheHost` | text | A DNS name, an IPv4 or IPv6 address, `localhost`, or `*` for every host. A DNS name permits its subdomains as well: `example.com` covers `api.example.com` |
+| `onTheHost` | text | A DNS name, an IPv4 or IPv6 address, `localhost`, or `*` for every host. A DNS name with a dot permits its subdomains as well: `example.com` covers `api.example.com` |
 | `onThePort` | number (0–65535) | Port number between 0 and 65535; `0` permits every port |
-| `openConnections` | true/false | Allow opening connections |
-| `sendData` | true/false | Allow sending data |
-| `receiveData` | true/false | Allow receiving data |
 
 **Example 1: Allow HTTP requests to a specific API**
 
@@ -677,9 +671,6 @@ regardingNetworkConnections:
 regardingNetworkConnections:
   - onTheHost: "api.openweathermap.org"
     onThePort: 443
-    openConnections: true
-    sendData: true
-    receiveData: true
 ```
 
 **Example 2: Allow localhost connections for testing**
@@ -688,9 +679,6 @@ regardingNetworkConnections:
 regardingNetworkConnections:
   - onTheHost: "localhost"
     onThePort: 8080
-    openConnections: true
-    sendData: true
-    receiveData: true
 ```
 
 ### 8.3 Command Permissions
@@ -813,7 +801,7 @@ regardingPackageImports:
 
 ### 8.6 Timeout Permissions
 
-Declares an intended maximum execution time in milliseconds. **In Ares 2.2.2 this declaration does not yet take effect**; see the note below.
+Declares an intended maximum execution time in milliseconds. **In Ares 2.3.0 this declaration does not yet take effect**; see the note below.
 
 ```yaml
 regardingTimeouts:
@@ -838,7 +826,7 @@ regardingTimeouts:
   - timeout: 60000
 ```
 
-> **Not in effect yet.** `regardingTimeouts` is parsed and validated into the policy model, but the resulting limit becomes a **Phobos** test case. Phobos is the test-case family covering the file-system, network and timeout domains, and in Ares 2.2.2 it is a generation-only stage: Ares writes those cases out, but the in-process execution path used by the JUnit extension does not dispatch them yet. That migration is still in progress. A timeout expressed here therefore does not bound test execution today, whether the list is populated or empty. Use [`regardingTheStrictTimeoutForTheTestCases`](#77-test-behaviour-configuration) in the policy, or `@StrictTimeout` on the test class or method, wherever a deadline is required. The policy setting needs Ares 2.3.0; on Ares 2.2.2, use `@StrictTimeout`. The list must still be present in the file, because all six resource-access lists are structurally required; `regardingTimeouts: []` is the clearest form unless you want to record an intended value for a later release.
+> **Not in effect yet.** `regardingTimeouts` is parsed and validated into the policy model, but the resulting limit becomes a **Phobos** test case. Phobos is the test-case family covering the file-system, network and timeout domains, and in Ares 2.3.0 it is a generation-only stage: Ares writes those cases out, but the in-process execution path used by the JUnit extension does not dispatch them yet. That migration is still in progress. A timeout expressed here therefore does not bound test execution today, whether the list is populated or empty. Use [`regardingTheStrictTimeoutForTheTestCases`](#77-test-behaviour-configuration) in the policy, or `@StrictTimeout` on the test class or method, wherever a deadline is required. The policy setting needs Ares 2.3.0; on Ares 2.2.2, use `@StrictTimeout`. The list must still be present in the file, because all six resource-access lists are structurally required; `regardingTimeouts: []` is the clearest form unless you want to record an intended value for a later release.
 
 ### 8.7 Internal Record: `ClassPermission`
 
