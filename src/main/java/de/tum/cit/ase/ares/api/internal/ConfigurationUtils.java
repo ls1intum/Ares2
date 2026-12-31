@@ -1165,10 +1165,10 @@ public final class ConfigurationUtils {
 	}
 
 	/**
-	 * Requires a visibility entry to name a test Ares supervises, either because a
-	 * build plugin supervises every test or because an Ares annotation gives it the
-	 * same visibility. Any other entry would never apply, and the test would keep
-	 * its other visibility or run unsupervised.
+	 * Requires a visibility entry to name a test Ares supervises, through a build
+	 * plugin or an Ares annotation of the same visibility. Any other entry would
+	 * never apply, and the test would keep its other visibility or run
+	 * unsupervised.
 	 *
 	 * @param field            the list the entry is in, for the message.
 	 * @param entry            the entry.

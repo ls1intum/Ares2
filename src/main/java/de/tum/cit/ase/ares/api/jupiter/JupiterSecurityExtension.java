@@ -696,11 +696,10 @@ public class JupiterSecurityExtension
 	 * policy, or the restrictive default. A policy reader from another place than
 	 * this extension is refused. A deactivated policy lifts the checks for all but
 	 * left-over threads. A class phase without a policy only keeps supervision
-	 * ended. A plugin that switched Ares off makes this do nothing.
+	 * ended. With Ares switched off by a plugin, this does nothing.
 	 *
 	 * @param extensionContext the context of the class or test.
-	 * @throws SecurityException if the policy, its reader or the code folder is
-	 *                           unusable.
+	 * @throws SecurityException if policy, reader or code folder is unusable.
 	 */
 	void prepareSecurity(ExtensionContext extensionContext) {
 		AresAutoInjectionSettings settings = AresAutoInjectionSettings.of(extensionContext);

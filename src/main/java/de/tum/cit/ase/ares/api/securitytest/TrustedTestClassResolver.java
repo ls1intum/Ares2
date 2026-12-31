@@ -61,14 +61,13 @@ public final class TrustedTestClassResolver {
 	}
 
 	/**
-	 * Returns the same names as {@link #testClassNamesIn}, after making sure that
-	 * the test JVM can load these classes, and the classes the folders hold inside
-	 * them, from the given folders only. A class outside that is merely named as if
-	 * declared inside a test class is refused in a folder, but not found in a JAR.
+	 * Returns the names of {@link #testClassNamesIn}, after making sure that these
+	 * classes and those the folders hold inside them load from there only. A class
+	 * elsewhere merely named as if inside one is refused in a folder, but not found
+	 * in a JAR.
 	 *
 	 * @param testClassesDirectories the test output folders
-	 * @param classLoader            the loader of the tests, or null for the system
-	 *                               one
+	 * @param classLoader            the tests' loader, null for the system one
 	 * @return the names, sorted
 	 * @throws SecurityException if the class path holds such a class elsewhere
 	 */
