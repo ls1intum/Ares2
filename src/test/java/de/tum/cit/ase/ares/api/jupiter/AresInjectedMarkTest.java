@@ -716,7 +716,8 @@ class AresInjectedMarkTest {
 	private static void assertRefusedForItsPolicy(EngineExecutionResults results) {
 		List<String> failures = failures(results);
 		assertFalse(failures.isEmpty());
-		assertTrue(failures.stream().allMatch(failure -> failure.contains(MISSING_POLICY)), failures.toString());
+		String policy = Path.of(MISSING_POLICY).toString();
+		assertTrue(failures.stream().allMatch(failure -> failure.contains(policy)), failures.toString());
 	}
 
 	/** No kind of test runs its body when its policy cannot be read. */
