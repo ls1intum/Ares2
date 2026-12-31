@@ -66,6 +66,16 @@ public final class PrecompileGuard implements LauncherSessionListener {
 	/** The only test engine whose tests that hook can refuse. */
 	private static final String JUPITER_ENGINE = "org.junit.jupiter.engine.JupiterTestEngine";
 
+	/**
+	 * What lets that hook refuse a parameterised class; JUnit has it since 5.13.
+	 */
+	private static final String CLASS_TEMPLATES = "org.junit.jupiter.api.extension.ClassTemplateInvocationContextProvider";
+
+	/** The settings that name a class JUnit runs before a single test can fail. */
+	private static final List<String> EARLY_CLASSES = List.of("junit.jupiter.displayname.generator.default",
+			"junit.jupiter.testmethod.order.default", "junit.jupiter.testclass.order.default",
+			"junit.jupiter.tempdir.factory.default");
+
 	/** JUnit's settings for loading extensions, up to their last word. */
 	private static final String AUTODETECTION = "junit.jupiter.extensions.autodetection.";
 
@@ -102,7 +112,8 @@ public final class PrecompileGuard implements LauncherSessionListener {
 		session.getLauncher().registerLauncherDiscoveryListeners(new LauncherDiscoveryListener() {
 			@Override
 			public void launcherDiscoveryStarted(LauncherDiscoveryRequest request) {
-				if (!loadsTheGate(request.getConfigurationParameters())) {
+				if (!loadsTheGate(request.getConfigurationParameters())
+						|| namesEarlyClass(request.getConfigurationParameters())) {
 					throw refused;
 				}
 			}
@@ -129,8 +140,8 @@ public final class PrecompileGuard implements LauncherSessionListener {
 
 	/**
 	 * Whether the generated hook can let each test fail: it was generated beside
-	 * this class, is registered with JUnit, and no other test engine could run
-	 * tests past it.
+	 * this class, is registered with JUnit, covers every kind of test, and neither
+	 * another test engine nor code of the tests could run past it.
 	 *
 	 * @return true when it can
 	 */
@@ -138,12 +149,43 @@ public final class PrecompileGuard implements LauncherSessionListener {
 		try {
 			Class<?> gate = Class.forName(GATE, false, PrecompileGuard.class.getClassLoader());
 			return locationOf(gate) != null && locationOf(gate).equals(locationOf(PrecompileGuard.class))
-					&& ServiceLoader.load(Extension.class).stream().anyMatch(provider -> provider.type() == gate)
+					&& coversClassTemplates(gate) && onlyGeneratedExtensions(gate)
 					&& ServiceLoader.load(TestEngine.class).stream()
-							.allMatch(provider -> JUPITER_ENGINE.equals(provider.type().getName()));
+							.allMatch(provider -> JUPITER_ENGINE.equals(provider.type().getName()))
+					&& !PrecompileEarlyTestCode.mayExist();
 		} catch (ClassNotFoundException | LinkageError | RuntimeException unusable) {
 			return false;
 		}
+	}
+
+	/**
+	 * Whether the hook can refuse a parameterised class before its arguments are
+	 * made, or the running JUnit knows none. The generator leaves this out when the
+	 * build file does not tell the JUnit version.
+	 *
+	 * @param gate the generated hook
+	 * @return true when no such class runs past it
+	 */
+	private static boolean coversClassTemplates(@Nonnull Class<?> gate) {
+		try {
+			return Class.forName(CLASS_TEMPLATES, false, gate.getClassLoader()).isAssignableFrom(gate);
+		} catch (ClassNotFoundException unknown) {
+			return true;
+		}
+	}
+
+	/**
+	 * Whether the hook is registered with JUnit and every other registered
+	 * extension was generated beside it, since any other one could run first.
+	 *
+	 * @param gate the generated hook
+	 * @return true when only generated extensions are registered
+	 */
+	private static boolean onlyGeneratedExtensions(@Nonnull Class<?> gate) {
+		List<Class<? extends Extension>> registered = new ArrayList<>();
+		ServiceLoader.load(Extension.class).stream().forEach(provider -> registered.add(provider.type()));
+		return registered.contains(gate) && registered.stream().allMatch(
+				type -> type.getName().startsWith(GENERATED_PACKAGE) && locationOf(gate).equals(locationOf(type)));
 	}
 
 	/**
@@ -170,6 +212,18 @@ public final class PrecompileGuard implements LauncherSessionListener {
 		return settings.getBoolean(AUTODETECTION + "enabled").orElse(false)
 				&& settings.get(AUTODETECTION + "exclude").orElse("").isBlank() && Arrays.stream(included.split(","))
 						.map(String::strip).anyMatch(name -> "*".equals(name) || GATE.equals(name));
+	}
+
+	/**
+	 * Whether a run's settings name a class outside JUnit that JUnit runs before a
+	 * single test can fail.
+	 *
+	 * @param settings the settings of the run
+	 * @return true when one does
+	 */
+	private static boolean namesEarlyClass(@Nonnull ConfigurationParameters settings) {
+		return EARLY_CLASSES.stream().anyMatch(
+				setting -> settings.get(setting).filter(name -> !name.strip().startsWith("org.junit.")).isPresent());
 	}
 
 	/**

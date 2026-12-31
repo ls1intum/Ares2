@@ -479,6 +479,177 @@ class PrecompileTestGateTest {
 	}
 
 	/**
+	 * Code of the tests that JUnit runs before the hook could refuse anything, such
+	 * as an extension's own setup, lets refused code stop the whole run.
+	 *
+	 * @param annotations what stands before the test class
+	 * @param members     what its body holds beside a test
+	 * @throws Exception if a step fails to start
+	 */
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', value = { "@ExtendWith(Early.class) | ''", "@Composed | ''",
+			"'' | @RegisterExtension static final Extension FIELD = new Early();",
+			"'' | @ExtendWith(Early.class) @Test void extended() { }",
+			"'' | @Test void parameter(@ExtendWith(Early.class) Object value) { }",
+			"'' | static { Early.ran(); } @TempDir static Path folder;",
+			"@EnabledIf(\"de.tum.cit.aet.gate.Early#ran\") | ''", "@DisplayNameGeneration(Early.class) | ''",
+			"'' | @Nested class Inner extends Early.Base { @Test void inherited() { } }" })
+	void codeBeforeTheHookLetsRefusedCodeStopTheRun(String annotations, String members) throws Exception {
+		String output = runBeside("EarlyTest", """
+				package de.tum.cit.aet.gate;
+				import java.lang.annotation.*;
+				import java.nio.file.Path;
+				import org.junit.jupiter.api.*;
+				import org.junit.jupiter.api.condition.EnabledIf;
+				import org.junit.jupiter.api.extension.*;
+				import org.junit.jupiter.api.io.TempDir;
+				%s class EarlyTest {
+				    %s
+				    @Test void plain() { Early.ran(); }
+				}
+				class Early extends DisplayNameGenerator.Standard implements BeforeAllCallback {
+				    static boolean ran() { System.out.println("TEST_CODE_RAN"); return true; }
+				    @Override public void beforeAll(ExtensionContext context) { ran(); }
+				    @Override public String generateDisplayNameForClass(Class<?> type) { ran(); return "named"; }
+				    @ExtendWith(Early.class) static class Base { }
+				}
+				@Retention(RetentionPolicy.RUNTIME) @ExtendWith(Early.class) @interface Composed { }
+				""".formatted(annotations, members), Map.of());
+
+		assertThat(output).contains("_REFUSED ", "classLoadingShouldNotBeAccessed").doesNotContain("RESULT",
+				"TEST_CODE_RAN");
+	}
+
+	/**
+	 * What JUnit itself brings, and what runs only after the hook, keeps the result
+	 * of every test.
+	 *
+	 * @throws Exception if a step fails to start
+	 */
+	@Test
+	void whatJUnitBringsKeepsTheResultOfEveryTest() throws Exception {
+		String output = runBeside("EarlyTest", """
+				package de.tum.cit.aet.gate;
+				import java.nio.file.Path;
+				import org.junit.jupiter.api.*;
+				import org.junit.jupiter.api.condition.*;
+				import org.junit.jupiter.api.io.TempDir;
+				@TestMethodOrder(MethodOrderer.MethodName.class)
+				@DisplayNameGeneration(DisplayNameGenerator.Simple.class)
+				@DisabledOnJre(JRE.JAVA_8)
+				class EarlyTest {
+				    @TempDir Path folder;
+				    @Test @Timeout(5) void plain() { System.out.println("TEST_CODE_RAN"); }
+				}
+				""", Map.of());
+
+		assertThat(output).contains("RESULT plain: FAILED ", "RUN_COMPLETE").doesNotContain("TEST_CODE_RAN");
+	}
+
+	/**
+	 * An extension the instructor registers for all tests also runs before the hook
+	 * could refuse a test.
+	 *
+	 * @throws Exception if a step fails to start
+	 */
+	@Test
+	void aRegisteredExtensionLetsRefusedCodeStopTheRun() throws Exception {
+		String output = runBeside("Registered", """
+				package de.tum.cit.aet.gate;
+				import org.junit.jupiter.api.extension.*;
+				public class Registered implements BeforeAllCallback {
+				    @Override public void beforeAll(ExtensionContext context) { System.out.println("TEST_CODE_RAN"); }
+				}
+				""", Map.of("org.junit.jupiter.api.extension.Extension", EXERCISE + ".Registered"), "RefusedTest",
+				"junit.jupiter.extensions.autodetection.include=*");
+
+		assertThat(output).contains("_REFUSED ", "classLoadingShouldNotBeAccessed").doesNotContain("RESULT",
+				"TEST_CODE_RAN");
+	}
+
+	/**
+	 * A JUnit setting that names a class of the exercise lets it run early too.
+	 *
+	 * @throws Exception if a step fails to start
+	 */
+	@Test
+	void aClassNamedInTheSettingsLetsRefusedCodeStopTheRun() throws Exception {
+		String output = runBeside("Named",
+				"""
+						package de.tum.cit.aet.gate;
+						import org.junit.jupiter.api.*;
+						public class Named extends DisplayNameGenerator.Standard {
+						    @Override public String generateDisplayNameForClass(Class<?> type) { System.out.println("TEST_CODE_RAN"); return "named"; }
+						}
+						""",
+				Map.of(), "RefusedTest", "junit.jupiter.displayname.generator.default=" + EXERCISE + ".Named");
+
+		assertThat(output).contains("_REFUSED ", "classLoadingShouldNotBeAccessed").doesNotContain("RESULT",
+				"TEST_CODE_RAN");
+	}
+
+	/**
+	 * A hook generated without knowing the JUnit version cannot refuse a
+	 * parameterised class before its arguments are made, so refused code stops the
+	 * whole run.
+	 *
+	 * @throws Exception if a step fails to start
+	 */
+	@Test
+	void aHookWithoutClassTemplatesLetsRefusedCodeStopTheRun() throws Exception {
+		String behaviour = String.join("\n", "  theFollowingTestBehaviorIsConfigured:",
+				"    regardingTheVisibilityAndScheduleOfTheTestCases:", "      testsNotListedHereAreHidden: false",
+				"      theDeadlineIs: \"2000-01-01 00:00 Europe/Berlin\"",
+				"      theFollowingTestsAreHidden: [ \"" + EXERCISE + ".RefusedTest#plain\" ]",
+				"      theFollowingTestsArePublic: [ ]", "");
+		Path root = build(tempDir, "", "ARCHUNIT", "INSTRUMENTATION", Map.of("Main", MAIN, "Reflective", REFLECTIVE),
+				"RefusedTest", REFUSED_TESTS, behaviour);
+
+		String output = runTests(root, "INSTRUMENTATION", "RefusedTest", List.of());
+
+		assertThat(output).contains("_REFUSED ", "classLoadingShouldNotBeAccessed").doesNotContain("RESULT",
+				"TEST_CODE_RAN");
+	}
+
+	/**
+	 * Runs the refused exercise with a further class beside its tests.
+	 *
+	 * @param type     the simple name of the further class, a test class
+	 * @param source   its source
+	 * @param services the JUnit services to register, by interface
+	 * @return what the run printed
+	 * @throws Exception if a step fails
+	 */
+	private static String runBeside(String type, String source, Map<String, String> services) throws Exception {
+		return runBeside(type, source, services, type);
+	}
+
+	/**
+	 * Runs a test class of the refused exercise with a further class beside it.
+	 *
+	 * @param type     the simple name of the further class
+	 * @param source   its source
+	 * @param services the JUnit services to register, by interface
+	 * @param tests    the simple name of the test class to run
+	 * @param settings the JUnit settings of the run
+	 * @return what the run printed
+	 * @throws Exception if a step fails
+	 */
+	private static String runBeside(String type, String source, Map<String, String> services, String tests,
+			String... settings) throws Exception {
+		Path root = build("ARCHUNIT", "INSTRUMENTATION", true, "");
+		Path sources = Files.createDirectories(root.resolve("engine-source"));
+		PrecompileGuardTest.write(sources, EXERCISE + "." + type, source);
+		ExerciseCompiler.compile(sources, Files.createDirectories(root.resolve("engine")), jupiterOnly(),
+				root.resolve("engine.log"));
+		Path registered = Files.createDirectories(root.resolve("engine/META-INF/services"));
+		for (Map.Entry<String, String> service : services.entrySet()) {
+			Files.writeString(registered.resolve(service.getKey()), service.getValue());
+		}
+		return runTests(root, "INSTRUMENTATION", tests, List.of(), settings);
+	}
+
+	/**
 	 * Runs one test class of a built exercise in a JVM of its own.
 	 *
 	 * @param root       the folder of the exercise
@@ -553,11 +724,32 @@ class PrecompileTestGateTest {
 	 */
 	static Path build(Path folder, String analysis, String aop, Map<String, String> student, String tests,
 			String source, String behaviour) throws Exception {
+		return build(folder, "<version>6.1.3</version>", analysis, aop, student, tests, source, behaviour);
+	}
+
+	/**
+	 * Generates and compiles an exercise whose build file names the given JUnit
+	 * version.
+	 *
+	 * @param folder       where to put it
+	 * @param junitVersion the element naming the version, possibly none
+	 * @param analysis     the static checks
+	 * @param aop          the runtime checks
+	 * @param student      the student's classes, by simple name
+	 * @param tests        the simple name of the test class
+	 * @param source       the source of the test class
+	 * @param behaviour    the policy lines on the test behaviour, possibly none
+	 * @return the folder of the exercise
+	 * @throws Exception if a step fails
+	 */
+	private static Path build(Path folder, String junitVersion, String analysis, String aop,
+			Map<String, String> student, String tests, String source, String behaviour) throws Exception {
 		Path root = Files.createTempDirectory(folder, "exercise");
 		Path project = Files.createDirectories(root.resolve("project"));
 		Files.writeString(project.resolve("pom.xml"),
 				"<project><properties><maven.compiler.release>17</maven.compiler.release></properties>"
-						+ "<dependency><artifactId>junit-jupiter</artifactId><version>6.1.3</version></dependency></project>");
+						+ "<dependency><artifactId>junit-jupiter</artifactId>" + junitVersion
+						+ "</dependency></project>");
 		Path mainSources = project.resolve("src/main/java");
 		for (Map.Entry<String, String> type : student.entrySet()) {
 			PrecompileGuardTest.write(mainSources, EXERCISE + "." + type.getKey(), type.getValue());

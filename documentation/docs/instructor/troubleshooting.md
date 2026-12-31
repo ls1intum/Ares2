@@ -222,9 +222,12 @@ Sometimes Ares cannot stop each test, so the whole run stops with the reason:
 - A second test engine is on the test class path.
 - The generator did not write `GeneratedTestGate`.
 - The build switches off JUnit's automatic loading of extensions.
-
-A static field of the test class that registers a JUnit extension still runs its code first. Do not
-use the student's classes there.
+- JUnit runs code of your tests before Ares can stop a test. One cause is `@ExtendWith` or
+  `@RegisterExtension` with an extension that is not part of JUnit, for example the one of Mockito.
+  Other causes are `@EnabledIf`, `@DisabledIf`, a static `@TempDir` field, and a display name
+  generator or an order of your own.
+- The build file does not name the JUnit version, and the tests run with JUnit 5.13 or newer. Name the
+  version there and generate the files again.
 
 ## Timeouts do not fire
 

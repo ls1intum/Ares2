@@ -1,0 +1,176 @@
+package de.tum.cit.ase.ares.api.securitytest.java;
+
+import java.io.IOException;
+import java.net.URISyntaxException;
+import java.net.URL;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.stream.Stream;
+
+import javax.annotation.Nonnull;
+
+import com.tngtech.archunit.core.domain.JavaAnnotation;
+import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaCodeUnit;
+import com.tngtech.archunit.core.domain.JavaField;
+import com.tngtech.archunit.core.domain.JavaModifier;
+import com.tngtech.archunit.core.importer.ClassFileImporter;
+import com.tngtech.archunit.core.importer.Location;
+
+/**
+ * Finds code of the tests that JUnit runs before Ares could refuse a single
+ * test, such as an extension's own setup. It could start refused student code.
+ * Only class files are read, so nothing of them runs. Precompile copies this
+ * class into the exercise beside {@link PrecompileGuard}.
+ */
+final class PrecompileEarlyTestCode {
+
+	/** Where JUnit's own classes lie, which run no code of the exercise. */
+	private static final String JUNIT = "org.junit.";
+
+	/** The JUnit annotations that take effect before a single test can fail. */
+	private static final String JUPITER_API = "org.junit.jupiter.api.";
+
+	/** Annotations that always lead to code of the tests. */
+	private static final Set<String> RUNNING_TEST_CODE = Set.of("org.junit.jupiter.api.extension.RegisterExtension",
+			"org.junit.jupiter.api.condition.EnabledIf", "org.junit.jupiter.api.condition.DisabledIf");
+
+	/** The annotation that makes JUnit initialise a class with a static field. */
+	private static final String TEMPORARY_FOLDER = "org.junit.jupiter.api.io.TempDir";
+
+	/** Where the copied Ares classes lie, which are no tests of the instructor. */
+	private static final String COPIED_CLASSES = "de.tum.cit.ase.ares.api".replace('.', '/') + "/";
+
+	/** Prevents instantiation: this class only reads class files. */
+	private PrecompileEarlyTestCode() {
+		throw new IllegalStateException("PrecompileEarlyTestCode is a utility class and should not be instantiated");
+	}
+
+	/**
+	 * Whether a class in a folder of the class path brings such code. A folder that
+	 * cannot be read counts as if it did.
+	 *
+	 * @return false only when no class does
+	 */
+	static boolean mayExist() {
+		try {
+			List<Path> folders = new ArrayList<>();
+			for (URL folder : Collections.list(PrecompileEarlyTestCode.class.getClassLoader().getResources(""))) {
+				folders.add(Path.of(folder.toURI()));
+			}
+			return folders.isEmpty()
+					|| new ClassFileImporter().withImportOption(PrecompileEarlyTestCode::isOfTheExercise)
+							.importPaths(folders).stream().anyMatch(PrecompileEarlyTestCode::runsCodeEarly);
+		} catch (IOException | URISyntaxException | RuntimeException unreadable) {
+			return true;
+		}
+	}
+
+	/**
+	 * Whether a class file is no copied Ares class.
+	 *
+	 * @param file the class file
+	 * @return true for every other class
+	 */
+	private static boolean isOfTheExercise(@Nonnull Location file) {
+		return !file.contains("/" + COPIED_CLASSES);
+	}
+
+	/**
+	 * Whether JUnit runs code of the tests early because of a class, one it extends
+	 * or an interface of it.
+	 *
+	 * @param type the class
+	 * @return true when an annotation there says so
+	 */
+	private static boolean runsCodeEarly(@Nonnull JavaClass type) {
+		return Stream.of(Set.of(type), type.getAllRawSuperclasses(), type.getAllRawInterfaces())
+				.flatMap(Collection::stream).anyMatch(PrecompileEarlyTestCode::isAnnotatedForEarlyCode);
+	}
+
+	/**
+	 * Whether an annotation on a class, or on a field, method or parameter of it,
+	 * leads to such code.
+	 *
+	 * @param type the class
+	 * @return true when one does
+	 */
+	private static boolean isAnnotatedForEarlyCode(@Nonnull JavaClass type) {
+		return leadsToEarlyCode(type.getAnnotations()) || type.getFields().stream().anyMatch(field -> isEarly(field))
+				|| type.getCodeUnits().stream().anyMatch(method -> isEarly(method));
+	}
+
+	/**
+	 * Whether a field leads to such code. For a static temporary folder JUnit
+	 * initialises the class.
+	 *
+	 * @param field the field
+	 * @return true when an annotation there does
+	 */
+	private static boolean isEarly(@Nonnull JavaField field) {
+		return leadsToEarlyCode(field.getAnnotations())
+				|| field.getModifiers().contains(JavaModifier.STATIC) && field.isMetaAnnotatedWith(TEMPORARY_FOLDER);
+	}
+
+	/**
+	 * Whether a method or a parameter of it leads to such code.
+	 *
+	 * @param method the method or constructor
+	 * @return true when an annotation there does
+	 */
+	private static boolean isEarly(@Nonnull JavaCodeUnit method) {
+		return leadsToEarlyCode(method.getAnnotations())
+				|| method.getParameters().stream().anyMatch(parameter -> leadsToEarlyCode(parameter.getAnnotations()));
+	}
+
+	/**
+	 * Whether one of some annotations, or an annotation they carry themselves,
+	 * does.
+	 *
+	 * @param annotations the annotations
+	 * @return true when one leads to code of the tests
+	 */
+	private static boolean leadsToEarlyCode(@Nonnull Collection<? extends JavaAnnotation<?>> annotations) {
+		return annotations.stream().anyMatch(annotation -> leadsToEarlyCode(annotation, new HashSet<>()));
+	}
+
+	/**
+	 * Whether an annotation leads to code of the tests, itself or through those on
+	 * its own type.
+	 *
+	 * @param annotation the annotation
+	 * @param seen       the types looked at before, since annotations can carry
+	 *                   each other
+	 * @return true when it does
+	 */
+	private static boolean leadsToEarlyCode(@Nonnull JavaAnnotation<?> annotation, @Nonnull Set<String> seen) {
+		String name = annotation.getRawType().getName();
+		if (RUNNING_TEST_CODE.contains(name) || name.startsWith(JUPITER_API)
+				&& annotation.getProperties().values().stream().anyMatch(PrecompileEarlyTestCode::namesTestCode)) {
+			return true;
+		}
+		return seen.add(name)
+				&& annotation.getRawType().getAnnotations().stream().anyMatch(own -> leadsToEarlyCode(own, seen));
+	}
+
+	/**
+	 * Whether a value of a JUnit annotation is a class outside JUnit, or holds one.
+	 *
+	 * @param value the value
+	 * @return true when it does
+	 */
+	private static boolean namesTestCode(Object value) {
+		if (value instanceof Object[] values) {
+			return Stream.of(values).anyMatch(PrecompileEarlyTestCode::namesTestCode);
+		}
+		if (value instanceof JavaAnnotation<?> nested) {
+			return leadsToEarlyCode(nested, new HashSet<>());
+		}
+		return value instanceof JavaClass named && !named.getName().startsWith(JUNIT);
+	}
+}
