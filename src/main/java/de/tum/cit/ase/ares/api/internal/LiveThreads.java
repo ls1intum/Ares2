@@ -21,7 +21,8 @@ import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentati
 /**
  * The threads that were alive at one moment, so that Ares can tell later which
  * ones a test started. Threads are told apart by identity, never by name or
- * group, since the code under test can choose both.
+ * group, since the code under test can choose both. {@code AbandonedRunSources}
+ * derives the class for Precompile from this file.
  */
 @API(status = Status.INTERNAL)
 public final class LiveThreads {

@@ -68,6 +68,18 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	private static final String UNRESOLVED_THREAD_CLASS = "<unresolved-thread-class>";
 
 	/**
+	 * The generated hook that prepares every test, the only class that may renew
+	 * the thread numbers. The name is split so the copy step does not rewrite it.
+	 */
+	private static final String GENERATED_TEST_GATE = "de.tum.cit." + "ase.ares.generated.GeneratedTestGate";
+
+	/**
+	 * The generated class that ends the test JVM when code of a timed-out test
+	 * keeps running. Its own threads are exempt. The name is split like the others.
+	 */
+	private static final String GENERATED_ABANDONED_RUN = "de.tum.cit." + "ase.ares.generated.GeneratedAbandonedRun";
+
+	/**
 	 * The generated precompile timeout, whose worker thread is exempt like
 	 * {@code TimeoutUtils}'s. Split so precompile copying, which rewrites every
 	 * "de.tum.cit.ase" in this file to the exercise package, leaves it intact.
@@ -2349,11 +2361,26 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	private static void acceptRegistration(@Nullable Class<?> hook, @Nonnull Class<?> caller,
 			@Nonnull String copiedChecksPrefix) {
 		if (hook != null && hook == caller && hook.getClassLoader() != null
-				&& hook.getName().equals(generatedHookOf(hook.getName()))
+				&& (GENERATED_TEST_GATE.equals(hook.getName())
+						|| hook.getName().equals(generatedHookOf(hook.getName())))
 				&& isTheGeneratedHook(hook, hook.getName(), copiedChecksPrefix, hook.getClassLoader())
 				&& !GENERATED_HOOK_LOADER.compareAndSet(null, hook.getClassLoader())
 				&& GENERATED_HOOK_LOADER.get() != hook.getClassLoader()) {
 			CONFLICTING_HOOK_REGISTRATION.set(true);
+		}
+	}
+
+	/**
+	 * Gives the next test the policy's thread numbers again. Only the generated
+	 * hook that prepares the tests may ask, from its own code; any other caller
+	 * changes nothing.
+	 */
+	public static void renewThreadNumbersForTheNextTest() {
+		Class<?> caller = java.lang.StackWalker.getInstance(java.lang.StackWalker.Option.RETAIN_CLASS_REFERENCE)
+				.getCallerClass();
+		if (GENERATED_TEST_GATE.equals(caller.getName())
+				&& isTheGeneratedHook(caller, GENERATED_TEST_GATE, copiedChecksPrefix(), trustedLoader())) {
+			renewThreadNumbers();
 		}
 	}
 
@@ -2386,15 +2413,17 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	}
 
 	/**
-	 * The generated hook a class is, or is nested in, by name: the timeout or the
-	 * failure reporting, the only two whose worker threads are exempt.
+	 * The generated class a class is, or is nested in, by name: the timeout, the
+	 * failure reporting or the abandoned run, the only ones whose threads are
+	 * exempt.
 	 *
 	 * @param className the class on the stack.
 	 * @return the hook's name, or null for any other class
 	 */
 	@Nullable
 	private static String generatedHookOf(@Nonnull String className) {
-		for (String hook : new String[] { GENERATED_STRICT_TIMEOUT, GENERATED_FAILURE_REPORTING }) {
+		for (String hook : new String[] { GENERATED_STRICT_TIMEOUT, GENERATED_FAILURE_REPORTING,
+				GENERATED_ABANDONED_RUN }) {
 			if (hook.equals(className) || className.startsWith(hook + "$")) {
 				return hook;
 			}
@@ -2410,6 +2439,9 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 */
 	@Nonnull
 	private static String workerMethodOf(@Nonnull String hook) {
+		if (GENERATED_ABANDONED_RUN.equals(hook)) {
+			return "startOwnThread";
+		}
 		return GENERATED_STRICT_TIMEOUT.equals(hook) ? "executeWithTimeout" : "bounded";
 	}
 

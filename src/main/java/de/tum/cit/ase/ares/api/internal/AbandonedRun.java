@@ -25,7 +25,8 @@ import de.tum.cit.ase.ares.api.io.PermanentConsoleStreams;
  * Ends the test JVM when code of a timed-out test keeps running. Java cannot
  * stop such code, so no later test starts, every permission goes, and the JVM
  * ends a few seconds later. That time lets the build tool save the results it
- * already has.
+ * already has. {@code AbandonedRunSources} derives the class for Precompile
+ * from this file.
  */
 @API(status = Status.INTERNAL)
 public final class AbandonedRun {
