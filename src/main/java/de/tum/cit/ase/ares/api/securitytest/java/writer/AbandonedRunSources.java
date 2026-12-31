@@ -40,21 +40,23 @@ final class AbandonedRunSources {
 	}
 
 	/**
-	 * The expression with which another generated hook asks whether the run is
-	 * abandoned.
+	 * The statements with which another generated hook replaces the standard
+	 * streams by its variables {@code out} and {@code err}. With a strict timeout
+	 * they do nothing once the run is abandoned.
 	 *
 	 * @param timeoutGenerated whether the strict timeout is generated.
-	 * @return the expression
+	 * @return the statements
 	 */
 	@Nonnull
-	static String isAbandoned(boolean timeoutGenerated) {
-		return timeoutGenerated ? RUN + ".isThisJvmAbandoned()" : "false";
+	static String replacingStreams(boolean timeoutGenerated) {
+		return timeoutGenerated ? RUN + ".replaceStreams(out, err);" : "System.setOut(out);\nSystem.setErr(err);";
 	}
 
 	/**
 	 * The source of the class that ends the JVM. A generated exercise has no
-	 * permanent streams, so the standard streams themselves are replaced. Tests
-	 * running at the same time are not asked for left-over threads.
+	 * permanent streams, so the standard streams themselves are replaced, in one
+	 * step with the check whether they still may be. Tests running at the same time
+	 * are not asked for left-over threads.
 	 *
 	 * @param packageName the exercise package the copied Ares classes live in.
 	 * @return the source text
@@ -65,11 +67,29 @@ final class AbandonedRunSources {
 		source = replaced(source, "import de.tum.cit.ase.ares.api.io.PermanentConsoleStreams;\n", "");
 		source = replaced(source, "PermanentConsoleStreams.behind(System.err)", "System.err");
 		source = replaced(source, "PermanentConsoleStreams.discardFromNowOn(discarding());",
-				"System.setOut(discarding());\n\t\tSystem.setErr(discarding());");
+				"synchronized (STREAMS) {\n\t\t\tSystem.setOut(discarding());\n\t\t\tSystem.setErr(discarding());\n\t\t}");
 		source = replaced(source, "\"de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings\"",
 				"\"" + packageName + ".ares.api.aop.java.JavaAOPTestCaseSettings\"");
 		source = replaced(source, "!before.hasNewOnesBut(own)", "(before == null || !before.hasNewOnesBut(own))");
-		return source.replace("\n", System.lineSeparator());
+		return (source.substring(0, source.lastIndexOf('}')) + """
+
+					/** Held while the standard streams are replaced. */
+					private static final Object STREAMS = new Object();
+
+					/**
+					 * Replaces the standard streams, unless code of a test did not stop. Since then
+					 * they discard everything, and nothing may undo that.
+					 */
+					static void replaceStreams(PrintStream out, PrintStream err) {
+						synchronized (STREAMS) {
+							if (!isThisJvmAbandoned()) {
+								System.setOut(out);
+								System.setErr(err);
+							}
+						}
+					}
+				}
+				""").replace("\n", System.lineSeparator());
 	}
 
 	/**
@@ -95,14 +115,14 @@ final class AbandonedRunSources {
 							 */
 							private static boolean hasNoPlannedTask(Thread thread) {
 								try {
-									return (Boolean) Class.forName(%s).getMethod("hasNoPlannedTask", Thread.class).invoke(null, thread);
+									return (Boolean) Class.forName(@TOOLBOX@).getMethod("hasNoPlannedTask", Thread.class).invoke(null, thread);
 								} catch (ReflectiveOperationException | LinkageError absent) {
 									return false;
 								}
 							}
 						}
 						"""
-						.formatted(toolbox)).replace("\n", System.lineSeparator());
+						.replace("@TOOLBOX@", toolbox)).replace("\n", System.lineSeparator());
 	}
 
 	/**

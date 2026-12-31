@@ -15,8 +15,8 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfigurat
  */
 final class OutputMirroringSources {
 
-	/** Placeholder for whether code of an earlier test runs on, unstoppably. */
-	private static final String ABANDONED = "@ABANDONED@";
+	/** Placeholder for the statements that replace the standard streams. */
+	private static final String REPLACING_STREAMS = "@REPLACING_STREAMS@";
 
 	/** Simple name of the generated JUnit extension. */
 	static final String JUPITER_HOOK = "GeneratedOutputMirroring";
@@ -130,12 +130,17 @@ final class OutputMirroringSources {
 						originalErr = System.err;
 						boundedOut = boundedOver(originalOut, hidden, "output_tester.output_maxExceeded");
 						boundedErr = boundedOver(originalErr, hidden, "output_tester.error_output_maxExceeded");
-						System.setOut(new PrintStream(boundedOut, true, StandardCharsets.UTF_8));
-						System.setErr(new PrintStream(boundedErr, true, StandardCharsets.UTF_8));
+						replaceStreams(new PrintStream(boundedOut, true, StandardCharsets.UTF_8),
+								new PrintStream(boundedErr, true, StandardCharsets.UTF_8));
 						installed = true;
 						context.getStore(NAMESPACE).put(GeneratedOutputMirroring.class, Boolean.TRUE);
 					}
 					GUARDING.set(context.getRequiredTestClass().getName() + "#" + context.getRequiredTestMethod().getName());
+				}
+
+				/** Replaces the standard streams, unless code of a test did not stop. */
+				private static void replaceStreams(PrintStream out, PrintStream err) {
+					@REPLACING_STREAMS@
 				}
 
 				/**
@@ -152,11 +157,7 @@ final class OutputMirroringSources {
 						if (context.getStore(NAMESPACE).remove(GeneratedOutputMirroring.class) == null) {
 							return;
 						}
-						boolean silenced = @ABANDONED@;
-						if (!silenced) {
-							System.setOut(originalOut);
-							System.setErr(originalErr);
-						}
+						replaceStreams(originalOut, originalErr);
 						installed = false;
 						BoundedStream out = boundedOut;
 						BoundedStream err = boundedErr;
@@ -673,7 +674,7 @@ final class OutputMirroringSources {
 	static String jupiterHook(@Nonnull String messagesClass, boolean hiddenTestsGenerated, boolean timeoutGenerated) {
 		return fill(ExerciseJUnitVersion.withEngineCheck(JUPITER_HOOK_SOURCE), messagesClass)
 				.replace(HIDDEN_TESTS_GENERATED, Boolean.toString(hiddenTestsGenerated))
-				.replace(ABANDONED, AbandonedRunSources.isAbandoned(timeoutGenerated));
+				.replace(REPLACING_STREAMS, AbandonedRunSources.replacingStreams(timeoutGenerated));
 	}
 
 	/**

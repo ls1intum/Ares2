@@ -98,7 +98,7 @@ public final class PrecompileGuard implements LauncherSessionListener {
 		if (!canRefuseEachTest()) {
 			throw refused;
 		}
-		refusedCode = refused;
+		refuseEachTest(refused);
 		session.getLauncher().registerLauncherDiscoveryListeners(new LauncherDiscoveryListener() {
 			@Override
 			public void launcherDiscoveryStarted(LauncherDiscoveryRequest request) {
@@ -107,6 +107,15 @@ public final class PrecompileGuard implements LauncherSessionListener {
 				}
 			}
 		});
+	}
+
+	/**
+	 * Remembers why no test may run.
+	 *
+	 * @param refused the refusal
+	 */
+	private static void refuseEachTest(@Nonnull SecurityException refused) {
+		refusedCode = refused;
 	}
 
 	/**

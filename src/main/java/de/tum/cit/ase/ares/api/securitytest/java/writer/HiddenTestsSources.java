@@ -15,8 +15,8 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfigurat
  */
 final class HiddenTestsSources {
 
-	/** Placeholder for whether code of an earlier test runs on, unstoppably. */
-	private static final String ABANDONED = "@ABANDONED@";
+	/** Placeholder for the statements that replace the standard streams. */
+	private static final String REPLACING_STREAMS = "@REPLACING_STREAMS@";
 
 	/** Simple name of the generated JUnit extension. */
 	static final String JUPITER_HOOK = "GeneratedHiddenTests";
@@ -1033,31 +1033,22 @@ final class HiddenTestsSources {
 					OutputCapture(boolean install) {
 						installed = install;
 						if (install) {
-							System.setOut(sink);
-							System.setErr(sink);
+							replaceStreams(sink, sink);
 						}
 					}
 
-					/**
-					 * Restores the surrounding invocation's streams, unless the run was abandoned.
-					 * It looks again afterwards, since another thread may abandon the run meanwhile.
-					 */
+					/** Restores the surrounding invocation's streams. */
 					@Override
 					public void close() {
-						if (installed && !abandoned()) {
-							System.setOut(previousOut);
-							System.setErr(previousErr);
-							if (abandoned()) {
-								System.setOut(sink);
-								System.setErr(sink);
-							}
+						if (installed) {
+							replaceStreams(previousOut, previousErr);
 						}
 						sink.close();
 					}
 
-					/** Whether code of a test did not stop, so that nothing may be printed any more. */
-					private static boolean abandoned() {
-						return @ABANDONED@;
+					/** Replaces the standard streams, unless code of a test did not stop. */
+					private static void replaceStreams(PrintStream out, PrintStream err) {
+						@REPLACING_STREAMS@
 					}
 				}
 
@@ -1359,7 +1350,7 @@ final class HiddenTestsSources {
 			@Nonnull String shown, boolean timeoutGenerated) {
 		return fill(JUPITER_HOOK_SOURCE.replace(HIDDEN, hidden).replace(PUBLIC, shown), messagesClass)
 				.replace(EXERCISE_PACKAGE, exercisePackage)
-				.replace(ABANDONED, AbandonedRunSources.isAbandoned(timeoutGenerated));
+				.replace(REPLACING_STREAMS, AbandonedRunSources.replacingStreams(timeoutGenerated));
 	}
 
 	/**

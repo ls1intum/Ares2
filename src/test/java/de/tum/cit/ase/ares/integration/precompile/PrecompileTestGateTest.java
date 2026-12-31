@@ -34,6 +34,13 @@ class PrecompileTestGateTest {
 	private static final String MAIN = """
 			package de.tum.cit.aet.gate;
 
+			import java.util.ArrayList;
+			import java.util.List;
+			import java.util.concurrent.CountDownLatch;
+			import java.util.concurrent.ForkJoinPool;
+			import java.util.concurrent.ForkJoinWorkerThread;
+			import java.util.concurrent.TimeUnit;
+
 			public class Main {
 			    public static final class Task implements Runnable {
 			        @Override
@@ -49,6 +56,39 @@ class PrecompileTestGateTest {
 			            }
 			        } catch (InterruptedException interrupted) {
 			            throw new IllegalStateException(interrupted);
+			        }
+			    }
+			    public static void workersAtOnce(int number) throws InterruptedException {
+			        CountDownLatch all = new CountDownLatch(1);
+			        List<Worker> started = new ArrayList<>();
+			        try {
+			            for (int index = 0; index < number; index++) {
+			                Worker worker = new Worker(all);
+			                worker.start();
+			                started.add(worker);
+			            }
+			        } finally {
+			            all.countDown();
+			            for (Worker worker : started) {
+			                worker.join();
+			            }
+			        }
+			    }
+			    public static final class Worker extends ForkJoinWorkerThread {
+			        private static final ForkJoinPool POOL = new ForkJoinPool(2, ForkJoinPool.defaultForkJoinWorkerThreadFactory,
+			                null, false, 0, 2, 0, null, 1, TimeUnit.MILLISECONDS);
+			        private final CountDownLatch all;
+			        Worker(CountDownLatch all) {
+			            super(POOL);
+			            this.all = all;
+			        }
+			        @Override
+			        protected void onStart() {
+			            try {
+			                all.await();
+			            } catch (InterruptedException interrupted) {
+			                return;
+			            }
 			        }
 			    }
 			}
@@ -89,6 +129,10 @@ class PrecompileTestGateTest {
 			    }
 			    @Nested class Inner {
 			        @Test void nested() { Main.threads(1); }
+			    }
+			    @Nested @TestMethodOrder(MethodOrderer.MethodName.class) class Pool {
+			        @Test void poolFirst() throws Exception { Main.workersAtOnce(1); }
+			        @Test void poolSecond() throws Exception { Main.workersAtOnce(2); }
 			    }
 			    @Nested class WithSetup {
 			        @BeforeEach void setUp() { Main.threads(1); }
@@ -229,7 +273,8 @@ class PrecompileTestGateTest {
 	/**
 	 * Every test, repetition, argument set and class phase may start one thread; a
 	 * second one in the same test is refused, also when its setup or an earlier
-	 * dynamic test of the same factory started the first.
+	 * dynamic test of the same factory started the first. A pool does not carry the
+	 * place of an earlier test's worker over.
 	 *
 	 * @param analysis the static checks
 	 * @param aop      the runtime checks
@@ -248,8 +293,9 @@ class PrecompileTestGateTest {
 				.containsPattern("RESULT \\[2\\].*: SUCCESSFUL");
 		assertThat(output).contains("RESULT tooMany: FAILED Ares Security Error",
 				"RESULT sharesWithItsSetup: FAILED Ares Security Error",
-				"RESULT dynamicSecond: FAILED Ares Security Error");
-		assertThat(output.lines().filter(line -> line.contains(": FAILED"))).hasSize(3);
+				"RESULT dynamicSecond: FAILED Ares Security Error", "RESULT poolFirst: SUCCESSFUL",
+				"RESULT poolSecond: FAILED Ares Security Error");
+		assertThat(output.lines().filter(line -> line.contains(": FAILED"))).hasSize(4);
 	}
 
 	/**
@@ -469,12 +515,10 @@ class PrecompileTestGateTest {
 	 * @return the archives, joined as a class path
 	 */
 	private static String jupiterOnly() {
-		return String
-				.join(File.pathSeparator,
-						Arrays.stream(PrecompileGuardTest.libraries().split(File.pathSeparator))
-								.filter(library -> !Path.of(library).getFileName().toString()
-										.matches("(jqwik|junit-vintage|junit-platform-suite|archunit-junit).*"))
-								.toList());
+		return String.join(File.pathSeparator, Arrays
+				.stream(PrecompileGuardTest.libraries().split(File.pathSeparator)).filter(library -> !Path.of(library)
+						.getFileName().toString().matches("(junit-vintage|junit-platform-suite|archunit-junit).*"))
+				.toList());
 	}
 
 	/**
@@ -567,7 +611,10 @@ class PrecompileTestGateTest {
 				"  theFollowingResourceAccessesArePermitted:", "    regardingFileSystemInteractions: [ ]",
 				"    regardingNetworkConnections: [ ]", "    regardingCommandExecutions: [ ]",
 				"    regardingThreadCreations:", "      - createTheFollowingNumberOfThreads: 1",
-				"        ofThisClass: \"" + EXERCISE + ".Main$Task\"", "    regardingPackageImports:",
-				"      - importTheFollowingPackage: \"java.nio.channels.spi\"", "    regardingTimeouts: [ ]", "");
+				"        ofThisClass: \"" + EXERCISE + ".Main$Task\"", "      - createTheFollowingNumberOfThreads: 1",
+				"        ofThisClass: \"" + EXERCISE + ".Main$Worker\"", "    regardingPackageImports:",
+				"      - importTheFollowingPackage: \"java.nio.channels.spi\"",
+				"      - importTheFollowingPackage: \"java.util.concurrent\"",
+				"      - importTheFollowingPackage: \"java.util\"", "    regardingTimeouts: [ ]", "");
 	}
 }
