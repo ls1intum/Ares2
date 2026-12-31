@@ -16,6 +16,7 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Nested;
@@ -23,6 +24,7 @@ import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.api.TestInfo;
+import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.BeforeEachCallback;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.Extension;
@@ -369,6 +371,79 @@ class AresInjectedMarkTest {
 		}
 	}
 
+	/** A marked class that replaces its static checker before all tests. */
+	@Policy(activated = false)
+	static class StaticConsoleReplacedFixture implements AresInjectedTest {
+		/** The console checker, replaced below. */
+		@RegisterExtension
+		static JupiterIOExtension io = new JupiterIOExtension();
+
+		/** Puts another checker into the field, which JUnit never sees. */
+		@BeforeAll
+		static void replace() {
+			io = new JupiterIOExtension();
+		}
+
+		/**
+		 * A test that needs the checker.
+		 *
+		 * @param tester the console tester
+		 */
+		@Test
+		void test(IOTester tester) {
+			assertNotNull(tester);
+		}
+	}
+
+	/** A marked class that replaces its instance's checker before each test. */
+	@Policy(activated = false)
+	static class InstanceConsoleReplacedFixture implements AresInjectedTest {
+		/** The console checker, replaced below. */
+		@RegisterExtension
+		JupiterIOExtension io = new JupiterIOExtension();
+
+		/** Puts another checker into the field, which JUnit never sees. */
+		@BeforeEach
+		void replace() {
+			io = new JupiterIOExtension();
+		}
+
+		/**
+		 * A test that needs the checker.
+		 *
+		 * @param tester the console tester
+		 */
+		@Test
+		void test(IOTester tester) {
+			assertNotNull(tester);
+		}
+	}
+
+	/** A marked class with one object for all tests, whose checker it replaces. */
+	@Policy(activated = false)
+	@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+	static class SharedInstanceConsoleReplacedFixture implements AresInjectedTest {
+		/** The console checker, replaced below. */
+		@RegisterExtension
+		JupiterIOExtension io = new JupiterIOExtension();
+
+		/** Puts another checker into the field, which JUnit never sees. */
+		@BeforeAll
+		void replace() {
+			io = new JupiterIOExtension();
+		}
+
+		/**
+		 * A test that needs the checker.
+		 *
+		 * @param tester the console tester
+		 */
+		@Test
+		void test(IOTester tester) {
+			assertNotNull(tester);
+		}
+	}
+
 	/** A class without the mark whose field holds the console checker. */
 	@Policy(activated = false)
 	static class UnmarkedConsoleFixture {
@@ -676,7 +751,8 @@ class AresInjectedMarkTest {
 
 	/**
 	 * With Ares off, a test gets its checker wherever it or its class registers it,
-	 * and only once, with and without the mark.
+	 * and only once, with and without the mark, also if the test later puts another
+	 * one into the field.
 	 *
 	 * @param fixture the fixture
 	 */
@@ -684,7 +760,9 @@ class AresInjectedMarkTest {
 	@ValueSource(classes = { StaticConsoleFixture.class, InstanceConsoleFixture.class, UnmarkedConsoleFixture.class,
 			HeldAroundFixture.class, NamedOnAFieldFixture.class, NamedOnTheTestParameterFixture.class,
 			NamedOnASetUpParameterFixture.class, NamedOnAConstructorParameterFixture.class, NamedAroundFixture.class,
-			OwnConsoleFixture.class, HeldForAnInheritedTestFixture.class, NamedForAnInheritedTestFixture.class })
+			OwnConsoleFixture.class, HeldForAnInheritedTestFixture.class, NamedForAnInheritedTestFixture.class,
+			StaticConsoleReplacedFixture.class, InstanceConsoleReplacedFixture.class,
+			SharedInstanceConsoleReplacedFixture.class })
 	void switchedOffKeepsACheckerRegisteredAnywhere(Class<?> fixture) {
 		assertPassed(runSwitchedOff(fixture));
 	}
