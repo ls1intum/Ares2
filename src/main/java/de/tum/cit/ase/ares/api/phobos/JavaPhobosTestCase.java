@@ -130,22 +130,10 @@ public class JavaPhobosTestCase extends PhobosTestCase {
 	 */
 	private static void appendFilesystemSection(StringBuilder out, String header, List<FilePermission> files,
 			Predicate<FilePermission> grants) {
-		List<String> paths = files.stream().filter(grants).map(FilePermission::onThisPathAndAllPathsBelow)
-				.map(path -> "*".equals(path) ? "/" : path).sorted().toList();
-		appendSection(out, header, paths.stream().filter(path -> paths.stream().noneMatch(above -> covers(above, path)))
-				.map(path -> requirePathSurvivesTheParser(header, path)));
-	}
-
-	/**
-	 * Whether a path lies below another one, so that a right on that one holds for
-	 * it too. Phobos refuses a policy that grants it a part of these rights again.
-	 *
-	 * @param above the path that may lie above.
-	 * @param path  the path.
-	 * @return whether a rule for the path would add nothing
-	 */
-	private static boolean covers(String above, String path) {
-		return !above.equals(path) && ("/".equals(above) || path.startsWith(above.endsWith("/") ? above : above + "/"));
+		appendSection(out, header,
+				files.stream().filter(grants).map(FilePermission::onThisPathAndAllPathsBelow)
+						.map(path -> "*".equals(path) ? "/" : path).sorted()
+						.map(path -> requirePathSurvivesTheParser(header, path)));
 	}
 
 	/**

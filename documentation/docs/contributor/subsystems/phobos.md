@@ -69,15 +69,16 @@ all it fails closed with `PHB-EBASE` rather than running unprotected.
   one of the three rights opens the connection there, and Ares keeps the finer rule inside the JVM.
 - **Names of computers:** Phobos needs its option `--resolver` to look them up.
 - **Nested paths:** the kernel adds the rights along a path, and Phobos refuses an entry that grants
-  less than one above it. Ares leaves out what a folder above already grants.
+  less than one above it. The copy tool below leaves such entries out.
 - **Paths Phobos cannot read:** Ares refuses to write a path with `#`, `?` or `[`, or with a blank at
   one of its ends.
 
 The generator does not know the folder in which the tests run later, and Phobos accepts complete paths only. So
 `PhobosCopyTool.sh`, which runs in the exercise's folder, puts that folder before each relative path.
 It stops with a message when such a path leads out of the project through a link, or when Phobos
-cannot read the folder's name. It leaves out what the base configuration of Phobos grants on the
-same folder or above, and names each entry it leaves out.
+cannot read the folder's name. It leaves out an entry whose right already holds, through a folder above it
+or through the base configuration of Phobos, and names each entry it leaves out. It follows links
+before it compares two paths.
 
 ## Known gaps
 

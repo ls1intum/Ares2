@@ -13,11 +13,15 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import de.tum.cit.ase.ares.api.util.FileTools;
@@ -79,9 +83,11 @@ class PhobosShellContractTest {
 		ProcessResult result = copy(project, """
 				[read]
 				data
-				./data/new/file.txt
-				.
+				./other/new/file.txt
 				/etc/hosts
+
+				[delete]
+				.
 
 				[connect]
 				allow localhost:*
@@ -95,9 +101,11 @@ class PhobosShellContractTest {
 		assertEquals("""
 				[read]
 				%1$s/data
-				%1$s/data/new/file.txt
-				%1$s
+				%1$s/other/new/file.txt
 				/etc/hosts
+
+				[delete]
+				%1$s
 
 				[connect]
 				allow localhost:*
@@ -155,6 +163,63 @@ class PhobosShellContractTest {
 	}
 
 	/**
+	 * A folder of the policy covers what lies below it, wherever its path is
+	 * written as a relative one. A right it does not grant stays.
+	 *
+	 * @param folder a folder of the test's own
+	 */
+	@Test
+	void copyToolLeavesOutWhatAFolderAboveGrants(@TempDir Path folder) throws Exception {
+		Path project = project(folder, "project");
+		String real = shellPath(project);
+
+		ProcessResult result = copy(project, "[read]\n.\ndata\n" + real + "/build\n\n[write]\ndata\ndatabase\n");
+
+		assertEquals(0, result.exitCode(), result.output());
+		assertEquals("[read]\n%1$s\n\n[write]\n%1$s/data\n%1$s/database\n".formatted(real),
+				Files.readString(folder.resolve("core/SpecificExercise.cfg")));
+	}
+
+	/**
+	 * A rule holds where its path leads. A link that leaves a permitted folder
+	 * keeps its own rule, and a link into one needs none.
+	 *
+	 * @param folder a folder of the test's own
+	 */
+	@Test
+	void copyToolComparesWhereLinksLead(@TempDir Path folder) throws Exception {
+		Path project = project(folder, "project");
+		String real = shellPath(folder);
+		Files.createDirectories(folder.resolve("tree"));
+		Files.createDirectories(folder.resolve("shared"));
+		createLinkOrSkip(folder.resolve("tree/link"), folder.resolve("shared"));
+		createLinkOrSkip(folder.resolve("short"), folder.resolve("tree"));
+		Files.writeString(folder.resolve("core/BaseLanguage.cfg"), "[execute]\n" + real + "/tree\n");
+		String entries = "%1$s/short/tool\n%1$s/tree\n%1$s/tree/link/report\n".formatted(real);
+
+		ProcessResult result = copy(project, "[execute]\n" + entries + "\n[read]\n" + entries);
+
+		assertEquals(0, result.exitCode(), result.output());
+		assertEquals("[execute]\n%1$s/tree/link/report\n\n[read]\n%1$s/tree\n%1$s/tree/link/report\n".formatted(real),
+				Files.readString(folder.resolve("core/SpecificExercise.cfg")));
+	}
+
+	/**
+	 * A link to a folder whose name differs from the project's only by a line break
+	 * leads out of the project.
+	 *
+	 * @param folder a folder of the test's own
+	 */
+	@Test
+	@DisabledOnOs(OS.WINDOWS)
+	void copyToolSeesALineBreakInALinksTarget(@TempDir Path folder) throws Exception {
+		Path project = project(folder, "project");
+		createLinkOrSkip(project.resolve("link"), Files.createDirectories(folder.resolve("project\n")));
+
+		assertRefused(copy(project, "[read]\nlink\n"), folder, "link");
+	}
+
+	/**
 	 * A relative path that leaves the project is refused, and nothing is handed to
 	 * Phobos then.
 	 *
@@ -192,6 +257,15 @@ class PhobosShellContractTest {
 	}
 
 	/**
+	 * Names of folders Phobos would read as others. Windows permits no tab in one.
+	 *
+	 * @return the names
+	 */
+	static Stream<String> namesPhobosReadsDifferently() {
+		return OS.WINDOWS.isCurrentOs() ? Stream.of("a#b", "a[b") : Stream.of("a#b", "a[b", "a\tb");
+	}
+
+	/**
 	 * A project folder whose name Phobos would read as another path is refused,
 	 * unless no path starts there.
 	 *
@@ -199,7 +273,7 @@ class PhobosShellContractTest {
 	 * @param folder a folder of the test's own
 	 */
 	@ParameterizedTest
-	@ValueSource(strings = { "a#b", "a[b" })
+	@MethodSource("namesPhobosReadsDifferently")
 	void copyToolRefusesAProjectFolderPhobosReadsDifferently(String name, @TempDir Path folder) throws Exception {
 		Path project = project(folder, name);
 

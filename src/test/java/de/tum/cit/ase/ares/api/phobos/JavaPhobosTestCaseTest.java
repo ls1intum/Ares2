@@ -76,33 +76,6 @@ class JavaPhobosTestCaseTest {
 		assertEquals("[read]\n/\n\n", written(new FilePermission("*", true, false, false, false, false)));
 	}
 
-	/**
-	 * A folder's right holds for everything below it, and Phobos refuses an entry
-	 * that repeats only a part of it. Such an entry is left out, while a right the
-	 * folder does not have stays, and so does a name that only begins alike.
-	 */
-	@Test
-	void leavesOutWhatAFolderAboveAlreadyGrants() {
-		assertEquals("""
-				[read]
-				/a
-				/ab
-
-				[execute]
-				/a
-
-				[write]
-				/a/b
-
-				""",
-				written(new FilePermission("/a", true, false, false, true, false),
-						new FilePermission("/a/b", true, true, false, false, false),
-						new FilePermission("/a/b/c", true, false, false, true, false),
-						new FilePermission("/ab", true, false, false, false, false)));
-		assertEquals("[read]\n/\n\n", written(new FilePermission("*", true, false, false, false, false),
-				new FilePermission("data", true, false, false, false, false)));
-	}
-
 	/** An entry that permits nothing leaves the configuration empty. */
 	@Test
 	void writesNothingForEntriesThatPermitNothing() {
@@ -116,6 +89,7 @@ class JavaPhobosTestCaseTest {
 	 * opens the connection.
 	 */
 	@Test
+	@SuppressWarnings("PMD.AvoidUsingHardCodedIP")
 	void writesEveryConnectionForBothTransports() {
 		assertEquals("""
 				[connect]
@@ -160,6 +134,7 @@ class JavaPhobosTestCaseTest {
 	 * only a single test case's text.
 	 */
 	@Test
+	@SuppressWarnings("PMD.AvoidUsingHardCodedIP")
 	void theWholeFileHoldsTheEntriesOfBothVersions() {
 		String file = Phobos.threePartedFileBody(List.of(
 				testCase(JavaPhobosTestCaseSupported.FILESYSTEM_INTERACTION,

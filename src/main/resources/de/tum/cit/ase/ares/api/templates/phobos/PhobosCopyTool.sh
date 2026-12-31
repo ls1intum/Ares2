@@ -28,27 +28,34 @@ holds_paths() {
 # Refuses a path that Phobos would read as another one, or that leads upwards.
 require_readable_path() {
 	case "$1" in
-	*[*?#[]* | *[[:space:]] | *$'\n'* | *$'\r'*)
+	*[*?#[]* | *[[:space:]] | *[[:cntrl:]]*)
 		refuse "Phobos cannot read the path '$1'. Rename the folder, or run the exercise in another one." ;;
 	*/../* | */..)
 		refuse "The path '$1' leads upwards with '..'. Write the path without it." ;;
 	esac
 }
 
-# Refuses a path of the policy whose nearest existing folder or file lies outside the project.
-require_inside_project() {
+# Prints where a path leads once its links are followed, followed by an x, which keeps a line break
+# at the end of a name. The part that does not exist yet stays as it is. A link to nothing fails.
+real_path() {
 	local existing="$1"
+	local missing=""
 	local real
-	while [ ! -e "$existing" ] && [ ! -L "$existing" ]; do
+	while [ -n "$existing" ] && [ ! -e "$existing" ] && [ ! -L "$existing" ]; do
+		missing="/${existing##*/}$missing"
 		existing="${existing%/*}"
 	done
-	real="$(readlink -f -- "$existing")" || real=""
-	if [ ! -e "$existing" ]; then
-		real=""
-	fi
-	case "$real/" in
-	"${PROJECT_DIR%/}"/*) return 0 ;;
-	*) refuse "The path '$1' leads out of the project through a link." ;;
+	[ -e "${existing:-/}" ] || return 1
+	real="$(readlink -nf -- "${existing:-/}" && printf "x")" || return 1
+	real="${real%x}"
+	printf '%sx' "${real%/}$missing"
+}
+
+# Whether a folder is a path or lies above it. Both have their links followed.
+lies_above() {
+	case "$2/" in
+	"${1%/}"/*) return 0 ;;
+	*) return 1 ;;
 	esac
 }
 
@@ -56,6 +63,7 @@ require_inside_project() {
 complete_path() {
 	local path="$1"
 	local completed
+	local real
 	case "$path" in
 	/*)
 		printf '%s\n' "$path"
@@ -70,12 +78,50 @@ complete_path() {
 		completed="$PROJECT_DIR"
 	fi
 	require_readable_path "$completed"
-	require_inside_project "$completed"
+	real="$(real_path "$completed")" || real="x"
+	if ! lies_above "$PROJECT_DIR" "${real%x}"; then
+		refuse "The path '$completed' leads out of the project through a link."
+	fi
 	printf '%s\n' "$completed"
 }
 
-# Whether a section of the base configuration grants what a section of the policy asks for.
-# [restructure] holds the rights to create and to delete as well.
+# Prints a line of a configuration without its comment and the blanks around it, as Phobos reads it.
+without_comment() {
+	local line="${1%%#*}"
+	line="${line#"${line%%[![:space:]]*}"}"
+	printf '%s' "${line%"${line##*[![:space:]]}"}"
+}
+
+# Remembers that a section grants its right on a path. Lists of the same length hold the parts.
+remember_rule() {
+	local real
+	real="$(real_path "$2")" || return 0
+	RULE_SECTIONS+=("$1")
+	RULE_PATHS+=("${real%x}")
+}
+
+# Remembers the path rules of one configuration.
+remember_rules_of() {
+	local section=""
+	local line
+	local completed
+	while IFS= read -r line || [ -n "$line" ]; do
+		line="$(without_comment "$line")"
+		case "$line" in
+		'') continue ;;
+		'['*']') section="$line" ;;
+		*)
+			if holds_paths "$section"; then
+				completed="$(complete_path "$line")" || exit 1
+				remember_rule "$section" "$completed"
+			fi
+			;;
+		esac
+	done <"$1"
+}
+
+# Whether a section of one rule grants what another section asks for. [restructure] holds the rights
+# to create and to delete as well.
 grants() {
 	case "$1 $2" in
 	"$2 $2" | '[restructure] [create]' | '[restructure] [delete]') return 0 ;;
@@ -83,40 +129,31 @@ grants() {
 	esac
 }
 
-# Whether the base configuration of Phobos grants the right of a section on a path or above it.
-granted_by_base() {
-	local base
-	local line
-	local section
-	for base in "$TARGET_DIR"/Base*.cfg; do
-		[ -f "$base" ] || continue
-		section=""
-		while IFS= read -r line || [ -n "$line" ]; do
-			line="${line%%#*}"
-			line="${line#"${line%%[![:space:]]*}"}"
-			line="${line%"${line##*[![:space:]]}"}"
-			case "$line" in
-			'') continue ;;
-			'['*']') section="$line" ;;
-			*)
-				if grants "$section" "$1"; then
-					case "$2/" in
-					"${line%/}"/*) return 0 ;;
-					esac
-				fi
-				;;
-			esac
-		done <"$base"
+# Whether another rule grants the right of a section on a path already: one of the base
+# configuration for the same path or a folder above, or one of the policy for a folder above.
+granted_already() {
+	local real
+	local index
+	real="$(real_path "$2")" || return 1
+	real="${real%x}"
+	for ((index = 0; index < ${#RULE_PATHS[@]}; index++)); do
+		if [ "$index" -ge "$BASE_RULES" ] && [ "${RULE_PATHS[$index]}" = "$real" ]; then
+			continue
+		fi
+		if grants "${RULE_SECTIONS[$index]}" "$1" && lies_above "${RULE_PATHS[$index]}" "$real"; then
+			return 0
+		fi
 	done
 	return 1
 }
 
-# Prints the entry of a section, unless the base grants it. Phobos refuses such an entry.
+# Prints the entry of a section, unless another rule grants it. Phobos refuses an entry that grants
+# only a part of what holds for a folder above.
 path_entry() {
 	local completed
 	completed="$(complete_path "$2")" || exit 1
-	if granted_by_base "$1" "$completed"; then
-		printf 'Left out of %s, since the base configuration of Phobos grants it: %s\n' "$1" "$completed" >&2
+	if granted_already "$1" "$completed"; then
+		printf 'Left out of %s, since another rule grants it already: %s\n' "$1" "$completed" >&2
 		return 0
 	fi
 	printf '%s\n' "$completed"
@@ -148,5 +185,14 @@ complete_configuration() {
 
 PROJECT_DIR="$(project_folder)"
 PROJECT_DIR="${PROJECT_DIR%$'\n'x}"
+RULE_SECTIONS=()
+RULE_PATHS=()
+for BASE in "$TARGET_DIR"/Base*.cfg; do
+	if [ -f "$BASE" ]; then
+		remember_rules_of "$BASE"
+	fi
+done
+BASE_RULES="${#RULE_PATHS[@]}"
+remember_rules_of SpecificExercise.cfg
 CONFIGURATION="$(complete_configuration)"
 printf '%s\n' "$CONFIGURATION" >"$TARGET_DIR/SpecificExercise.cfg"
