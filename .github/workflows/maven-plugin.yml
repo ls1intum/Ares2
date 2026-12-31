@@ -29,6 +29,9 @@ jobs:
   plugin:
     name: Maven ${{ matrix.maven }} on JDK ${{ matrix.jdk }}
     runs-on: ubuntu-26.04
+    concurrency:
+      group: ares-linux-${{ matrix.jdk == '17' && '1' || '2' }}
+      queue: max
     timeout-minutes: 60
     permissions:
       contents: read

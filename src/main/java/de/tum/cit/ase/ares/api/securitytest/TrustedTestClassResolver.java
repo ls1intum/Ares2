@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
@@ -82,11 +83,12 @@ public final class TrustedTestClassResolver {
 					trusted.add(directory.toRealPath());
 				}
 			}
-			for (String name : withNestedOnesIn(trusted, names)) {
+			Set<String> testClasses = Set.copyOf(names);
+			for (String name : withNestedOnesIn(trusted, testClasses)) {
 				refuseCopiesOf(name, loader, trusted);
 			}
 			for (String folder : names.stream().map(TrustedTestClassResolver::packageFolderOf).distinct().toList()) {
-				refuseCopiesIn(folder, names, loader, trusted);
+				refuseCopiesIn(folder, testClasses, loader, trusted);
 			}
 			return names;
 		} catch (IOException | UncheckedIOException | URISyntaxException exception) {
@@ -100,7 +102,7 @@ public final class TrustedTestClassResolver {
 	 * The test classes together with the classes the trusted folders hold inside
 	 * them, which are exempted through them.
 	 */
-	private static Set<String> withNestedOnesIn(List<Path> trusted, List<String> names) throws IOException {
+	private static Set<String> withNestedOnesIn(List<Path> trusted, Set<String> names) throws IOException {
 		Set<String> all = new TreeSet<>(names);
 		for (Path root : trusted) {
 			try (Stream<Path> files = Files.walk(root)) {
@@ -113,8 +115,9 @@ public final class TrustedTestClassResolver {
 	}
 
 	/** Whether a name is a test class or named as if declared inside one. */
-	private static boolean isExempted(String name, List<String> testClasses) {
-		return testClasses.stream().anyMatch(testClass -> name.equals(testClass) || name.startsWith(testClass + "$"));
+	private static boolean isExempted(String name, Set<String> testClasses) {
+		return testClasses.contains(name) || IntStream.range(0, name.length())
+				.anyMatch(end -> name.charAt(end) == '$' && testClasses.contains(name.substring(0, end)));
 	}
 
 	/**
@@ -139,7 +142,7 @@ public final class TrustedTestClassResolver {
 	 * or as if declared inside one, since both would be exempted. It looks at the
 	 * folders the class path holds for one package, not into JARs.
 	 */
-	private static void refuseCopiesIn(String packageFolder, List<String> names, ClassLoader loader, List<Path> trusted)
+	private static void refuseCopiesIn(String packageFolder, Set<String> names, ClassLoader loader, List<Path> trusted)
 			throws IOException, URISyntaxException {
 		String prefix = packageFolder.replace('/', '.');
 		for (URL url : Collections.list(loader.getResources(packageFolder))) {
