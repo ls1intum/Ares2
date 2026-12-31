@@ -86,8 +86,8 @@ thread. While the list is empty, the architecture check refuses it. The token fo
 `Lambda-Expression` covers a thread body supplied as a lambda, which has no nameable class.
 
 An entry for a class covers its subclasses too, and one for an interface covers the classes that implement
-it. `java.lang.Thread`, for example, covers each class that extends it. Name the student's own class to
-permit only that one.
+it. `java.lang.Thread`, for example, covers each class that extends it. An entry for the student's
+own class permits less: only that class and its subclasses.
 
 Each test starts with the full number. In Precompile, this needs the generated extension
 `GeneratedTestGate`; without it, the number holds for all tests of the run together. The generator
