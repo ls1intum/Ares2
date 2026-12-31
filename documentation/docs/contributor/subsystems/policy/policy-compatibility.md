@@ -18,7 +18,7 @@ Policy format 2 is the first format with test behaviour. A policy that sets any 
 
 Policy format 2 changes the network rules as well. An entry of `regardingNetworkConnections` has a host and a port and no flags, and the optional list `regardingNetworkListeners` names the ports to wait on. A version 1 file keeps its three flags, and every release that reads format 2 still reads and enforces format 1. The [network reference](/instructor/policy-reference/network-system-access) describes both formats.
 
-The key names of 2.3.0 follow the proposal in issue #386, section C, and are not final until the advisor accepts them.
+The key names are final as of 2.3.0.
 
 ## Accepted keys by release
 
