@@ -220,6 +220,39 @@ class PhobosShellContractTest {
 	}
 
 	/**
+	 * Phobos reads the target of a link line by line, so one with a line break in
+	 * its name would be taken for another folder. A link the policy names by its
+	 * complete path is no exception.
+	 *
+	 * @param folder a folder of the test's own
+	 */
+	@Test
+	@DisabledOnOs(OS.WINDOWS)
+	void copyToolRefusesALinkToANameWithALineBreak(@TempDir Path folder) throws Exception {
+		Path project = project(folder, "project");
+		createLinkOrSkip(project.resolve("link"), Files.createDirectories(project.resolve("data\n")));
+
+		assertRefused(copy(project, "[execute]\nlink\n"), folder, "link");
+		assertRefused(copy(project, "[execute]\n" + shellPath(project) + "/link\n"), folder, "link");
+	}
+
+	/**
+	 * Two spellings of one path that does not exist yet do not remove each other.
+	 *
+	 * @param folder a folder of the test's own
+	 */
+	@Test
+	void copyToolKeepsTwoSpellingsOfOnePath(@TempDir Path folder) throws Exception {
+		Path project = project(folder, "project");
+
+		ProcessResult result = copy(project, "[write]\nresult\nresult/\nresult/./part\n");
+
+		assertEquals(0, result.exitCode(), result.output());
+		assertEquals("[write]\n%1$s/result\n%1$s/result/\n".formatted(shellPath(project)),
+				Files.readString(folder.resolve("core/SpecificExercise.cfg")));
+	}
+
+	/**
 	 * A relative path that leaves the project is refused, and nothing is handed to
 	 * Phobos then.
 	 *

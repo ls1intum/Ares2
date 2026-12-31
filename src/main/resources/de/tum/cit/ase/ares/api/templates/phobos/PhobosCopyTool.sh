@@ -36,13 +36,17 @@ require_readable_path() {
 }
 
 # Prints where a path leads once its links are followed, followed by an x, which keeps a line break
-# at the end of a name. The part that does not exist yet stays as it is. A link to nothing fails.
+# at the end of a name. The part that does not exist yet stays, without empty steps and single dots.
+# A link to nothing fails.
 real_path() {
 	local existing="$1"
 	local missing=""
 	local real
 	while [ -n "$existing" ] && [ ! -e "$existing" ] && [ ! -L "$existing" ]; do
-		missing="/${existing##*/}$missing"
+		case "${existing##*/}" in
+		'' | .) ;;
+		*) missing="/${existing##*/}$missing" ;;
+		esac
 		existing="${existing%/*}"
 	done
 	[ -e "${existing:-/}" ] || return 1
@@ -147,11 +151,21 @@ granted_already() {
 	return 1
 }
 
+# Refuses a link to a folder whose name holds a line break or a tab, which Phobos reads as another one.
+require_readable_target() {
+	local real
+	real="$(real_path "$1")" || return 0
+	case "${real%x}" in
+	*[[:cntrl:]]*) refuse "Phobos cannot read the name of the folder the path '$1' leads to." ;;
+	esac
+}
+
 # Prints the entry of a section, unless another rule grants it. Phobos refuses an entry that grants
 # only a part of what holds for a folder above.
 path_entry() {
 	local completed
 	completed="$(complete_path "$2")" || exit 1
+	require_readable_target "$completed"
 	if granted_already "$1" "$completed"; then
 		printf 'Left out of %s, since another rule grants it already: %s\n' "$1" "$completed" >&2
 		return 0
