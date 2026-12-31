@@ -57,6 +57,7 @@ final class StrictTimeoutSources {
 			import java.util.ArrayList;
 			import java.util.Iterator;
 			import java.util.List;
+			import java.util.Optional;
 			import java.util.concurrent.ExecutionException;
 			import java.util.concurrent.ExecutorService;
 			import java.util.concurrent.Executors;
@@ -115,8 +116,8 @@ final class StrictTimeoutSources {
 				/** The grace period a JUnit invocation gets when the policy names none. */
 				private static final Duration DEFAULT_GRACE = Duration.ofMillis(50);
 
-				/** The exit code of a test process halted because a worker did not stop. */
-				private static final int UNRESPONSIVE_EXIT_CODE = 124;
+				/** Where this hook keeps what it knows about the threads of a test. */
+				private static final ExtensionContext.Namespace NAMESPACE = ExtensionContext.Namespace.create(GeneratedStrictTimeout.class);
 
 				/** The test guarded now, inherited by a worker another hook starts. */
 				private static final InheritableThreadLocal<String> GUARDING = new InheritableThreadLocal<>();
@@ -129,6 +130,26 @@ final class StrictTimeoutSources {
 				 */
 				public static boolean isGuarding(String test) {
 					return test.equals(GUARDING.get());
+				}
+
+				/** Makes JUnit name the test itself when it builds an instance for one test. */
+				@Override
+				public ExtensionContextScope getTestInstantiationExtensionContextScope(ExtensionContext rootContext) {
+					return ExtensionContextScope.TEST_METHOD;
+				}
+
+				/**
+				 * Why no later test may run: code of an earlier one did not stop.
+				 *
+				 * @return the reason, or null while every test ended
+				 */
+				static SecurityException refusalOfLaterTests() {
+					try {
+						GeneratedAbandonedRun.refuseLaterTestsInThisJvm();
+						return null;
+					} catch (SecurityException refusal) {
+						return refusal;
+					}
 				}
 
 				/**
@@ -425,6 +446,9 @@ final class StrictTimeoutSources {
 				 */
 				private static Runnable timedClose(Stream<?> stream, ExtensionContext extensionContext) {
 					return () -> {
+						if (GeneratedAbandonedRun.isThisJvmAbandoned()) {
+							return;
+						}
 						try {
 							executeWithTimeout(() -> {
 								stream.close();
@@ -490,7 +514,7 @@ final class StrictTimeoutSources {
 				public void interceptAfterEachMethod(Invocation<Void> invocation,
 						ReflectiveInvocationContext<Method> invocationContext, ExtensionContext extensionContext)
 						throws Throwable {
-					executeWithTimeout(invocation::proceed, DEFAULT_GRACE, extensionContext);
+					proceedUnlessAbandoned(invocation, extensionContext);
 				}
 
 				/**
@@ -505,14 +529,30 @@ final class StrictTimeoutSources {
 				public void interceptAfterAllMethod(Invocation<Void> invocation,
 						ReflectiveInvocationContext<Method> invocationContext, ExtensionContext extensionContext)
 						throws Throwable {
-					executeWithTimeout(invocation::proceed, DEFAULT_GRACE, extensionContext);
+					proceedUnlessAbandoned(invocation, extensionContext);
 				}
 
 				/**
-				 * Runs an action on a worker, stopped at the policy's timeout. A worker
-				 * ignoring the stop halts the test process, so untrusted code cannot run on.
-				 * The thread check exempts only this private method if its class comes
-				 * from the copied checks' place. A hidden test's timeout shows no text.
+				 * Times a teardown, or skips it when code of its test did not stop.
+				 *
+				 * @param invocation runs the method
+				 * @param context    the method's context
+				 * @throws Throwable whatever the method threw, or the timeout
+				 */
+				private static void proceedUnlessAbandoned(Invocation<Void> invocation, ExtensionContext context)
+						throws Throwable {
+					if (GeneratedAbandonedRun.isThisJvmAbandoned()) {
+						invocation.skip();
+						return;
+					}
+					executeWithTimeout(invocation::proceed, DEFAULT_GRACE, context);
+				}
+
+				/**
+				 * Runs an action on a worker, stopped at the policy's timeout. If its code, or
+				 * a thread it left, runs on after that, the whole run is abandoned. The thread
+				 * check exempts only this private method if its class comes from the copied
+				 * checks' place. A hidden test's timeout shows no text.
 				 *
 				 * @param <T>          the result
 				 * @param action       the action
@@ -523,33 +563,126 @@ final class StrictTimeoutSources {
 				 */
 				private static <T> T executeWithTimeout(TimedAction<T> action, Duration defaultGrace,
 						ExtensionContext context) throws Throwable {
+					GeneratedAbandonedRun run = GeneratedAbandonedRun.ofThisJvm();
+					requireNotAbandoned(run, context);
 					Duration timeout = timeout();
 					long timeoutNanos = timeout.toNanos();
 					long graceNanos = graceNanos(defaultGrace);
-					ExecutorService executor = Executors.newSingleThreadExecutor(new WorkerFactory());
-					Future<Outcome<T>> future = executor.submit(() -> Outcome.of(action));
+					GeneratedLiveThreads before = threadsBefore(context);
+					Runnable liftTheLimit = run.limit(timeoutNanos, graceNanos);
+					ExecutorService executor;
+					Future<Outcome<T>> future;
+					try {
+						executor = Executors.newSingleThreadExecutor(new WorkerFactory());
+						future = executor.submit(() -> Outcome.of(action));
+						executor.shutdown();
+					} catch (Throwable notStarted) {
+						liftTheLimit.run();
+						throw notStarted;
+					}
 					Outcome<T> outcome;
 					try {
 						outcome = future.get(timeoutNanos, TimeUnit.NANOSECONDS);
+						liftTheLimit.run();
 					} catch (ExecutionException failure) {
+						liftTheLimit.run();
 						throw new DetachedFailure(failure.getClass().getName(), new StackTraceElement[0]);
-					} catch (TimeoutException expired) {
-						terminate(future, executor, graceNanos);
-						if (isHiddenContext(context)) {
-							throw new HiddenTestFailure();
-						}
-						throw new StrictTimeoutExpired(@MESSAGES@.localized("timeout.failure_message", format(timeout)));
-					} catch (InterruptedException interrupted) {
-						try {
-							terminate(future, executor, graceNanos);
-						} finally {
-							Thread.currentThread().interrupt();
-						}
-						throw interrupted;
+					} catch (Throwable unfinished) {
+						run.stop(executor::shutdownNow, executor::isTerminated, before, graceNanos, nameOf(context));
+						liftTheLimit.run();
+						throw reported(unfinished, timeout, context);
 					} finally {
-						executor.shutdownNow();
+						noteTheEndOfThePhase(before, context);
 					}
 					return outcome.value();
+				}
+
+				/**
+				 * Refuses to run anything more once code of an earlier test did not stop.
+				 *
+				 * @param run     what watches this JVM
+				 * @param context the test
+				 */
+				private static void requireNotAbandoned(GeneratedAbandonedRun run, ExtensionContext context) {
+					if (run.isAbandoned() && isHiddenContext(context)) {
+						throw new HiddenTestFailure();
+					}
+					run.refuseLaterTests();
+				}
+
+				/**
+				 * What a test fails with whose worker was stopped: the timeout, fixed text for
+				 * a hidden test, or what kept the waiting thread from waiting on.
+				 *
+				 * @param unfinished why the wait ended
+				 * @param timeout    the policy's timeout
+				 * @param context    the test
+				 * @return the failure
+				 */
+				private static Throwable reported(Throwable unfinished, Duration timeout, ExtensionContext context) {
+					if (unfinished instanceof InterruptedException) {
+						Thread.currentThread().interrupt();
+					}
+					if (!(unfinished instanceof TimeoutException)) {
+						return unfinished;
+					}
+					return isHiddenContext(context) ? new HiddenTestFailure()
+							: new StrictTimeoutExpired(@MESSAGES@.localized("timeout.failure_message", format(timeout)));
+				}
+
+				/**
+				 * The name later tests may see: the test's method, or nothing for a hidden test
+				 * and for a phase of a class.
+				 *
+				 * @param context the test
+				 * @return the name, or empty
+				 */
+				private static Optional<String> nameOf(ExtensionContext context) {
+					return context == null || isHiddenContext(context) ? Optional.empty()
+							: context.getTestMethod().map(Method::getName);
+				}
+
+				/**
+				 * The threads alive before the first phase of a test, and those JUnit started
+				 * between its phases, so a later look finds the ones the test itself left. Tests
+				 * running at the same time cannot be told apart, so none are noted then.
+				 *
+				 * @param context the test
+				 * @return the threads, or null for tests running at the same time
+				 */
+				private static GeneratedLiveThreads threadsBefore(ExtensionContext context) {
+					if (context == null) {
+						return GeneratedLiveThreads.now();
+					}
+					if (context.getConfigurationParameter("junit.jupiter.execution.parallel.enabled")
+							.map(Boolean::parseBoolean).orElse(false)) {
+						return null;
+					}
+					ExtensionContext.Store store = context.getStore(NAMESPACE);
+					String key = "before " + context.getUniqueId();
+					GeneratedLiveThreads before = store.get(key, GeneratedLiveThreads.class);
+					if (before == null) {
+						before = GeneratedLiveThreads.now();
+						store.put(key, before);
+					}
+					GeneratedLiveThreads end = store.get("end " + context.getUniqueId(), GeneratedLiveThreads.class);
+					if (end != null) {
+						before.addThoseStartedSince(end);
+					}
+					return before;
+				}
+
+				/**
+				 * Notes the threads alive when a phase of a test ended.
+				 *
+				 * @param before  the threads from before the test, or null
+				 * @param context the test
+				 */
+				private static void noteTheEndOfThePhase(GeneratedLiveThreads before, ExtensionContext context) {
+					if (before != null && context != null) {
+						context.getStore(NAMESPACE).put("end " + context.getUniqueId(),
+								GeneratedAbandonedRun.endOfAPhase(before).orElse(null));
+					}
 				}
 
 				/**
@@ -1290,56 +1423,6 @@ final class StrictTimeoutSources {
 						DetachedViolation fresh = new DetachedViolation(type, kind, action, target, getMessage());
 						fresh.setStackTrace(getStackTrace());
 						return fresh;
-					}
-				}
-
-				/**
-				 * Interrupts the worker and waits the grace period for it to stop, halting
-				 * the test process if it does not.
-				 *
-				 * @param future     the worker's task
-				 * @param executor   the worker's executor
-				 * @param graceNanos the grace period in nanoseconds
-				 */
-				private static void terminate(Future<?> future, ExecutorService executor, long graceNanos) {
-					executor.shutdown();
-					future.cancel(true);
-					if (!awaitTermination(executor, graceNanos)) {
-						Runtime.getRuntime().halt(UNRESPONSIVE_EXIT_CODE);
-						throw new AssertionError("Halting the test process returned without halting it");
-					}
-				}
-
-				/**
-				 * Waits for the executor to stop, at most the given time, keeping an
-				 * interruption for the caller.
-				 *
-				 * @param executor     the executor
-				 * @param timeoutNanos the longest wait in nanoseconds
-				 * @return true when it stopped in time
-				 */
-				private static boolean awaitTermination(ExecutorService executor, long timeoutNanos) {
-					long deadline = System.nanoTime() + timeoutNanos;
-					boolean interrupted = false;
-					try {
-						while (!executor.isTerminated()) {
-							long remainingNanos = deadline - System.nanoTime();
-							if (remainingNanos <= 0) {
-								return false;
-							}
-							try {
-								if (executor.awaitTermination(remainingNanos, TimeUnit.NANOSECONDS)) {
-									return true;
-								}
-							} catch (InterruptedException ignored) {
-								interrupted = true;
-							}
-						}
-						return true;
-					} finally {
-						if (interrupted) {
-							Thread.currentThread().interrupt();
-						}
 					}
 				}
 

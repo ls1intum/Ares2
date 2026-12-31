@@ -753,7 +753,7 @@ public class JavaWriterTest {
 
 				List<Path> result = writeWith(strictTimeoutConfigured());
 
-				assertEquals(11, result.size(), "5 released outputs, the settings class, 3 sources, 2 registrations");
+				assertEquals(13, result.size(), "5 released outputs, the settings class, 5 sources, 2 registrations");
 				assertTrue(Files.readString(generatedSettingsClassPath())
 						.contains("REGARDING_THE_STRICT_TIMEOUT_THE_STRICT_TIMEOUT_NANOS = 2000000000L;"));
 				assertTrue(Files.exists(generatedSettingsClassPath().resolveSibling("GeneratedStrictTimeout.java")));

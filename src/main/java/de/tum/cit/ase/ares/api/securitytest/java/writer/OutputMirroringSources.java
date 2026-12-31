@@ -15,6 +15,9 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfigurat
  */
 final class OutputMirroringSources {
 
+	/** Placeholder for whether code of an earlier test runs on, unstoppably. */
+	private static final String ABANDONED = "@ABANDONED@";
+
 	/** Simple name of the generated JUnit extension. */
 	static final String JUPITER_HOOK = "GeneratedOutputMirroring";
 
@@ -149,8 +152,11 @@ final class OutputMirroringSources {
 						if (context.getStore(NAMESPACE).remove(GeneratedOutputMirroring.class) == null) {
 							return;
 						}
-						System.setOut(originalOut);
-						System.setErr(originalErr);
+						boolean silenced = @ABANDONED@;
+						if (!silenced) {
+							System.setOut(originalOut);
+							System.setErr(originalErr);
+						}
 						installed = false;
 						BoundedStream out = boundedOut;
 						BoundedStream err = boundedErr;
@@ -660,12 +666,14 @@ final class OutputMirroringSources {
 	 * @param messagesClass        fully qualified name of the copied
 	 *                             {@code Messages}.
 	 * @param hiddenTestsGenerated whether the hidden-test hook is generated too.
+	 * @param timeoutGenerated     whether the strict timeout is generated too.
 	 * @return the source text
 	 */
 	@Nonnull
-	static String jupiterHook(@Nonnull String messagesClass, boolean hiddenTestsGenerated) {
+	static String jupiterHook(@Nonnull String messagesClass, boolean hiddenTestsGenerated, boolean timeoutGenerated) {
 		return fill(ExerciseJUnitVersion.withEngineCheck(JUPITER_HOOK_SOURCE), messagesClass)
-				.replace(HIDDEN_TESTS_GENERATED, Boolean.toString(hiddenTestsGenerated));
+				.replace(HIDDEN_TESTS_GENERATED, Boolean.toString(hiddenTestsGenerated))
+				.replace(ABANDONED, AbandonedRunSources.isAbandoned(timeoutGenerated));
 	}
 
 	/**

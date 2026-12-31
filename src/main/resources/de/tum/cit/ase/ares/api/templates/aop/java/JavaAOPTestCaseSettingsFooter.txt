@@ -1,8 +1,8 @@
     /**
      * The policy's thread numbers as written. Creating a thread lowers a copy, so
-     * the next test can start with these again.
+     * the next test can start with these again, unless the run was abandoned.
      */
-    private static final int[] THREAD_NUMBERS_OF_THE_POLICY = threadNumberAllowedToBeCreated == null ? null
+    private static volatile int[] THREAD_NUMBERS_OF_THE_POLICY = threadNumberAllowedToBeCreated == null ? null
             : threadNumberAllowedToBeCreated.clone();
 
     /**
@@ -26,6 +26,39 @@
         linkEntriesAllowedToBeDeleted = linkEntriesOf(pathsAllowedToBeDeleted, deletedLinks);
         if ("ASPECTJ".equals(aopMode)) {
             pinBuiltInResolver();
+        }
+    }
+
+    /**
+     * Takes every allowance for the rest of the JVM's life, because code of a
+     * timed-out test keeps running. Nothing gives one back.
+     */
+    public static void abandonSupervision() {
+        synchronized (SETTINGS_LOCK) {
+            pathsAllowedToBeRead = null;
+            pathsAllowedToBeOverwritten = null;
+            pathsAllowedToBeCreated = null;
+            pathsAllowedToBeExecuted = null;
+            pathsAllowedToBeDeleted = null;
+            linkEntriesAllowedToBeOverwritten = null;
+            linkEntriesAllowedToBeCreated = null;
+            linkEntriesAllowedToBeDeleted = null;
+            hostsAllowedToBeConnectedTo = null;
+            portsAllowedToBeConnectedTo = null;
+            hostsAllowedToBeSentTo = null;
+            portsAllowedToBeSentTo = null;
+            hostsAllowedToBeReceivedFrom = null;
+            portsAllowedToBeReceivedFrom = null;
+            hostsAllowedToBeReached = null;
+            portsAllowedToBeReached = null;
+            portsAllowedToBeListenedOn = null;
+            sourcesAllowedToBeServed = null;
+            portsAllowedToBeServedOn = null;
+            commandsAllowedToBeExecuted = null;
+            argumentsAllowedToBePassed = null;
+            THREAD_NUMBERS_OF_THE_POLICY = null;
+            threadClassAllowedToBeCreated = null;
+            threadNumberAllowedToBeCreated = null;
         }
     }
 

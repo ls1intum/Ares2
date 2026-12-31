@@ -15,6 +15,9 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfigurat
  */
 final class HiddenTestsSources {
 
+	/** Placeholder for whether code of an earlier test runs on, unstoppably. */
+	private static final String ABANDONED = "@ABANDONED@";
+
 	/** Simple name of the generated JUnit extension. */
 	static final String JUPITER_HOOK = "GeneratedHiddenTests";
 
@@ -1038,7 +1041,8 @@ final class HiddenTestsSources {
 					/** Restores the surrounding invocation's streams. */
 					@Override
 					public void close() {
-						if (installed) {
+						boolean silenced = @ABANDONED@;
+						if (installed && !silenced) {
 							System.setOut(previousOut);
 							System.setErr(previousErr);
 						}
@@ -1331,18 +1335,20 @@ final class HiddenTestsSources {
 	/**
 	 * The JUnit extension's source.
 	 *
-	 * @param messagesClass   fully qualified name of the copied {@code Messages}.
-	 * @param exercisePackage the exercise package Ares writes its generated
-	 *                        security tests below.
-	 * @param hidden          the expression holding the hidden-test list.
-	 * @param shown           the expression holding the public-test list.
+	 * @param messagesClass    fully qualified name of the copied {@code Messages}.
+	 * @param exercisePackage  the exercise package Ares writes its generated
+	 *                         security tests below.
+	 * @param hidden           the expression holding the hidden-test list.
+	 * @param shown            the expression holding the public-test list.
+	 * @param timeoutGenerated whether the strict timeout is generated too.
 	 * @return the source text
 	 */
 	@Nonnull
 	static String jupiterHook(@Nonnull String messagesClass, @Nonnull String exercisePackage, @Nonnull String hidden,
-			@Nonnull String shown) {
+			@Nonnull String shown, boolean timeoutGenerated) {
 		return fill(JUPITER_HOOK_SOURCE.replace(HIDDEN, hidden).replace(PUBLIC, shown), messagesClass)
-				.replace(EXERCISE_PACKAGE, exercisePackage);
+				.replace(EXERCISE_PACKAGE, exercisePackage)
+				.replace(ABANDONED, AbandonedRunSources.isAbandoned(timeoutGenerated));
 	}
 
 	/**

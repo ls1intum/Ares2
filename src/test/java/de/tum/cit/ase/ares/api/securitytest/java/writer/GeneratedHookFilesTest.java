@@ -1210,8 +1210,9 @@ class GeneratedHookFilesTest {
 					.doesNotThrowAnyException();
 			String messages = "com.example.ares.api.localization.Messages";
 			for (String source : new String[] { StrictTimeoutSources.jupiterHook(messages, true),
-					OutputMirroringSources.jupiterHook(messages, true), FailureReportingSources.jupiterHook(messages),
-					HiddenTestsSources.jupiterHook(messages, "com.example", "\"\"", "\"\"") }) {
+					OutputMirroringSources.jupiterHook(messages, true, true),
+					FailureReportingSources.jupiterHook(messages),
+					HiddenTestsSources.jupiterHook(messages, "com.example", "\"\"", "\"\"", true) }) {
 				assertThat(source).contains("requireSupportedJUnitEngine(loadedJUnitEngineVersion());")
 						.doesNotContain(ExerciseJUnitVersion.ENGINE_CHECK);
 			}

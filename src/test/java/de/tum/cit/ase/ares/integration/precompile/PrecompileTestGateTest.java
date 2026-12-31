@@ -12,6 +12,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -150,15 +151,32 @@ class PrecompileTestGateTest {
 			import org.junit.platform.launcher.core.*;
 
 			public final class RunTests {
-			    public static void main(String[] arguments) {
+			    private static final java.io.PrintStream CONSOLE = System.out;
+			    public static void main(String[] arguments) throws Exception {
+			        try (LauncherSession session = LauncherFactory.openSession()) {
+			            String earlier = System.getProperty("earlier.setting");
+			            if (earlier != null) {
+			                runRequest(session.getLauncher(), arguments[0], earlier);
+			            }
+			            runRequest(session.getLauncher(), arguments[0],
+			                    java.util.Arrays.copyOfRange(arguments, 1, arguments.length));
+			        } catch (RuntimeException refused) {
+			            CONSOLE.println("SESSION_REFUSED " + refused.getMessage());
+			        }
+			        if (System.getProperty("stays.after") != null) {
+			            printAllowances();
+			            Thread.sleep(60_000);
+			        }
+			    }
+			    private static void runRequest(Launcher launcher, String tests, String... settings) {
 			        LauncherDiscoveryRequestBuilder request = LauncherDiscoveryRequestBuilder.request()
-			                .selectors(DiscoverySelectors.selectClass(arguments[0]));
-			        for (int index = 1; index < arguments.length; index++) {
-			            String[] setting = arguments[index].split("=", 2);
+			                .selectors(DiscoverySelectors.selectClass(tests));
+			        for (String each : settings) {
+			            String[] setting = each.split("=", 2);
 			            request.configurationParameter(setting[0], setting[1]);
 			        }
-			        try (LauncherSession session = LauncherFactory.openSession()) {
-			            session.getLauncher().execute(request.build(), new TestExecutionListener() {
+			        try {
+			            TestExecutionListener printer = new TestExecutionListener() {
 			                @Override public void executionFinished(TestIdentifier test, TestExecutionResult result) {
 			                    print(test, result.getStatus() + " " + result.getThrowable().map(Throwable::getMessage)
 			                            .map(text -> text.lines().findFirst().orElse("")).orElse(""));
@@ -166,14 +184,28 @@ class PrecompileTestGateTest {
 			                @Override public void executionSkipped(TestIdentifier test, String reason) {
 			                    print(test, "SKIPPED " + reason);
 			                }
-			            });
-			            System.out.println("RUN_COMPLETE");
+			            };
+			            if (Boolean.getBoolean("runs.a.plan")) {
+			                launcher.execute(launcher.discover(request.build()), printer);
+			            } else {
+			                launcher.execute(request.build(), printer);
+			            }
+			            CONSOLE.println("RUN_COMPLETE");
 			        } catch (RuntimeException refused) {
-			            System.out.println("RUN_REFUSED " + refused.getMessage());
+			            CONSOLE.println("RUN_REFUSED " + refused.getMessage());
+			        }
+			    }
+			    private static void printAllowances() throws Exception {
+			        Class<?> settings = Class.forName(System.getProperty("stays.after") + ".ares.api.aop.java.JavaAOPTestCaseSettings");
+			        for (java.lang.reflect.Field field : settings.getDeclaredFields()) {
+			            if (field.getName().contains("Allowed") || field.getName().equals("THREAD_NUMBERS_OF_THE_POLICY")) {
+			                field.setAccessible(true);
+			                CONSOLE.println((field.get(null) == null ? "TAKEN " : "LEFT ") + field.getName());
+			            }
 			        }
 			    }
 			    private static synchronized void print(TestIdentifier test, String result) {
-			        System.out.println("RESULT " + test.getDisplayName().replace("()", "") + ": " + result);
+			        CONSOLE.println("RESULT " + test.getDisplayName().replace("()", "") + ": " + result);
 			    }
 			}
 			""";
@@ -314,11 +346,84 @@ class PrecompileTestGateTest {
 		if (!BUILT.containsKey(key)) {
 			BUILT.put(key, build(analysis, aop, refused, behaviour));
 		}
-		Path root = BUILT.get(key);
+		return runTests(BUILT.get(key), aop, refused ? "RefusedTest" : "ThreadsTest", List.of(), settings);
+	}
+
+	/**
+	 * Every request is judged by its own settings, whichever came first, and a test
+	 * plan found before is treated like a request.
+	 *
+	 * @throws Exception if a step fails to start
+	 */
+	@Test
+	void everyRequestIsJudgedByItsOwnSettings() throws Exception {
+		run("ARCHUNIT", "INSTRUMENTATION", true, "");
+		Path root = BUILT.get(String.join(" ", "ARCHUNIT", "INSTRUMENTATION", "true", ""));
+		String off = "junit.jupiter.extensions.autodetection.enabled=false";
+		String on = "junit.jupiter.extensions.autodetection.enabled=true";
+
+		String offFirst = runTests(root, "INSTRUMENTATION", "RefusedTest", List.of("-Dearlier.setting=" + off));
+		String onFirst = runTests(root, "INSTRUMENTATION", "RefusedTest", List.of("-Dearlier.setting=" + on), off);
+		String planned = runTests(root, "INSTRUMENTATION", "RefusedTest", List.of("-Druns.a.plan=true"));
+
+		assertThat(offFirst).containsSubsequence("RUN_REFUSED ", "RESULT plain: FAILED ", "RUN_COMPLETE");
+		assertThat(onFirst).containsSubsequence("RESULT plain: FAILED ", "RUN_COMPLETE", "RUN_REFUSED ");
+		assertThat(planned).contains("RESULT plain: FAILED ", "RUN_COMPLETE");
+		assertThat(offFirst + onFirst + planned).contains("classLoadingShouldNotBeAccessed")
+				.doesNotContain("TEST_CODE_RAN");
+	}
+
+	/**
+	 * Another test engine could run tests the hook never sees, so refused code
+	 * stops the whole run then.
+	 *
+	 * @throws Exception if a step fails to start
+	 */
+	@Test
+	void anotherEngineLetsRefusedCodeStopTheRun() throws Exception {
+		run("ARCHUNIT", "INSTRUMENTATION", true, "");
+		Path root = BUILT.get(String.join(" ", "ARCHUNIT", "INSTRUMENTATION", "true", ""));
+		Path services = Files.createDirectories(root.resolve("engine/META-INF/services"));
+		Path engine = Files.createDirectories(root.resolve("engine-source"));
+		PrecompileGuardTest.write(engine, "other.Engine",
+				"""
+						package other;
+						import org.junit.platform.engine.*;
+						import org.junit.platform.engine.support.descriptor.EngineDescriptor;
+						public class Engine implements TestEngine {
+						    @Override public String getId() { return "other"; }
+						    @Override public TestDescriptor discover(EngineDiscoveryRequest request, UniqueId id) { return new EngineDescriptor(id, "other"); }
+						    @Override public void execute(ExecutionRequest request) { System.out.println("TEST_CODE_RAN"); }
+						}
+						""");
+		ExerciseCompiler.compile(engine, root.resolve("engine"), jupiterOnly(), root.resolve("engine.log"));
+		Files.writeString(services.resolve("org.junit.platform.engine.TestEngine"), "other.Engine");
+
+		String output = runTests(root, "INSTRUMENTATION", "RefusedTest", List.of());
+		Files.delete(services.resolve("org.junit.platform.engine.TestEngine"));
+
+		assertThat(output).contains("_REFUSED ", "classLoadingShouldNotBeAccessed").doesNotContain("RESULT",
+				"TEST_CODE_RAN");
+	}
+
+	/**
+	 * Runs one test class of a built exercise in a JVM of its own.
+	 *
+	 * @param root       the folder of the exercise
+	 * @param aop        the runtime checks
+	 * @param tests      the simple name of the test class
+	 * @param jvmOptions further options of the JVM
+	 * @param settings   the JUnit settings of the run
+	 * @return the exit code, then what the run printed
+	 * @throws Exception if the JVM does not start or end
+	 */
+	static String runTests(Path root, String aop, String tests, List<String> jvmOptions, String... settings)
+			throws Exception {
 		Path project = root.resolve("project");
 		List<String> command = new ArrayList<>(
 				List.of(PrecompileGuardTest.java(), "-Duser.language=" + Locale.getDefault().getLanguage(),
 						"-Duser.country=" + Locale.getDefault().getCountry()));
+		command.addAll(jvmOptions);
 		if ("INSTRUMENTATION".equals(aop)) {
 			command.add("-javaagent:" + root.resolve("agent.jar"));
 		}
@@ -326,8 +431,8 @@ class PrecompileTestGateTest {
 				"java.base/java.io=ALL-UNNAMED", "--add-exports", "java.base/jdk.internal.misc=ALL-UNNAMED", "-cp",
 				String.join(File.pathSeparator, project.resolve("target/classes").toString(),
 						root.resolve("compiled").toString(), project.resolve("src/test/resources").toString(),
-						jupiterOnly()),
-				"launcher.RunTests", EXERCISE + (refused ? ".RefusedTest" : ".ThreadsTest")));
+						root.resolve("engine").toString(), jupiterOnly()),
+				"launcher.RunTests", EXERCISE + "." + tests));
 		command.addAll(Arrays.asList(settings));
 		return PrecompileGuardTest.start(command, project, Files.createTempFile(root, "run", ".log"));
 	}
@@ -347,8 +452,7 @@ class PrecompileTestGateTest {
 	}
 
 	/**
-	 * Generates and compiles an exercise with the documented JUnit version, weaving
-	 * its student classes for AspectJ and packing the agent for instrumentation.
+	 * Builds the exercise of this class.
 	 *
 	 * @param analysis  the static checks
 	 * @param aop       the runtime checks
@@ -358,15 +462,35 @@ class PrecompileTestGateTest {
 	 * @throws Exception if a step fails
 	 */
 	private static Path build(String analysis, String aop, boolean refused, String behaviour) throws Exception {
-		Path root = Files.createTempDirectory(tempDir, "exercise");
+		return build(tempDir, analysis, aop,
+				refused ? Map.of("Main", MAIN, "Reflective", REFLECTIVE) : Map.of("Main", MAIN),
+				refused ? "RefusedTest" : "ThreadsTest", refused ? REFUSED_TESTS : THREAD_TESTS, behaviour);
+	}
+
+	/**
+	 * Generates and compiles an exercise with the documented JUnit version, weaving
+	 * its student classes for AspectJ and packing the agent for instrumentation.
+	 *
+	 * @param folder    where to put it
+	 * @param analysis  the static checks
+	 * @param aop       the runtime checks
+	 * @param student   the student's classes, by simple name
+	 * @param tests     the simple name of the test class
+	 * @param source    the source of the test class
+	 * @param behaviour the policy lines on the test behaviour, possibly none
+	 * @return the folder of the exercise
+	 * @throws Exception if a step fails
+	 */
+	static Path build(Path folder, String analysis, String aop, Map<String, String> student, String tests,
+			String source, String behaviour) throws Exception {
+		Path root = Files.createTempDirectory(folder, "exercise");
 		Path project = Files.createDirectories(root.resolve("project"));
 		Files.writeString(project.resolve("pom.xml"),
 				"<project><properties><maven.compiler.release>17</maven.compiler.release></properties>"
 						+ "<dependency><artifactId>junit-jupiter</artifactId><version>6.1.3</version></dependency></project>");
 		Path mainSources = project.resolve("src/main/java");
-		PrecompileGuardTest.write(mainSources, EXERCISE + ".Main", MAIN);
-		if (refused) {
-			PrecompileGuardTest.write(mainSources, EXERCISE + ".Reflective", REFLECTIVE);
+		for (Map.Entry<String, String> type : student.entrySet()) {
+			PrecompileGuardTest.write(mainSources, EXERCISE + "." + type.getKey(), type.getValue());
 		}
 		Path studentClasses = Files.createDirectories(project.resolve("target/classes"));
 		String libraries = PrecompileGuardTest.libraries();
@@ -375,8 +499,7 @@ class PrecompileTestGateTest {
 			ExerciseCompiler.compile(mainSources, studentClasses, libraries, root.resolve("ajc-classes.log"));
 		}
 		Path testSources = Files.createDirectories(project.resolve("src/test/java"));
-		String tests = refused ? "RefusedTest" : "ThreadsTest";
-		PrecompileGuardTest.write(testSources, EXERCISE + "." + tests, refused ? REFUSED_TESTS : THREAD_TESTS);
+		PrecompileGuardTest.write(testSources, EXERCISE + "." + tests, source);
 		Path stubs = Files.createDirectories(root.resolve("stubs"));
 		ExerciseCompiler.compile(mainSources, stubs, libraries, root.resolve("ajc-stubs.log"));
 		ExerciseCompiler.compile(testSources, Files.createDirectories(project.resolve("target/test-classes")),
@@ -400,7 +523,8 @@ class PrecompileTestGateTest {
 	}
 
 	/**
-	 * A policy that allows one thread of the student's task class and nothing else.
+	 * A policy that allows one thread of the student's task class and the package
+	 * of interruptible channels.
 	 *
 	 * @param analysis the static checks
 	 * @param aop      the runtime checks
@@ -417,7 +541,7 @@ class PrecompileTestGateTest {
 				"  theFollowingResourceAccessesArePermitted:", "    regardingFileSystemInteractions: [ ]",
 				"    regardingNetworkConnections: [ ]", "    regardingCommandExecutions: [ ]",
 				"    regardingThreadCreations:", "      - createTheFollowingNumberOfThreads: 1",
-				"        ofThisClass: \"" + EXERCISE + ".Main$Task\"", "    regardingPackageImports: [ ]",
-				"    regardingTimeouts: [ ]", "");
+				"        ofThisClass: \"" + EXERCISE + ".Main$Task\"", "    regardingPackageImports:",
+				"      - importTheFollowingPackage: \"java.nio.channels.spi\"", "    regardingTimeouts: [ ]", "");
 	}
 }

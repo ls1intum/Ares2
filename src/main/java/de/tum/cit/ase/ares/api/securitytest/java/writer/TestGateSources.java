@@ -24,6 +24,9 @@ final class TestGateSources {
 	/** Placeholder for the result of a refused test. */
 	private static final String RESULT = "@RESULT@";
 
+	/** Placeholder for the refusal after a test that did not stop. */
+	private static final String ABANDONED = "@ABANDONED@";
+
 	/** Placeholder for the interface of class templates. */
 	private static final String CLASS_TEMPLATE_INTERFACE = "@CLASS_TEMPLATE_INTERFACE@";
 
@@ -181,7 +184,8 @@ final class TestGateSources {
 
 				/** Why no test may run, or null. */
 				private static SecurityException refusal() {
-					return @PACKAGE@.ares.api.securitytest.java.PrecompileGuard.refusedCode();
+					SecurityException refusedCode = @PACKAGE@.ares.api.securitytest.java.PrecompileGuard.refusedCode();
+					return refusedCode != null ? refusedCode : @ABANDONED@;
 				}
 
 				/**
@@ -245,12 +249,14 @@ final class TestGateSources {
 	 * @param messagesClass        fully qualified name of the copied
 	 *                             {@code Messages}.
 	 * @param hiddenTestsGenerated whether the hidden-test hook is generated too.
+	 * @param timeoutGenerated     whether the strict timeout is generated too.
 	 * @param classTemplates       whether the exercise's JUnit surely knows class
 	 *                             templates.
 	 * @return the source text
 	 */
 	@Nonnull
-	static String jupiterHook(@Nonnull String messagesClass, boolean hiddenTestsGenerated, boolean classTemplates) {
+	static String jupiterHook(@Nonnull String messagesClass, boolean hiddenTestsGenerated, boolean timeoutGenerated,
+			boolean classTemplates) {
 		String shown = "new SecurityException(refusal.getMessage(), refusal.getCause())";
 		String result = hiddenTestsGenerated
 				? "GeneratedHiddenTests.isHiddenContext(context) ? GeneratedHiddenTests.refused(context) : " + shown
@@ -260,7 +266,9 @@ final class TestGateSources {
 						classTemplates ? ",\n\t\torg.junit.jupiter.api.extension.ClassTemplateInvocationContextProvider"
 								: "")
 				.replace(CLASS_TEMPLATE_METHODS, classTemplates ? CLASS_TEMPLATE_METHODS_SOURCE : "")
-				.replace(RESULT, result).replace(MESSAGES, messagesClass)
+				.replace(RESULT, result)
+				.replace(ABANDONED, timeoutGenerated ? "GeneratedStrictTimeout.refusalOfLaterTests()" : "null")
+				.replace(MESSAGES, messagesClass)
 				.replace(PACKAGE,
 						messagesClass.substring(0, messagesClass.lastIndexOf(".ares.api.localization.Messages")))
 				.replace("\n", System.lineSeparator());

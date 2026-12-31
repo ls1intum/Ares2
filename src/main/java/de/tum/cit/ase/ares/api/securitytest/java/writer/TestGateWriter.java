@@ -49,7 +49,8 @@ final class TestGateWriter {
 		return new GeneratedHookFiles.Contribution(
 				List.of(hookFiles.writeSource(testFolderPath, TestGateSources.JUPITER_HOOK,
 						TestGateSources.jupiterHook(packageName + ".ares.api.localization.Messages",
-								HiddenTestsWriter.contributes(configuration), hookFiles.knowsClassTemplates()))),
+								HiddenTestsWriter.contributes(configuration),
+								StrictTimeoutWriter.contributes(configuration), hookFiles.knowsClassTemplates()))),
 				List.of(TestGateSources.JUPITER_HOOK));
 	}
 }

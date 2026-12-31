@@ -74,6 +74,13 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	private static final String GENERATED_TEST_GATE = "de.tum.cit." + "ase.ares.generated.GeneratedTestGate";
 
 	/**
+	 * The generated class that ends the test JVM when code of a timed-out test
+	 * keeps running. Its own threads are exempt. The name is split like the others.
+	 */
+	private static final String GENERATED_ABANDONED_RUN = "de.tum.cit."
+			+ "ase.ares.generated.GeneratedAbandonedRun";
+
+	/**
 	 * The generated precompile timeout, whose worker thread is exempt like
 	 * {@code TimeoutUtils}'s. Split so precompile copying, which rewrites every
 	 * "de.tum.cit.ase" in this file to the exercise package, leaves it intact.
@@ -370,15 +377,17 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	}
 
 	/**
-	 * The generated hook a class is, or is nested in, by name: the timeout or the
-	 * failure reporting, the only two whose worker threads are exempt.
+	 * The generated class a class is, or is nested in, by name: the timeout, the
+	 * failure reporting or the abandoned run, the only ones whose threads are
+	 * exempt.
 	 *
 	 * @param className the class on the stack.
 	 * @return the hook's name, or null for any other class
 	 */
 	@Nullable
 	private static String generatedHookOf(@Nonnull String className) {
-		for (String hook : new String[] { GENERATED_STRICT_TIMEOUT, GENERATED_FAILURE_REPORTING }) {
+		for (String hook : new String[] { GENERATED_STRICT_TIMEOUT, GENERATED_FAILURE_REPORTING,
+				GENERATED_ABANDONED_RUN }) {
 			if (hook.equals(className) || className.startsWith(hook + "$")) {
 				return hook;
 			}
@@ -394,6 +403,9 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 	 */
 	@Nonnull
 	private static String workerMethodOf(@Nonnull String hook) {
+		if (GENERATED_ABANDONED_RUN.equals(hook)) {
+			return "startOwnThread";
+		}
 		return GENERATED_STRICT_TIMEOUT.equals(hook) ? "executeWithTimeout" : "bounded";
 	}
 
