@@ -19,7 +19,10 @@ import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.extension.AnnotatedElementContext;
+import org.junit.jupiter.api.extension.ExtensionContext;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.io.TempDirFactory;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -37,6 +40,20 @@ class PhobosShellContractTest {
 	 */
 	private static final List<Path> BASH_LOCATIONS = List.of(Path.of("/bin/bash"),
 			Path.of(System.getenv().getOrDefault("ProgramFiles", "C:\\Program Files"), "Git", "bin", "bash.exe"));
+
+	/**
+	 * Makes the folders of these tests in the build folder. Git for Windows also
+	 * names the system's folder for temporary files {@code /tmp}, so two spellings
+	 * of one path would differ there.
+	 */
+	static final class BuildFolder implements TempDirFactory {
+
+		/** Makes a folder below {@code target}. */
+		@Override
+		public Path createTempDirectory(AnnotatedElementContext element, ExtensionContext context) throws IOException {
+			return Files.createTempDirectory(Files.createDirectories(Path.of("target").toAbsolutePath()), "phobos");
+		}
+	}
 
 	@Test
 	void copyToolAssignsTargetDirectoryWithAsciiQuotes() throws Exception {
@@ -76,7 +93,7 @@ class PhobosShellContractTest {
 	 * @param folder a folder of the test's own
 	 */
 	@Test
-	void copyToolCompletesRelativePaths(@TempDir Path folder) throws Exception {
+	void copyToolCompletesRelativePaths(@TempDir(factory = BuildFolder.class) Path folder) throws Exception {
 		Path project = project(folder, "my project");
 		Files.createDirectories(project.resolve("data"));
 
@@ -123,7 +140,7 @@ class PhobosShellContractTest {
 	 * @param folder a folder of the test's own
 	 */
 	@Test
-	void copyToolLeavesOutWhatTheBaseAlreadyGrants(@TempDir Path folder) throws Exception {
+	void copyToolLeavesOutWhatTheBaseAlreadyGrants(@TempDir(factory = BuildFolder.class) Path folder) throws Exception {
 		Path project = project(folder, "project");
 		String real = shellPath(project);
 		Files.writeString(folder.resolve("core/BaseLanguage.cfg"), """
@@ -169,7 +186,7 @@ class PhobosShellContractTest {
 	 * @param folder a folder of the test's own
 	 */
 	@Test
-	void copyToolLeavesOutWhatAFolderAboveGrants(@TempDir Path folder) throws Exception {
+	void copyToolLeavesOutWhatAFolderAboveGrants(@TempDir(factory = BuildFolder.class) Path folder) throws Exception {
 		Path project = project(folder, "project");
 		String real = shellPath(project);
 
@@ -187,7 +204,7 @@ class PhobosShellContractTest {
 	 * @param folder a folder of the test's own
 	 */
 	@Test
-	void copyToolComparesWhereLinksLead(@TempDir Path folder) throws Exception {
+	void copyToolComparesWhereLinksLead(@TempDir(factory = BuildFolder.class) Path folder) throws Exception {
 		Path project = project(folder, "project");
 		String real = shellPath(folder);
 		Files.createDirectories(folder.resolve("tree"));
@@ -212,7 +229,7 @@ class PhobosShellContractTest {
 	 */
 	@Test
 	@DisabledOnOs(OS.WINDOWS)
-	void copyToolSeesALineBreakInALinksTarget(@TempDir Path folder) throws Exception {
+	void copyToolSeesALineBreakInALinksTarget(@TempDir(factory = BuildFolder.class) Path folder) throws Exception {
 		Path project = project(folder, "project");
 		createLinkOrSkip(project.resolve("link"), Files.createDirectories(folder.resolve("project\n")));
 
@@ -228,7 +245,7 @@ class PhobosShellContractTest {
 	 */
 	@Test
 	@DisabledOnOs(OS.WINDOWS)
-	void copyToolRefusesALinkToANameWithALineBreak(@TempDir Path folder) throws Exception {
+	void copyToolRefusesALinkToANameWithALineBreak(@TempDir(factory = BuildFolder.class) Path folder) throws Exception {
 		Path project = project(folder, "project");
 		createLinkOrSkip(project.resolve("link"), Files.createDirectories(project.resolve("data\n")));
 
@@ -242,7 +259,7 @@ class PhobosShellContractTest {
 	 * @param folder a folder of the test's own
 	 */
 	@Test
-	void copyToolKeepsTwoSpellingsOfOnePath(@TempDir Path folder) throws Exception {
+	void copyToolKeepsTwoSpellingsOfOnePath(@TempDir(factory = BuildFolder.class) Path folder) throws Exception {
 		Path project = project(folder, "project");
 
 		ProcessResult result = copy(project, "[write]\nresult\nresult/\nresult/./part\n");
@@ -261,7 +278,8 @@ class PhobosShellContractTest {
 	 */
 	@ParameterizedTest
 	@ValueSource(strings = { "../other", "data/../../other", "link", "link/new", "dangling" })
-	void copyToolRefusesARelativePathOutsideTheProject(String path, @TempDir Path folder) throws Exception {
+	void copyToolRefusesARelativePathOutsideTheProject(String path, @TempDir(factory = BuildFolder.class) Path folder)
+			throws Exception {
 		Path project = project(folder, "project");
 		Files.createDirectories(folder.resolve("other"));
 		if (!path.contains("..")) {
@@ -278,7 +296,7 @@ class PhobosShellContractTest {
 	 * @param folder a folder of the test's own
 	 */
 	@Test
-	void copyToolAcceptsALinkInsideTheProject(@TempDir Path folder) throws Exception {
+	void copyToolAcceptsALinkInsideTheProject(@TempDir(factory = BuildFolder.class) Path folder) throws Exception {
 		Path project = project(folder, "project");
 		createLinkOrSkip(project.resolve("link"), Files.createDirectories(project.resolve("data")));
 
@@ -307,7 +325,8 @@ class PhobosShellContractTest {
 	 */
 	@ParameterizedTest
 	@MethodSource("namesPhobosReadsDifferently")
-	void copyToolRefusesAProjectFolderPhobosReadsDifferently(String name, @TempDir Path folder) throws Exception {
+	void copyToolRefusesAProjectFolderPhobosReadsDifferently(String name,
+			@TempDir(factory = BuildFolder.class) Path folder) throws Exception {
 		Path project = project(folder, name);
 
 		assertRefused(copy(project, "[read]\ndata\n"), folder, "data");
