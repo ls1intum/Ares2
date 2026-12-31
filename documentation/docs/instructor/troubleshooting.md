@@ -132,8 +132,9 @@ Version gate, unknown fields, and values the enforcement layers cannot honour.
 
 ## Many tests fail after one test timed out
 
-Java cannot stop code that ignores its interruption, such as an endless loop. When such code still
-runs after `@StrictTimeout` and a grace period of 50 ms, Ares gives up the test run. The same happens
+Java cannot stop code that ignores its interruption, such as an endless loop. This holds in Postcompile, and in Precompile when the policy sets
+`regardingTheStrictTimeoutForTheTestCases`. When such code still
+runs after its time limit and a grace period of 50 ms, Ares gives up the test run. The same happens
 when a thread the test started still works, or waits to run a task later:
 
 - The test itself fails with its timeout.
@@ -143,6 +144,10 @@ when a thread the test started still works, or waits to run a task later:
 - The code left behind loses every permission its policy gave. Without an active policy, it keeps
   what it had.
 - Ares asks the test JVM to end after ten seconds, with exit code 124.
+
+In Precompile, two things differ. When JUnit runs tests at the same time, Ares looks only at the
+thread that ran the test, not at threads it left. And a printing stream the student's code stored in
+a variable before the timeout can still write to the build log during these ten seconds.
 
 An open `java.net.http.HttpClient` counts as working, even if the test never used it. With JUnit's
 own `@Timeout` on the same test, Ares can end the run although the test stopped.
@@ -201,6 +206,26 @@ A test without `@StrictTimeout` has no time limit. Give the build a limit of its
 as `forkedProcessTimeoutInSeconds` in Maven Surefire or `timeout` of Gradle's `test` task. It is the
 last resort when the whole JVM hangs.
 
+## Every Precompile test fails with the same refusal
+
+A generated architecture check refused the student's code. Ares then runs none of it, and every test
+fails with "Ares runs no test of this exercise, because the generated check …" and the reason. A
+hidden test shows only that a hidden test failed. A test with `@Disabled` stays skipped, but a test
+that another condition skips fails too.
+
+Some tests cannot fail one by one. JUnit then shows one failure for the whole group. This concerns
+the tests of a class with one shared instance (`@TestInstance(Lifecycle.PER_CLASS)`), and
+the runs of a parameterised or repeated test.
+
+Sometimes Ares cannot stop each test, so the whole run stops with the reason:
+
+- A second test engine is on the test class path.
+- The generator did not write `GeneratedTestGate`.
+- The build switches off JUnit's automatic loading of extensions.
+
+A static field of the test class that registers a JUnit extension still runs its code first. Do not
+use the student's classes there.
+
 ## Timeouts do not fire
 
 Policy resource limits are generated but not dispatched in Postcompile. `@StrictTimeout` is the
@@ -237,8 +262,8 @@ the folder.
 
 `@StrictTimeout` first interrupts student code that runs too long. Some code ignores the
 interruption, such as a loop that never calls a blocking method. Java offers no safe way to stop
-such code, so Ares ends the test JVM, and Maven or Gradle reports a crashed fork. In Precompile, this
-happens at once and leaves no test results. In Postcompile, the results come first, see
+such code, so Ares ends the test JVM, and Maven or Gradle reports a crashed fork. The results come
+first, see
 [Many tests fail after one test timed out](#many-tests-fail-after-one-test-timed-out).
 
 ## Notes

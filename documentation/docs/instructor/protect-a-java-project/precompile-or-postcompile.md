@@ -28,10 +28,9 @@ enforcement settings are static fields in the bootstrap class loader.
 **Precompile.** Ares runs once as an external tool, reads the policy, and copies a self-contained
 set of security test cases, aspects, configuration and the Ares classes it needs into the
 exercise. The target project then needs no Ares dependency of its own. One generated set applies
-to every test in the project, and changing the policy means regenerating and rebuilding. The allowed
-number of threads holds for all tests of one JVM together, not for each test anew. A copied
-guard runs before the first test and stops the whole run if the runtime checks are missing or a
-generated architecture check fails, so no student code runs unchecked. The Precompile pages
+to every test in the project, and changing the policy means regenerating and rebuilding. A copied
+guard runs before the first test. It stops the whole run if the runtime checks are missing. If a
+generated architecture check fails, every test fails with the reason and none of its code runs. The Precompile pages
 cover the `_INSTRUMENTATION` configurations; they give no build wiring for `_ASPECTJ`, and an
 `_ASPECTJ` exercise whose student classes were not woven runs no test.
 

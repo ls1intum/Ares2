@@ -85,8 +85,10 @@ thread. While the list is empty, the architecture check refuses it. The token fo
 
 `Lambda-Expression` covers a thread body supplied as a lambda, which has no nameable class.
 
-In Postcompile each test starts with the full number. In Precompile the number holds for all tests
-that run in the same Java Virtual Machine (JVM) together, so add up what they need.
+Each test starts with the full number, in Postcompile and in Precompile. In Precompile, three limits
+remain. Tests that run at the same time share one number, so add up what they need. A thread an
+earlier test left running can use up the number of the test that runs now. An argument source that
+gives its values one by one uses the number of the test that reads them.
 
 A task handed to an executor counts against the class of the task, in both runtime modes.
 `runAsync`, `supplyAsync`, `thenApplyAsync` and `thenCombineAsync` count in both runtime modes. The pool threads that then run it are not counted again.
