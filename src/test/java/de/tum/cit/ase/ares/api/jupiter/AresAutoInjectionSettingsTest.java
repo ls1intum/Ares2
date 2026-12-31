@@ -159,18 +159,34 @@ class AresAutoInjectionSettingsTest {
 				"security.autoinjection.setting.invalid", PROJECT_DIR, unparsable);
 	}
 
+	/** A class loader whose class path cannot be read. */
+	private static final class UnreadableClassPath extends ClassLoader {
+
+		/** Creates the loader without a parent. */
+		UnreadableClassPath() {
+			super(null);
+		}
+
+		/**
+		 * Fails for every name.
+		 *
+		 * @param name the resource
+		 * @return nothing
+		 * @throws IOException always
+		 */
+		@Override
+		public Enumeration<URL> getResources(String name) throws IOException {
+			throw new IOException("the class path cannot be read");
+		}
+	}
+
 	/**
 	 * A class path whose JUnit settings files cannot be listed refuses the run,
 	 * since a student file among them could name an Ares key unseen.
 	 */
 	@Test
 	void unreadableClassPathIsRefusedInBothLanguages() {
-		ClassLoader unreadable = new ClassLoader(null) {
-			@Override
-			public Enumeration<URL> getResources(String name) throws IOException {
-				throw new IOException("the class path cannot be read");
-			}
-		};
+		ClassLoader unreadable = new UnreadableClassPath();
 		LocalizedRefusal.assertInBothLanguages(SecurityException.class,
 				() -> AresAutoInjectionSettings.read(key -> Optional.ofNullable(active().get(key)), unreadable),
 				"security.autoinjection.setting.classpath", JUNIT_PROPERTIES_FILE);

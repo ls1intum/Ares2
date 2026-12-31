@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.Optional;
 
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -266,7 +267,8 @@ class AresEngineGuardTest {
 	 */
 	@ParameterizedTest
 	@ValueSource(classes = { StaticFieldFixture.class, InstanceFieldFixture.class, SubclassFixture.class,
-			SubclassOnAMethodFixture.class, SubclassOnAParameterFixture.class, SubclassOnAFieldFixture.class })
+			SubclassOnAMethodFixture.class, SubclassOnAParameterFixture.class, SubclassOnAFieldFixture.class,
+			InheritsANestedTestFixture.class })
 	void anAresExtensionThatWouldRunTwiceIsRefused(Class<?> testClass) {
 		String refusal = refusalOf(testClass, true).orElseThrow().getMessage();
 		assertTrue(refusal.contains(testClass.getName()), refusal);
@@ -295,6 +297,23 @@ class AresEngineGuardTest {
 
 	/** A subclass of an Ares extension. */
 	static class OwnConsole extends JupiterIOExtension {
+	}
+
+	/** A marked class with a nested test for others to inherit. */
+	static class HoldsANestedTestFixture implements AresInjectedTest {
+		/** The nested class. */
+		@Nested
+		class Inner implements AresInjectedTest {
+			/** A plain test. */
+			@Test
+			void test() {
+			}
+		}
+	}
+
+	/** A class without own tests that inherits a nested one and doubles Ares. */
+	@ExtendWith(OwnConsole.class)
+	static class InheritsANestedTestFixture extends HoldsANestedTestFixture {
 	}
 
 	/** A class with the plugin's mark. */
@@ -507,6 +526,29 @@ class AresEngineGuardTest {
 				.configurationParameter(AresAutoInjectionSettings.ENABLED, "true").build();
 	}
 
+	/** The one test the stand-in engine finds. */
+	private static final class StandInTest extends AbstractTestDescriptor {
+
+		/**
+		 * Creates the test.
+		 *
+		 * @param uniqueId its id
+		 */
+		StandInTest(UniqueId uniqueId) {
+			super(uniqueId, "one");
+		}
+
+		/**
+		 * Marks the descriptor as a test.
+		 *
+		 * @return the type
+		 */
+		@Override
+		public Type getType() {
+			return Type.TEST;
+		}
+	}
+
 	/**
 	 * An engine standing in for JUnit 4's, which finds either nothing or one test.
 	 */
@@ -545,17 +587,7 @@ class AresEngineGuardTest {
 		public TestDescriptor discover(EngineDiscoveryRequest request, UniqueId uniqueId) {
 			EngineDescriptor root = new EngineDescriptor(uniqueId, STAND_IN_ENGINE);
 			if (findsATest) {
-				root.addChild(new AbstractTestDescriptor(uniqueId.append("test", "one"), "one") {
-					/**
-					 * Marks the descriptor as a test.
-					 *
-					 * @return the type
-					 */
-					@Override
-					public Type getType() {
-						return Type.TEST;
-					}
-				});
+				root.addChild(new StandInTest(uniqueId.append("test", "one")));
 			}
 			return root;
 		}

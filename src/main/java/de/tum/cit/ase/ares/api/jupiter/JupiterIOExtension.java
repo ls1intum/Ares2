@@ -71,14 +71,16 @@ public class JupiterIOExtension
 
 	/**
 	 * Whether a build plugin is active and the test did not ask for this console
-	 * checker itself. Of a checker the mark registers and one a field holds, only
-	 * the one in the field was asked for, so the two never compete.
+	 * checker itself. Of a checker the mark registers and one a field holds or a
+	 * subclass the test names, only the latter was asked for, so they never
+	 * compete.
 	 *
 	 * @param context the context of the test
 	 * @return whether it only carries the plugin's mark
 	 */
 	private boolean onlyMarked(ExtensionContext context) {
-		return AresAutoInjectionSettings.of(context).active() && !OwnAresRegistrations.askForTheConsole(context)
+		return AresAutoInjectionSettings.of(context).active()
+				&& !OwnAresRegistrations.askForTheConsole(getClass(), context)
 				&& !OwnAresRegistrations.holdInAField(this, context);
 	}
 
