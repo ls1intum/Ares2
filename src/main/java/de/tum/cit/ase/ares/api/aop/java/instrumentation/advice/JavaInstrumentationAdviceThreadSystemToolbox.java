@@ -1529,6 +1529,23 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	}
 
 	/**
+	 * Tells whether a worker's pool wants another worker while the first looks for
+	 * tasks or ends. A worker class may override {@code run()}, so supervised code
+	 * can be further down the call stack without asking for anything. A refusal
+	 * would end the worker, and the task it has just taken would be lost.
+	 *
+	 * @param methodName the method that starts the thread
+	 * @param instance   the thread, or {@code null}
+	 * @return whether only the pool asks
+	 */
+	private static boolean isWantedFromInsideAWorker(@Nonnull String methodName, @Nullable Object instance) {
+		return isStartOfAThread(methodName, instance) && instance instanceof ForkJoinWorkerThread worker
+				&& isStartedByItsPool(CREATE_WORKER) && Thread.currentThread() instanceof ForkJoinWorkerThread asking
+				&& poolOf(asking) == startingPoolOf(worker)
+				&& (isStartedByItsPool("runWorker") || isStartedByItsPool("deregisterWorker"));
+	}
+
+	/**
 	 * Limits the pool of a worker that needs no unit, since the task handed over
 	 * with {@code submit} or {@code execute} was counted for it. This holds only if
 	 * the policy names a thread class it belongs to, and then says how many more
@@ -3403,7 +3420,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		@Nullable
 		String threadSystemMethodToCheck = (restrictedPackage == null) ? null
 				: checkIfCallstackCriteriaIsViolated(restrictedPackage, allowedClasses, declaringTypeName, methodName);
-		if (threadSystemMethodToCheck == null) {
+		if (threadSystemMethodToCheck == null || isWantedFromInsideAWorker(methodName, instance)) {
 			limitAWorkerThePoolWants(methodName, instance, threadClassAllowedToBeCreated,
 					threadNumberAllowedToBeCreated);
 			return;

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -153,6 +154,70 @@ class ThreadWorkerLimitTest {
 			end.complete(null);
 			asking.shutdownNow();
 			pool.shutdownNow();
+		}
+	}
+
+	/**
+	 * A worker whose class overrides {@code run()} keeps all its tasks when the
+	 * pool wants another worker from inside it. The other one is still not started.
+	 * The pool may put tasks from one thread into one queue and finish them without
+	 * wanting a worker, so five threads hand the tasks over.
+	 *
+	 * @throws Exception if a task does not run
+	 */
+	private static void ownRun() throws Exception {
+		CompletableFuture<Void> gate = new CompletableFuture<>();
+		CompletableFuture<Void> free = new CompletableFuture<>();
+		CompletableFuture<Void> more = new CompletableFuture<>();
+		CountDownLatch busy = new CountDownLatch(1);
+		CountDownLatch ran = new CountDownLatch(8);
+		List<Integer> workers = Collections.synchronizedList(new ArrayList<>());
+		ForkJoinPool pool = WorkersMain.poolOfLingeringWorkers(CompletableFuture.completedFuture(null));
+		ExecutorService asking = Executors.newFixedThreadPool(5);
+		try {
+			WorkersMain.runUntilTheWorkerEnds(pool);
+			CompletableFuture.runAsync(gate::join, asking).thenRunAsync(() -> {
+				busy.countDown();
+				while (!free.isDone()) {
+					LockSupport.parkNanos(1_000_000);
+				}
+			}, pool);
+			gate.complete(null);
+			assertTrue(busy.await(5, TimeUnit.SECONDS), "no worker");
+			for (int i = 0; i < 4; i++) {
+				CompletableFuture<Void> handingOver = CompletableFuture.runAsync(more::join, asking);
+				for (int j = 0; j < 2; j++) {
+					handingOver.thenRunAsync(() -> {
+						workers.add(livingWorkersOf(pool));
+						ran.countDown();
+					}, pool);
+				}
+			}
+			more.complete(null);
+			waitUntilTasksWait(pool, 8);
+			free.complete(null);
+			assertTrue(ran.await(5, TimeUnit.SECONDS), () -> ran.getCount() + " tasks left");
+			assertEquals(Collections.nCopies(8, 1), workers);
+		} finally {
+			more.complete(null);
+			free.complete(null);
+			asking.shutdownNow();
+			pool.shutdownNow();
+		}
+	}
+
+	/**
+	 * Waits until a pool has a number of tasks no worker has taken yet.
+	 *
+	 * @param pool  the pool
+	 * @param tasks how many
+	 * @throws InterruptedException if interrupted
+	 */
+	private static void waitUntilTasksWait(ForkJoinPool pool, int tasks) throws InterruptedException {
+		long start = System.nanoTime();
+		while (pool.getQueuedSubmissionCount() < tasks) {
+			assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(5), "too few tasks wait");
+			Thread.sleep(1);
 		}
 	}
 
@@ -828,6 +893,28 @@ class ThreadWorkerLimitTest {
 	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
 	void endingSoonMavenWalaInstrumentation() throws Exception {
 		endingSoon();
+	}
+
+	/**
+	 * See {@link #ownRun()}.
+	 *
+	 * @throws Exception if a task does not run
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "archunit/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownRunMavenArchunitInstrumentation() throws Exception {
+		ownRun();
+	}
+
+	/**
+	 * See {@link #ownRun()}.
+	 *
+	 * @throws Exception if a task does not run
+	 */
+	@PublicTest
+	@Policy(value = POLICY_BASE + "wala/instrumentation" + POLICY, withinPath = WITHIN_PATH)
+	void ownRunMavenWalaInstrumentation() throws Exception {
+		ownRun();
 	}
 
 	/**
