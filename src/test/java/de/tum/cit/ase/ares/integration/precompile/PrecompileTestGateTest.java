@@ -11,11 +11,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.spi.ToolProvider;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
@@ -484,17 +486,21 @@ class PrecompileTestGateTest {
 	 *
 	 * @param annotations what stands before the test class
 	 * @param members     what its body holds beside a test
+	 * @param further     a further type the test class uses, possibly none
 	 * @throws Exception if a step fails to start
 	 */
 	@ParameterizedTest
-	@CsvSource(delimiter = '|', value = { "@ExtendWith(Early.class) | ''", "@Composed | ''",
-			"'' | @RegisterExtension static final Extension FIELD = new Early();",
-			"'' | @ExtendWith(Early.class) @Test void extended() { }",
-			"'' | @Test void parameter(@ExtendWith(Early.class) Object value) { }",
-			"'' | static { Early.ran(); } @TempDir static Path folder;",
-			"@EnabledIf(\"de.tum.cit.aet.gate.Early#ran\") | ''", "@DisplayNameGeneration(Early.class) | ''",
-			"'' | @Nested class Inner extends Early.Base { @Test void inherited() { } }" })
-	void codeBeforeTheHookLetsRefusedCodeStopTheRun(String annotations, String members) throws Exception {
+	@CsvSource(delimiter = '|', value = { "@ExtendWith(Early.class) | '' | ''",
+			"@Composed | '' | @Retention(RetentionPolicy.RUNTIME) @ExtendWith(Early.class) @interface Composed { }",
+			"'' | @RegisterExtension static final Extension FIELD = new Early(); | ''",
+			"'' | @ExtendWith(Early.class) @Test void extended() { } | ''",
+			"'' | @Test void parameter(@ExtendWith(Early.class) Object value) { } | ''",
+			"'' | static { Early.ran(); } @TempDir static Path folder; | ''",
+			"'' | static { Early.ran(); } @AutoClose static AutoCloseable resource = () -> { }; | ''",
+			"@EnabledIf(\"de.tum.cit.aet.gate.Early#ran\") | '' | ''", "@DisplayNameGeneration(Early.class) | '' | ''",
+			"'' | @Nested class Inner extends Base { @Test void inherited() { } } | @ExtendWith(Early.class) class Base { }" })
+	void codeBeforeTheHookLetsRefusedCodeStopTheRun(String annotations, String members, String further)
+			throws Exception {
 		String output = runBeside("EarlyTest", """
 				package de.tum.cit.aet.gate;
 				import java.lang.annotation.*;
@@ -511,10 +517,9 @@ class PrecompileTestGateTest {
 				    static boolean ran() { System.out.println("TEST_CODE_RAN"); return true; }
 				    @Override public void beforeAll(ExtensionContext context) { ran(); }
 				    @Override public String generateDisplayNameForClass(Class<?> type) { ran(); return "named"; }
-				    @ExtendWith(Early.class) static class Base { }
 				}
-				@Retention(RetentionPolicy.RUNTIME) @ExtendWith(Early.class) @interface Composed { }
-				""".formatted(annotations, members), Map.of());
+				%s
+				""".formatted(annotations, members, further), Map.of());
 
 		assertThat(output).contains("_REFUSED ", "classLoadingShouldNotBeAccessed").doesNotContain("RESULT",
 				"TEST_CODE_RAN");
@@ -570,19 +575,82 @@ class PrecompileTestGateTest {
 	/**
 	 * A JUnit setting that names a class of the exercise lets it run early too.
 	 *
+	 * @param settings the settings, separated by spaces
 	 * @throws Exception if a step fails to start
 	 */
-	@Test
-	void aClassNamedInTheSettingsLetsRefusedCodeStopTheRun() throws Exception {
+	@ParameterizedTest
+	@ValueSource(strings = { "junit.jupiter.displayname.generator.default=de.tum.cit.aet.gate.Named",
+			"junit.jupiter.execution.parallel.enabled=true junit.jupiter.execution.parallel.config.strategy=custom "
+					+ "junit.jupiter.execution.parallel.config.custom.class=de.tum.cit.aet.gate.Named" })
+	void aClassNamedInTheSettingsLetsRefusedCodeStopTheRun(String settings) throws Exception {
 		String output = runBeside("Named",
 				"""
 						package de.tum.cit.aet.gate;
 						import org.junit.jupiter.api.*;
-						public class Named extends DisplayNameGenerator.Standard {
-						    @Override public String generateDisplayNameForClass(Class<?> type) { System.out.println("TEST_CODE_RAN"); return "named"; }
+						import org.junit.platform.engine.ConfigurationParameters;
+						import org.junit.platform.engine.support.hierarchical.*;
+						public class Named extends DisplayNameGenerator.Standard implements ParallelExecutionConfigurationStrategy {
+						    public Named() { System.out.println("TEST_CODE_RAN"); }
+						    @Override public ParallelExecutionConfiguration createConfiguration(ConfigurationParameters settings) {
+						        return DefaultParallelExecutionConfigurationStrategy.FIXED.createConfiguration(settings);
+						    }
 						}
 						""",
-				Map.of(), "RefusedTest", "junit.jupiter.displayname.generator.default=" + EXERCISE + ".Named");
+				Map.of(), "RefusedTest", settings.split(" "));
+
+		assertThat(output).contains("_REFUSED ", "classLoadingShouldNotBeAccessed").doesNotContain("RESULT",
+				"TEST_CODE_RAN");
+	}
+
+	/**
+	 * What a library brings counts as well: a base class, an annotation, and a test
+	 * that lies in the library itself.
+	 *
+	 * @param tests the simple name of the test class to run
+	 * @param test  a test class beside the library, possibly none
+	 * @throws Exception if a step fails to start
+	 */
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', value = { "OwnTest | public class OwnTest extends LibraryTest { }",
+			"OwnTest | @Composed public class OwnTest { @org.junit.jupiter.api.Test void plain() { } }",
+			"LibraryTest | ''" })
+	void aLibraryLetsRefusedCodeStopTheRun(String tests, String test) throws Exception {
+		Path root = build("ARCHUNIT", "INSTRUMENTATION", true, "");
+		Path sources = Files.createDirectories(root.resolve("library-source"));
+		PrecompileGuardTest.write(sources, EXERCISE + ".LibraryTest", """
+				package de.tum.cit.aet.gate;
+				import org.junit.jupiter.api.*;
+				import org.junit.jupiter.api.extension.*;
+				public class LibraryTest {
+				    @RegisterExtension static final Extension FIELD = new Early();
+				    @Test void plain() { }
+				}
+				""");
+		PrecompileGuardTest.write(sources, EXERCISE + ".Early", """
+				package de.tum.cit.aet.gate;
+				import org.junit.jupiter.api.extension.*;
+				public class Early implements BeforeAllCallback {
+				    @Override public void beforeAll(ExtensionContext context) { System.out.println("TEST_CODE_RAN"); }
+				}
+				""");
+		PrecompileGuardTest.write(sources, EXERCISE + ".Composed", """
+				package de.tum.cit.aet.gate;
+				import java.lang.annotation.*;
+				@Retention(RetentionPolicy.RUNTIME) @org.junit.jupiter.api.extension.ExtendWith(Early.class)
+				public @interface Composed { }
+				""");
+		Path classes = Files.createDirectories(root.resolve("library"));
+		ExerciseCompiler.compile(sources, classes, jupiterOnly(), root.resolve("library.log"));
+		assertThat(ToolProvider.findFirst("jar").orElseThrow().run(System.out, System.err, "--create", "--file",
+				root.resolve("library.jar").toString(), "-C", classes.toString(), ".")).isZero();
+		if (!test.isEmpty()) {
+			Path own = Files.createDirectories(root.resolve("own-source"));
+			PrecompileGuardTest.write(own, EXERCISE + "." + tests, "package " + EXERCISE + ";\n" + test);
+			ExerciseCompiler.compile(own, Files.createDirectories(root.resolve("engine")),
+					jupiterOnly() + File.pathSeparator + classes, root.resolve("own.log"));
+		}
+
+		String output = runTests(root, "INSTRUMENTATION", tests, List.of());
 
 		assertThat(output).contains("_REFUSED ", "classLoadingShouldNotBeAccessed").doesNotContain("RESULT",
 				"TEST_CODE_RAN");
@@ -674,7 +742,7 @@ class PrecompileTestGateTest {
 				"java.base/java.io=ALL-UNNAMED", "--add-exports", "java.base/jdk.internal.misc=ALL-UNNAMED", "-cp",
 				String.join(File.pathSeparator, project.resolve("target/classes").toString(),
 						root.resolve("compiled").toString(), project.resolve("src/test/resources").toString(),
-						root.resolve("engine").toString(), jupiterOnly()),
+						root.resolve("engine").toString(), root.resolve("library.jar").toString(), jupiterOnly()),
 				"launcher.RunTests", EXERCISE + "." + tests));
 		command.addAll(Arrays.asList(settings));
 		return PrecompileGuardTest.start(command, project, Files.createTempFile(root, "run", ".log"));

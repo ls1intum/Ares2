@@ -10,10 +10,12 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
 
+import com.tngtech.archunit.ArchConfiguration;
 import com.tngtech.archunit.core.domain.JavaAnnotation;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaCodeUnit;
@@ -40,8 +42,14 @@ final class PrecompileEarlyTestCode {
 	private static final Set<String> RUNNING_TEST_CODE = Set.of("org.junit.jupiter.api.extension.RegisterExtension",
 			"org.junit.jupiter.api.condition.EnabledIf", "org.junit.jupiter.api.condition.DisabledIf");
 
-	/** The annotation that makes JUnit initialise a class with a static field. */
-	private static final String TEMPORARY_FOLDER = "org.junit.jupiter.api.io.TempDir";
+	/** Annotations that make JUnit initialise a class when its field is static. */
+	private static final Set<String> INITIALISING = Set.of("org.junit.jupiter.api.io.TempDir",
+			"org.junit.jupiter.api.AutoClose");
+
+	/** ArchUnit's settings for how far it looks up annotations and superclasses. */
+	private static final List<String> LOOK_UPS = List.of(
+			"import.dependencyResolutionProcess.maxIterationsForAnnotationTypes",
+			"import.dependencyResolutionProcess.maxIterationsForSupertypes");
 
 	/** Where the copied Ares classes lie, which are no tests of the instructor. */
 	private static final String COPIED_CLASSES = "de.tum.cit.ase.ares.api".replace('.', '/') + "/";
@@ -63,12 +71,28 @@ final class PrecompileEarlyTestCode {
 			for (URL folder : Collections.list(PrecompileEarlyTestCode.class.getClassLoader().getResources(""))) {
 				folders.add(Path.of(folder.toURI()));
 			}
-			return folders.isEmpty()
-					|| new ClassFileImporter().withImportOption(PrecompileEarlyTestCode::isOfTheExercise)
-							.importPaths(folders).stream().anyMatch(PrecompileEarlyTestCode::runsCodeEarly);
+			return folders.isEmpty() || ArchConfiguration
+					.withThreadLocalScope((Function<ArchConfiguration, Boolean>) settings -> isIn(folders, settings));
 		} catch (IOException | URISyntaxException | RuntimeException unreadable) {
 			return true;
 		}
+	}
+
+	/**
+	 * Whether a class in one of the folders brings such code. What it extends and
+	 * which annotations it carries is looked up in the libraries too, which the
+	 * exercise's own ArchUnit settings leave out.
+	 *
+	 * @param folders  the folders
+	 * @param settings the ArchUnit settings that hold for this look-up only
+	 * @return true when one does
+	 */
+	private static boolean isIn(@Nonnull List<Path> folders, @Nonnull ArchConfiguration settings) {
+		settings.unsetClassResolver();
+		settings.setResolveMissingDependenciesFromClassPath(true);
+		LOOK_UPS.forEach(lookUp -> settings.setProperty(lookUp, "-1"));
+		return new ClassFileImporter().withImportOption(PrecompileEarlyTestCode::isOfTheExercise).importPaths(folders)
+				.stream().anyMatch(PrecompileEarlyTestCode::runsCodeEarly);
 	}
 
 	/**
@@ -106,15 +130,15 @@ final class PrecompileEarlyTestCode {
 	}
 
 	/**
-	 * Whether a field leads to such code. For a static temporary folder JUnit
-	 * initialises the class.
+	 * Whether a field leads to such code. For some static fields JUnit initialises
+	 * the class.
 	 *
 	 * @param field the field
 	 * @return true when an annotation there does
 	 */
 	private static boolean isEarly(@Nonnull JavaField field) {
-		return leadsToEarlyCode(field.getAnnotations())
-				|| field.getModifiers().contains(JavaModifier.STATIC) && field.isMetaAnnotatedWith(TEMPORARY_FOLDER);
+		return leadsToEarlyCode(field.getAnnotations()) || field.getModifiers().contains(JavaModifier.STATIC)
+				&& INITIALISING.stream().anyMatch(field::isMetaAnnotatedWith);
 	}
 
 	/**

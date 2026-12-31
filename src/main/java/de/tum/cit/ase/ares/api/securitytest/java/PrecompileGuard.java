@@ -3,6 +3,9 @@ package de.tum.cit.ase.ares.api.securitytest.java;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.CodeSource;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -16,7 +19,14 @@ import javax.annotation.Nonnull;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.Extension;
 import org.junit.platform.engine.ConfigurationParameters;
+import org.junit.platform.engine.DiscoverySelector;
 import org.junit.platform.engine.TestEngine;
+import org.junit.platform.engine.discovery.ClassSelector;
+import org.junit.platform.engine.discovery.ClasspathRootSelector;
+import org.junit.platform.engine.discovery.MethodSelector;
+import org.junit.platform.engine.discovery.NestedClassSelector;
+import org.junit.platform.engine.discovery.NestedMethodSelector;
+import org.junit.platform.engine.discovery.UniqueIdSelector;
 import org.junit.platform.launcher.LauncherDiscoveryListener;
 import org.junit.platform.launcher.LauncherDiscoveryRequest;
 import org.junit.platform.launcher.LauncherSession;
@@ -74,7 +84,7 @@ public final class PrecompileGuard implements LauncherSessionListener {
 	/** The settings that name a class JUnit runs before a single test can fail. */
 	private static final List<String> EARLY_CLASSES = List.of("junit.jupiter.displayname.generator.default",
 			"junit.jupiter.testmethod.order.default", "junit.jupiter.testclass.order.default",
-			"junit.jupiter.tempdir.factory.default");
+			"junit.jupiter.tempdir.factory.default", "junit.jupiter.execution.parallel.config.custom.class");
 
 	/** JUnit's settings for loading extensions, up to their last word. */
 	private static final String AUTODETECTION = "junit.jupiter.extensions.autodetection.";
@@ -113,7 +123,9 @@ public final class PrecompileGuard implements LauncherSessionListener {
 			@Override
 			public void launcherDiscoveryStarted(LauncherDiscoveryRequest request) {
 				if (!loadsTheGate(request.getConfigurationParameters())
-						|| namesEarlyClass(request.getConfigurationParameters())) {
+						|| namesEarlyClass(request.getConfigurationParameters())
+						|| !request.getSelectorsByType(DiscoverySelector.class).stream()
+								.allMatch(PrecompileGuard::selectsFromAFolder)) {
 					throw refused;
 				}
 			}
@@ -224,6 +236,46 @@ public final class PrecompileGuard implements LauncherSessionListener {
 	private static boolean namesEarlyClass(@Nonnull ConfigurationParameters settings) {
 		return EARLY_CLASSES.stream().anyMatch(
 				setting -> settings.get(setting).filter(name -> !name.strip().startsWith("org.junit.")).isPresent());
+	}
+
+	/**
+	 * Whether a run looks for tests only in the folders whose classes were searched
+	 * for early code, not in a library. A way of selecting tests that does not name
+	 * its class or folder counts as a no.
+	 *
+	 * @param selector what the run selects
+	 * @return true when it names a class or folder outside any archive
+	 */
+	private static boolean selectsFromAFolder(@Nonnull DiscoverySelector selector) {
+		if (selector instanceof ClassSelector type) {
+			return liesInAFolder(type.getClassName());
+		}
+		if (selector instanceof MethodSelector method) {
+			return liesInAFolder(method.getClassName());
+		}
+		if (selector instanceof NestedClassSelector nested) {
+			return nested.getEnclosingClassNames().stream().allMatch(PrecompileGuard::liesInAFolder);
+		}
+		if (selector instanceof NestedMethodSelector nested) {
+			return nested.getEnclosingClassNames().stream().allMatch(PrecompileGuard::liesInAFolder);
+		}
+		if (selector instanceof UniqueIdSelector unique) {
+			return unique.getUniqueId().getSegments().stream().filter(segment -> segment.getType().startsWith("class"))
+					.allMatch(segment -> liesInAFolder(segment.getValue()));
+		}
+		return selector instanceof ClasspathRootSelector root && Files.isDirectory(Path.of(root.getClasspathRoot()));
+	}
+
+	/**
+	 * Whether the class path holds a class as a plain file rather than in an
+	 * archive.
+	 *
+	 * @param name the class
+	 * @return true for a plain file
+	 */
+	private static boolean liesInAFolder(@Nonnull String name) {
+		URL file = PrecompileGuard.class.getClassLoader().getResource(name.replace('.', '/') + ".class");
+		return file != null && "file".equals(file.getProtocol());
 	}
 
 	/**

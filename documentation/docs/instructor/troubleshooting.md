@@ -224,8 +224,9 @@ Sometimes Ares cannot stop each test, so the whole run stops with the reason:
 - The build switches off JUnit's automatic loading of extensions.
 - JUnit runs code of your tests before Ares can stop a test. One cause is `@ExtendWith` or
   `@RegisterExtension` with an extension that is not part of JUnit, for example the one of Mockito.
-  Other causes are `@EnabledIf`, `@DisabledIf`, a static `@TempDir` field, and a display name
-  generator or an order of your own.
+  Other causes are `@EnabledIf`, `@DisabledIf`, a static field with `@TempDir` or `@AutoClose`, and a
+  display name generator or an order of your own.
+- The build runs tests that lie in a library.
 - The build file does not name the JUnit version, and the tests run with JUnit 5.13 or newer. Name the
   version there and generate the files again.
 
