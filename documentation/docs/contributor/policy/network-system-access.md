@@ -32,7 +32,8 @@ almost never what an exercise means.
 
 ## What it generates
 
-Architecture, aspect-oriented programming (AOP) and Phobos test cases. The Phobos path produces the `network` section of
+Architecture, aspect-oriented programming (AOP) and Phobos test cases. The Phobos path produces the
+`connect`, `bind` and `accept` [sections](/contributor/subsystems/phobos#what-the-configuration-holds) of
 `SpecificExercise.cfg`.
 
 ## Static enforcement

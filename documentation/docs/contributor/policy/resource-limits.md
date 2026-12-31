@@ -30,7 +30,7 @@ rather than assuming.
 
 ## What it generates
 
-Phobos test cases only. `JavaPhobosTestCase.writePhobosSecurityTestCaseFile` turns the map
+Phobos test cases only. `JavaPhobosTestCase.writePhobosConfiguration` turns the map
 into the `limits` section of `SpecificExercise.cfg`, as seconds with three decimals, for the
 Phobos runtime maintained in [ls1intum/phobos](https://github.com/ls1intum/phobos).
 
@@ -46,7 +46,7 @@ Out of process only. The Phobos timeout layer wraps the build command with coreu
 ## Where the code lives
 
 - `policy/policySubComponents/ResourceLimitsPermission.java`
-- `phobos/JavaPhobosTestCase.writePhobosSecurityTestCaseFile`, the `limits` section
+- `phobos/JavaPhobosTestCase.writePhobosConfiguration`, the `limits` section
 - `templates/phobos/PhobosCopyTool.sh`, copied into the exercise
 - the timeout layer itself, in [ls1intum/phobos](https://github.com/ls1intum/phobos)
 

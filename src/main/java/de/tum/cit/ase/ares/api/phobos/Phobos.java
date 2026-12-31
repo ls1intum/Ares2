@@ -12,11 +12,9 @@ import com.opencsv.exceptions.CsvException;
 
 import de.tum.cit.ase.ares.api.aop.java.javaAOPModeData.JavaCSVFileLoader;
 import de.tum.cit.ase.ares.api.aop.java.javaAOPModeData.JavaFileLoader;
-import de.tum.cit.ase.ares.api.aop.networkSystem.java.JavaNetworkSystemExtractor;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.phobos.java.JavaPhobosTestCaseSupported;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.FilePermission;
-import de.tum.cit.ase.ares.api.policy.policySubComponents.NetworkPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ResourceLimitsPermission;
 import de.tum.cit.ase.ares.api.util.FileTools;
 
@@ -140,13 +138,12 @@ public final class Phobos {
 	public static String threePartedFileBody(@Nonnull List<JavaPhobosTestCase> javaPhobosTestCases) {
 		List<FilePermission> filePermissions = extractPermissions(javaPhobosTestCases,
 				JavaPhobosTestCaseSupported.FILESYSTEM_INTERACTION);
-		List<NetworkPermission> networkPermissions = JavaNetworkSystemExtractor.entriesOf(
-				extractPermissions(javaPhobosTestCases, JavaPhobosTestCaseSupported.NETWORK_CONNECTION),
-				NetworkPermission.class);
+		List<?> networkPermissions = extractPermissions(javaPhobosTestCases,
+				JavaPhobosTestCaseSupported.NETWORK_CONNECTION);
 		List<ResourceLimitsPermission> resourceLimitsPermissions = extractPermissions(javaPhobosTestCases,
 				JavaPhobosTestCaseSupported.TIMEOUT);
 
-		return JavaPhobosTestCase.writePhobosSecurityTestCaseFile(filePermissions, networkPermissions,
+		return JavaPhobosTestCase.writePhobosConfiguration(filePermissions, networkPermissions,
 				resourceLimitsPermissions);
 	}
 
