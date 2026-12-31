@@ -4,9 +4,11 @@ import java.io.IOException;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -79,8 +81,8 @@ final class PrecompileEarlyTestCode {
 	}
 
 	/**
-	 * Whether a class in one of the folders brings such code. What it extends and
-	 * which annotations it carries is looked up in the libraries too, which the
+	 * Whether a class in one of the folders, or one it extends, brings such code.
+	 * Superclasses and annotations are looked up in the libraries too, which the
 	 * exercise's own ArchUnit settings leave out.
 	 *
 	 * @param folders  the folders
@@ -91,8 +93,40 @@ final class PrecompileEarlyTestCode {
 		settings.unsetClassResolver();
 		settings.setResolveMissingDependenciesFromClassPath(true);
 		LOOK_UPS.forEach(lookUp -> settings.setProperty(lookUp, "-1"));
-		return new ClassFileImporter().withImportOption(PrecompileEarlyTestCode::isOfTheExercise).importPaths(folders)
-				.stream().anyMatch(PrecompileEarlyTestCode::runsCodeEarly);
+		Set<String> seen = new HashSet<>();
+		Deque<JavaClass> open = new ArrayDeque<>();
+		new ClassFileImporter().withImportOption(PrecompileEarlyTestCode::isOfTheExercise).importPaths(folders)
+				.forEach(open::add);
+		while (!open.isEmpty()) {
+			JavaClass type = open.remove();
+			if (!seen.add(type.getName())) {
+				continue;
+			}
+			if (isAnnotatedForEarlyCode(type)) {
+				return true;
+			}
+			open.addAll(type.getAllRawInterfaces());
+			type.getAllRawSuperclasses().stream().filter(superclass -> !seen.contains(superclass.getName()))
+					.forEach(superclass -> open.addAll(withItsMembers(superclass)));
+		}
+		return false;
+	}
+
+	/**
+	 * A superclass and the classes inside it, whose tests a subclass inherits.
+	 *
+	 * @param superclass the superclass
+	 * @return the class, and those inside it unless it is one of Java or JUnit
+	 */
+	@Nonnull
+	private static List<JavaClass> withItsMembers(@Nonnull JavaClass superclass) {
+		List<JavaClass> found = new ArrayList<>(List.of(superclass));
+		String name = superclass.getName();
+		if (!name.startsWith("java.") && !name.startsWith(JUNIT)) {
+			new ClassFileImporter().importPackages(superclass.getPackageName()).stream()
+					.filter(type -> type.getName().startsWith(name + "$")).forEach(found::add);
+		}
+		return found;
 	}
 
 	/**
@@ -103,18 +137,6 @@ final class PrecompileEarlyTestCode {
 	 */
 	private static boolean isOfTheExercise(@Nonnull Location file) {
 		return !file.contains("/" + COPIED_CLASSES);
-	}
-
-	/**
-	 * Whether JUnit runs code of the tests early because of a class, one it extends
-	 * or an interface of it.
-	 *
-	 * @param type the class
-	 * @return true when an annotation there says so
-	 */
-	private static boolean runsCodeEarly(@Nonnull JavaClass type) {
-		return Stream.of(Set.of(type), type.getAllRawSuperclasses(), type.getAllRawInterfaces())
-				.flatMap(Collection::stream).anyMatch(PrecompileEarlyTestCode::isAnnotatedForEarlyCode);
 	}
 
 	/**

@@ -84,7 +84,8 @@ public final class PrecompileGuard implements LauncherSessionListener {
 	/** The settings that name a class JUnit runs before a single test can fail. */
 	private static final List<String> EARLY_CLASSES = List.of("junit.jupiter.displayname.generator.default",
 			"junit.jupiter.testmethod.order.default", "junit.jupiter.testclass.order.default",
-			"junit.jupiter.tempdir.factory.default", "junit.jupiter.execution.parallel.config.custom.class");
+			"junit.jupiter.tempdir.factory.default", "junit.jupiter.tempdir.deletion.strategy.default",
+			"junit.jupiter.execution.parallel.config.custom.class");
 
 	/** JUnit's settings for loading extensions, up to their last word. */
 	private static final String AUTODETECTION = "junit.jupiter.extensions.autodetection.";

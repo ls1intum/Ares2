@@ -580,6 +580,7 @@ class PrecompileTestGateTest {
 	 */
 	@ParameterizedTest
 	@ValueSource(strings = { "junit.jupiter.displayname.generator.default=de.tum.cit.aet.gate.Named",
+			"junit.jupiter.tempdir.deletion.strategy.default=de.tum.cit.aet.gate.Named",
 			"junit.jupiter.execution.parallel.enabled=true junit.jupiter.execution.parallel.config.strategy=custom "
 					+ "junit.jupiter.execution.parallel.config.custom.class=de.tum.cit.aet.gate.Named" })
 	void aClassNamedInTheSettingsLetsRefusedCodeStopTheRun(String settings) throws Exception {
@@ -612,6 +613,7 @@ class PrecompileTestGateTest {
 	 */
 	@ParameterizedTest
 	@CsvSource(delimiter = '|', value = { "OwnTest | public class OwnTest extends LibraryTest { }",
+			"OwnTest | public class OwnTest extends LibraryBase { }",
 			"OwnTest | @Composed public class OwnTest { @org.junit.jupiter.api.Test void plain() { } }",
 			"LibraryTest | ''" })
 	void aLibraryLetsRefusedCodeStopTheRun(String tests, String test) throws Exception {
@@ -624,6 +626,14 @@ class PrecompileTestGateTest {
 				public class LibraryTest {
 				    @RegisterExtension static final Extension FIELD = new Early();
 				    @Test void plain() { }
+				}
+				""");
+		PrecompileGuardTest.write(sources, EXERCISE + ".LibraryBase", """
+				package de.tum.cit.aet.gate;
+				import org.junit.jupiter.api.*;
+				import org.junit.jupiter.api.extension.*;
+				public class LibraryBase {
+				    @Nested @ExtendWith(Early.class) public class Inner { @Test void plain() { } }
 				}
 				""");
 		PrecompileGuardTest.write(sources, EXERCISE + ".Early", """
