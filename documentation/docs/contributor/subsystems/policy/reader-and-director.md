@@ -19,7 +19,7 @@ of school this is, nothing starts at all.
 
 > **Audience:** IT-Education experts with no security background.
 > **Scope:** All classes inside `SecurityPolicyReaderAndDirector.java`, the `reader` and `director` packages.
-> **Ares Version:** 2.2.2
+> **Ares Version:** 2.3.0
 
 **Related documentation:**
 - [Security Policy Manual](security-policy-manual.md), how to write a security policy YAML file
@@ -85,7 +85,7 @@ The architecture follows multiple well-known software design patterns. The table
 The educator provides a YAML file such as `SecurityConfiguration.yaml`. Its structure maps **1-to-1** to the Java data model. Example:
 
 ```yaml
-thisPolicyFileCompliesToThePolicyVersion: 1
+thisPolicyFileCompliesToThePolicyVersion: 2
 regardingTheSupervisedCode:
   theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_GRADLE_ARCHUNIT_AND_INSTRUMENTATION
   theSupervisedCodeUsesTheFollowingPackage: org.example
@@ -300,7 +300,7 @@ The following diagram shows the end-to-end flow from a YAML policy file to enfor
 **1. Instructor writes `SecurityConfiguration.yaml`:**
 
 ```yaml
-thisPolicyFileCompliesToThePolicyVersion: 1
+thisPolicyFileCompliesToThePolicyVersion: 2
 regardingTheSupervisedCode:
   theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_GRADLE_ARCHUNIT_AND_INSTRUMENTATION
   theSupervisedCodeUsesTheFollowingPackage: com.student

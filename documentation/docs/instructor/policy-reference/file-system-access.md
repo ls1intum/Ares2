@@ -22,7 +22,7 @@ The section documented on this page is marked in red. Every page in this section
 same example file, so reading them in order walks it from top to bottom.
 
 ```yaml title="security-policy.yaml"
-thisPolicyFileCompliesToThePolicyVersion: 1
+thisPolicyFileCompliesToThePolicyVersion: 2
 regardingTheSupervisedCode:
   theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_WALA_AND_ASPECTJ
   theSupervisedCodeUsesTheFollowingPackage: "org.example"
@@ -46,9 +46,6 @@ regardingTheSupervisedCode:
     regardingNetworkConnections:
       - onTheHost: "www.example.com"
         onThePort: 80
-        openConnections: true
-        sendData: true
-        receiveData: true
 
     regardingCommandExecutions:
       - executeTheCommand: "ls"

@@ -20,7 +20,7 @@ own work grading instructions and escape every check.
 
 > **Audience:** IT-Education experts with no security background.
 > **Scope:** All classes inside `de.tum.cit.ase.ares.api.securitytest` — the abstract factory/builder, the Java-specific factory, and the `creator`, `essentialModel`, `executer`, `writer`, `projectScanner`, and `specific` sub-packages.
-> **Ares Version:** 2.2.2
+> **Ares Version:** 2.3.0
 
 **Related documentation:**
 - [Security Policy Manual](../policy/security-policy-manual.md) — how to write a security policy YAML file
@@ -648,7 +648,7 @@ The following diagram shows the end-to-end flow from a `SecurityPolicy` object t
 **1. Instructor writes `SecurityConfiguration.yaml`:**
 
 ```yaml
-thisPolicyFileCompliesToThePolicyVersion: 1
+thisPolicyFileCompliesToThePolicyVersion: 2
 regardingTheSupervisedCode:
   theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_GRADLE_WALA_AND_INSTRUMENTATION
   theSupervisedCodeUsesTheFollowingPackage: com.student

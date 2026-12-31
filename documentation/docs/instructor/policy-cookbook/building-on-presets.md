@@ -27,7 +27,7 @@ Writing those entries again in every `security-policy.yaml` is tedious and easy 
 ## The policy fragment
 
 ```yaml title="security-policy.yaml"
-thisPolicyFileCompliesToThePolicyVersion: 1
+thisPolicyFileCompliesToThePolicyVersion: 2
 basedOnTheFollowingPresets: [MOCKITO, JUNIT]
 regardingTheSupervisedCode:
   theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ

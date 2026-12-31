@@ -874,7 +874,7 @@ java.lang.ProcessBuilder.startPipeline
     <dependency>
         <groupId>de.tum.cit.ase</groupId>
         <artifactId>ares</artifactId>
-        <version>2.2.2</version>
+        <version>2.3.0</version>
     </dependency>
 </dependencies>
 ```

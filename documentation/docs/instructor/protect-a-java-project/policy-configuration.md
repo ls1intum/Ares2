@@ -35,7 +35,7 @@ The file has two main parts: metadata describing the supervised code, and resour
 rules that define the sandbox policy.
 
 ```yaml
-thisPolicyFileCompliesToThePolicyVersion: 1
+thisPolicyFileCompliesToThePolicyVersion: 2
 regardingTheSupervisedCode:
   theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_WALA_AND_ASPECTJ
   theSupervisedCodeUsesTheFollowingPackage: "de.tum.cit.ase.aresUI"
@@ -57,9 +57,6 @@ regardingTheSupervisedCode:
     regardingNetworkConnections:
       - onTheHost: "www.example.com"
         onThePort: 80
-        openConnections: true
-        sendData: true
-        receiveData: true
 
     regardingCommandExecutions:
       - executeTheCommand: "ls"

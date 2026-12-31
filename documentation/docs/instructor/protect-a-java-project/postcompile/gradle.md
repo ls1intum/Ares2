@@ -85,7 +85,7 @@ repositories {
 
 ```gradle
 ext {
-    aresVersion = '2.2.2'
+    aresVersion = '2.3.0'
     aspectjVersion = '1.9.25.1'
 }
 ```
@@ -96,7 +96,7 @@ ext {
 >
 > ```toml
 > [versions]
-> ares = "2.2.2"
+> ares = "2.3.0"
 > aspectjrt = "1.9.25.1"
 > [libraries]
 > ares = { module = "de.tum.cit.ase:ares", version.ref = "ares" }
@@ -311,7 +311,7 @@ With the following minimal configuration, virtually all actions are denied by de
 providing a strict postcompile sandbox for the sample test:
 
 ```yaml
-thisPolicyFileCompliesToThePolicyVersion: 1
+thisPolicyFileCompliesToThePolicyVersion: 2
 regardingTheSupervisedCode:
   theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_GRADLE_ARCHUNIT_AND_INSTRUMENTATION
   theSupervisedCodeUsesTheFollowingPackage: "org.example"
@@ -547,7 +547,7 @@ plugins {
 }
 
 ext {
-    aresVersion = '2.2.2'
+    aresVersion = '2.3.0'
     aspectjVersion = '1.9.25.1'
 }
 
