@@ -10,8 +10,8 @@ cuts the telephone lines they must not use, and ends the examination when time r
 walls do not depend on the pupil behaving.
 
 This page describes an older plan of the room, which the school no longer follows. When the
-teacher picks up the rule sheet for each question, nobody uses the room at all. And some of the
-notes written for the room still use an old form, which today's room refuses.
+teacher picks up the rule sheet for each question, nobody uses the room at all. The notes written
+for the room use today's form, so the room can read them.
 
 [Who is who](/instructor/who-is-who)
 :::
@@ -51,6 +51,34 @@ all it fails closed with `PHB-EBASE` rather than running unprotected.
 | `JavaPhobosTestCase` | Java implementation, producing the sandbox configuration from the policy |
 | `JavaPhobosTestCaseSupported` | The supported domains: `FILESYSTEM_INTERACTION`, `NETWORK_CONNECTION`, `TIMEOUT` |
 
+## What the configuration holds
+
+`JavaPhobosTestCase` writes `SpecificExercise.cfg` with the sections current Phobos reads.
+
+| Policy | Section |
+| --- | --- |
+| `readAllFiles`, `overwriteAllFiles`, `executeAllFiles`, `deleteAllFiles` | `[read]`, `[write]`, `[execute]`, `[delete]` |
+| `createAllFiles` | `[create]` and `[create-symlink]`, since Ares counts a link as created |
+| `createAllFiles` and `deleteAllFiles` in one entry | `[restructure]` as well, for moving files |
+| a computer to connect to | `[connect]`, one rule for TCP and one for UDP; port 0 becomes `*` |
+| `listenOnThePort` | `[bind]`, one rule for TCP and one for UDP |
+| `exposeOnThePort` and `acceptConnectionsFrom` | `[accept]` |
+| the shortest `timeout` | `[limits]`, in seconds |
+
+- **Network rights of policy version 1:** Phobos knows no separate right to send or to receive. Any
+  one of the three rights opens the connection there, and Ares keeps the finer rule inside the JVM.
+- **Names of computers:** Phobos needs its option `--resolver` to look them up.
+- **Nested paths:** the kernel adds the rights along a path, and Phobos refuses an entry that grants
+  less than one above it. Ares leaves out what a folder above already grants.
+- **Paths Phobos cannot read:** Ares refuses to write a path with `#`, `?` or `[`, or with a blank at
+  one of its ends.
+
+The generator does not know the folder in which the tests run later, and Phobos accepts complete paths only. So
+`PhobosCopyTool.sh`, which runs in the exercise's folder, puts that folder before each relative path.
+It stops with a message when such a path leads out of the project through a link, or when Phobos
+cannot read the folder's name. It leaves out what the base configuration of Phobos grants on the
+same folder or above, and names each entry it leaves out.
+
 ## Known gaps
 
 **Nothing here bounds a Postcompile test today.** Ares creates the Phobos cases, but
@@ -60,8 +88,12 @@ the test extensions, which call `executeTestCases` alone. This holds for all thr
 only the timeout, and is a pending migration rather than a defect. See
 [Resource limits](/contributor/policy/resource-limits) for the same gap from the policy side.
 
-Ares still writes `[readonly]` and `[network]` sections, which current Phobos rejects;
-migrating the generated configuration format is separate work.
+Two kinds of policy still end a run of Phobos with `PHB-EPOLICY`:
+
+- An entry for every file (`*`) becomes the root folder `/`. Phobos refuses to grant writing there.
+  It refuses reading and executing everything together as well, because its own base configuration
+  grants less on folders below.
+- An entry to read or execute names a path that does not exist when Phobos starts.
 
 ## Further reading
 

@@ -34,7 +34,8 @@ overwrite: the advice reserves "create" for APIs that specifically create a new 
 ## What it generates
 
 Architecture test cases, aspect-oriented programming (AOP) test cases and Phobos test cases. The Phobos path turns the
-permissions into the `readonly` and `write` sections of `SpecificExercise.cfg`.
+permissions into the [sections](/contributor/subsystems/phobos#what-the-configuration-holds) of
+`SpecificExercise.cfg` for reading, writing, executing, creating, deleting and moving.
 
 ## Static enforcement
 
@@ -52,7 +53,7 @@ control needs at least one permitted file to exercise the runtime layer.
 - `policy/policySubComponents/FilePermission.java`
 - `aop/java/instrumentation/advice/JavaInstrumentationAdviceFileSystemToolbox.java`
 - `architecture/java/archunit/JavaArchunitTestCaseCollection.java`
-- `phobos/JavaPhobosTestCase.writePhobosSecurityTestCaseFile`, the `readonly` and `write` sections
+- `phobos/JavaPhobosTestCase.writePhobosConfiguration`, the Phobos sections
 
 ## Known gaps
 

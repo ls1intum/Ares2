@@ -9,11 +9,16 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import de.tum.cit.ase.ares.api.util.FileTools;
 
@@ -58,6 +63,230 @@ class PhobosShellContractTest {
 		// stdin.
 		ProcessResult syntax = runBashSyntaxCheck(contents);
 		assertEquals(0, syntax.exitCode(), syntax.output());
+	}
+
+	/**
+	 * A relative path starts at the project's folder, since Phobos accepts complete
+	 * paths only. Everything else is copied as it is.
+	 *
+	 * @param folder a folder of the test's own
+	 */
+	@Test
+	void copyToolCompletesRelativePaths(@TempDir Path folder) throws Exception {
+		Path project = project(folder, "my project");
+		Files.createDirectories(project.resolve("data"));
+
+		ProcessResult result = copy(project, """
+				[read]
+				data
+				./data/new/file.txt
+				.
+				/etc/hosts
+
+				[connect]
+				allow localhost:*
+
+				[limits]
+				timeout=1.234
+				""");
+
+		String real = shellPath(project);
+		assertEquals(0, result.exitCode(), result.output());
+		assertEquals("""
+				[read]
+				%1$s/data
+				%1$s/data/new/file.txt
+				%1$s
+				/etc/hosts
+
+				[connect]
+				allow localhost:*
+
+				[limits]
+				timeout=1.234
+				""".formatted(real), Files.readString(folder.resolve("core/SpecificExercise.cfg")));
+	}
+
+	/**
+	 * Phobos refuses an entry that repeats a part of what its base configuration
+	 * grants on a folder above. Such an entry is left out, and named. A right the
+	 * base does not grant there stays.
+	 *
+	 * @param folder a folder of the test's own
+	 */
+	@Test
+	void copyToolLeavesOutWhatTheBaseAlreadyGrants(@TempDir Path folder) throws Exception {
+		Path project = project(folder, "project");
+		String real = shellPath(project);
+		Files.writeString(folder.resolve("core/BaseLanguage.cfg"), """
+				# A comment about [execute]
+				[read]
+				  %1$s   # the exercise
+
+				[restructure]
+				%1$s/build
+				""".formatted(real));
+
+		ProcessResult result = copy(project, """
+				[read]
+				data
+				/etc/hosts
+
+				[execute]
+				data
+
+				[create]
+				build/new
+				buildings
+				""");
+
+		assertEquals(0, result.exitCode(), result.output());
+		assertEquals("""
+				[read]
+				/etc/hosts
+
+				[execute]
+				%1$s/data
+
+				[create]
+				%1$s/buildings
+				""".formatted(real), Files.readString(folder.resolve("core/SpecificExercise.cfg")));
+		assertTrue(result.output().contains(real + "/data"), result.output());
+	}
+
+	/**
+	 * A relative path that leaves the project is refused, and nothing is handed to
+	 * Phobos then.
+	 *
+	 * @param path   the path in the configuration
+	 * @param folder a folder of the test's own
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "../other", "data/../../other", "link", "link/new", "dangling" })
+	void copyToolRefusesARelativePathOutsideTheProject(String path, @TempDir Path folder) throws Exception {
+		Path project = project(folder, "project");
+		Files.createDirectories(folder.resolve("other"));
+		if (!path.contains("..")) {
+			createLinkOrSkip(project.resolve("link"), folder.resolve("other"));
+			createLinkOrSkip(project.resolve("dangling"), folder.resolve("missing"));
+		}
+
+		assertRefused(copy(project, "[write]\n" + path + "\n"), folder, path);
+	}
+
+	/**
+	 * A link that stays inside the project is accepted.
+	 *
+	 * @param folder a folder of the test's own
+	 */
+	@Test
+	void copyToolAcceptsALinkInsideTheProject(@TempDir Path folder) throws Exception {
+		Path project = project(folder, "project");
+		createLinkOrSkip(project.resolve("link"), Files.createDirectories(project.resolve("data")));
+
+		ProcessResult result = copy(project, "[write]\nlink/new\n");
+
+		assertEquals(0, result.exitCode(), result.output());
+		assertEquals("[write]\n" + shellPath(project) + "/link/new\n",
+				Files.readString(folder.resolve("core/SpecificExercise.cfg")));
+	}
+
+	/**
+	 * A project folder whose name Phobos would read as another path is refused,
+	 * unless no path starts there.
+	 *
+	 * @param name   the folder's name
+	 * @param folder a folder of the test's own
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "a#b", "a[b" })
+	void copyToolRefusesAProjectFolderPhobosReadsDifferently(String name, @TempDir Path folder) throws Exception {
+		Path project = project(folder, name);
+
+		assertRefused(copy(project, "[read]\ndata\n"), folder, "data");
+		assertEquals(0, copy(project, "[read]\n/etc/hosts\n").exitCode());
+	}
+
+	/**
+	 * Requires the copy tool to have failed, named the path and copied nothing.
+	 *
+	 * @param result what it printed
+	 * @param folder the test's folder
+	 * @param path   the path
+	 */
+	private static void assertRefused(ProcessResult result, Path folder, String path) {
+		assertEquals(1, result.exitCode(), result.output());
+		assertTrue(result.output().contains(path), result.output());
+		assertFalse(Files.exists(folder.resolve("core/SpecificExercise.cfg")));
+	}
+
+	/**
+	 * Creates a project folder and the folder Phobos reads from.
+	 *
+	 * @param folder the test's folder
+	 * @param name   the project folder's name
+	 * @return the project folder
+	 * @throws IOException if one cannot be created
+	 */
+	private static Path project(Path folder, String name) throws IOException {
+		Files.createDirectories(folder.resolve("core"));
+		return Files.createDirectories(folder.resolve(name));
+	}
+
+	/**
+	 * Creates a link, or skips the test where the system permits none, such as
+	 * Windows without the right for it.
+	 *
+	 * @param link   the link
+	 * @param target what it leads to
+	 */
+	private static void createLinkOrSkip(Path link, Path target) {
+		try {
+			Files.createSymbolicLink(link, target);
+		} catch (IOException | UnsupportedOperationException unavailable) {
+			Assumptions.abort("no symbolic links here: " + unavailable);
+		}
+	}
+
+	/**
+	 * Runs the copy tool in a project, with the folder of Phobos replaced by one
+	 * beside the project.
+	 *
+	 * @param project       the project folder
+	 * @param configuration the text of the generated configuration
+	 * @return what the tool printed and its exit status
+	 */
+	private static ProcessResult copy(Path project, String configuration) throws IOException, InterruptedException {
+		Files.writeString(project.resolve("SpecificExercise.cfg"), configuration);
+		String tool = Files.readString(TEMPLATES.resolve("PhobosCopyTool.sh")).replace("/var/tmp/opt/core", "../core");
+		Files.writeString(project.resolve("PhobosCopyTool.sh"), tool);
+		return run(project, "PhobosCopyTool.sh");
+	}
+
+	/**
+	 * The path of a folder as bash names it.
+	 *
+	 * @param folder the folder
+	 * @return its real path, in the form of the bash in use
+	 */
+	private static String shellPath(Path folder) throws IOException, InterruptedException {
+		return run(folder, "-c", "pwd -P").output().strip();
+	}
+
+	/**
+	 * Runs bash in a folder.
+	 *
+	 * @param folder    the folder
+	 * @param arguments what bash is given
+	 * @return what it printed and its exit status
+	 */
+	private static ProcessResult run(Path folder, String... arguments) throws IOException, InterruptedException {
+		List<String> command = new ArrayList<>(List.of(bash().toString()));
+		command.addAll(List.of(arguments));
+		Process process = new ProcessBuilder(command).directory(folder.toFile()).redirectErrorStream(true).start();
+		process.getOutputStream().close();
+		String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+		return new ProcessResult(process.waitFor(), output);
 	}
 
 	/**
