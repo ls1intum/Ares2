@@ -14,7 +14,7 @@ import de.tum.cit.ase.ares.api.securitytest.ReservedBuildOutput;
  * Ares or its tools own, or that holds a file a test framework reads by itself,
  * such as a service file or a JUnit, ArchUnit, Logback, Mockito or JaCoCo
  * setting. It rejects exactly what the shipped snippet rejects, from the lists
- * shipped in the Ares JAR, ignoring letter case. No setting turns it off.
+ * shipped in the Ares JAR, ignoring letter case. It runs whenever Ares is on.
  */
 @Mojo(name = "verify-reserved-packages", defaultPhase = LifecyclePhase.PROCESS_TEST_CLASSES, threadSafe = true)
 public class VerifyReservedPackagesMojo extends AbstractAresMojo {
