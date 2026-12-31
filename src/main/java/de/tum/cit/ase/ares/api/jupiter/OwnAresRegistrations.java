@@ -2,6 +2,7 @@ package de.tum.cit.ase.ares.api.jupiter;
 
 import java.lang.annotation.Annotation;
 import java.lang.reflect.AnnotatedElement;
+import java.lang.reflect.Executable;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -13,6 +14,10 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.extension.Extension;
 import org.junit.jupiter.api.extension.ExtensionContext;
@@ -92,16 +97,76 @@ final class OwnAresRegistrations {
 
 	/**
 	 * Whether a test asked for Ares's console part itself, by an Ares annotation or
-	 * by naming the extension, rather than only carrying the mark.
+	 * by naming the extension on the test, its class, or a field or parameter
+	 * there.
 	 *
 	 * @param context the context of the test
 	 * @return whether it did
 	 */
 	static boolean askForTheConsole(ExtensionContext context) {
 		return Stream
-				.concat(context.getTestMethod().stream(),
-						context.getTestClass().stream().flatMap(OwnAresRegistrations::withEnclosing))
+				.concat(context.getTestMethod().stream()
+						.flatMap(test -> Stream.concat(Stream.of(test), Stream.of(test.getParameters()))),
+						context.getTestClass().stream().flatMap(OwnAresRegistrations::withEnclosing)
+								.flatMap(OwnAresRegistrations::whereAClassRegisters))
 				.anyMatch(element -> namesTheConsole(element, new HashSet<>()));
+	}
+
+	/**
+	 * Every place where JUnit reads an {@link ExtendWith} for all tests of a class:
+	 * the class, its fields, and the parameters of its constructors and of the
+	 * methods that run around its tests.
+	 *
+	 * @param type the class
+	 * @return the places
+	 */
+	private static Stream<AnnotatedElement> whereAClassRegisters(Class<?> type) {
+		Stream<Field> fields = ReflectionSupport.findFields(type, field -> true, HierarchyTraversalMode.TOP_DOWN)
+				.stream();
+		Stream<Executable> executables = Stream.concat(Stream.of(type.getDeclaredConstructors()), ReflectionSupport
+				.findMethods(type, OwnAresRegistrations::runsAroundTests, HierarchyTraversalMode.TOP_DOWN).stream());
+		return Stream.of(Stream.of(type), fields, executables.flatMap(run -> Stream.of(run.getParameters())))
+				.flatMap(places -> places);
+	}
+
+	/**
+	 * Whether JUnit runs a method before or after tests.
+	 *
+	 * @param method the method
+	 * @return whether it is such a method
+	 */
+	private static boolean runsAroundTests(Method method) {
+		return Stream.of(BeforeAll.class, BeforeEach.class, AfterEach.class, AfterAll.class)
+				.anyMatch(phase -> AnnotationSupport.isAnnotated(method, phase));
+	}
+
+	/**
+	 * Whether a {@link RegisterExtension} field of the test, or of the objects
+	 * around it, holds exactly this extension object.
+	 *
+	 * @param extension the extension object
+	 * @param context   the context of the test
+	 * @return whether a field registered it
+	 */
+	static boolean holdInAField(Extension extension, ExtensionContext context) {
+		return Stream
+				.concat(context.getTestClass().stream().flatMap(type -> registeredBy(type, null)),
+						context.getTestInstances().map(TestInstances::getAllInstances).orElse(List.of()).stream()
+								.flatMap(instance -> registeredBy(instance.getClass(), instance)))
+				.anyMatch(value -> value == extension);
+	}
+
+	/**
+	 * The values of the {@link RegisterExtension} fields of a class.
+	 *
+	 * @param type     the class
+	 * @param instance the object whose fields to read, or null for the static ones
+	 * @return the values that could be read
+	 */
+	private static Stream<Object> registeredBy(Class<?> type, Object instance) {
+		return AnnotationSupport.findAnnotatedFields(type, RegisterExtension.class).stream()
+				.filter(field -> Modifier.isStatic(field.getModifiers()) == (instance == null))
+				.flatMap(field -> ReflectionSupport.tryToReadFieldValue(field, instance).toOptional().stream());
 	}
 
 	/**

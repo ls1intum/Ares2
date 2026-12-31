@@ -358,10 +358,14 @@ public final class JupiterTestGuard implements UnifiedInvocationInterceptor, Bef
 	/**
 	 * Reports a failure while JUnit reads the tests of a factory as it reports one
 	 * of the factory itself, since JUnit reads them after the factory returned.
+	 * With Ares switched off it changes nothing.
 	 */
 	@Override
 	public <T> T interceptTestFactoryMethod(Invocation<T> invocation,
 			ReflectiveInvocationContext<Method> invocationContext, ExtensionContext extensionContext) throws Throwable {
+		if (switchedOff(extensionContext)) {
+			return invocation.proceed();
+		}
 		T tests = interceptGenericInvocation(invocation, extensionContext, Optional.of(invocationContext));
 		JupiterContext jupiterContext = JupiterContext.of(extensionContext);
 		return TimedFactoryTests.of(tests, new TimedFactoryTests.Timer() {

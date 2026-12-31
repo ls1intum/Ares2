@@ -332,6 +332,152 @@ class AresInjectedMarkTest {
 		}
 	}
 
+	/** A marked class whose static field holds the console checker. */
+	@Policy(activated = false)
+	static class StaticConsoleFixture implements AresInjectedTest {
+		/** The console checker. */
+		@RegisterExtension
+		static Extension io = new JupiterIOExtension();
+
+		/**
+		 * A test that needs the checker.
+		 *
+		 * @param tester the console tester
+		 */
+		@Test
+		void test(IOTester tester) {
+			assertNotNull(tester);
+		}
+	}
+
+	/** A marked class whose instance field holds the console checker. */
+	@Policy(activated = false)
+	static class InstanceConsoleFixture implements AresInjectedTest {
+		/** The console checker. */
+		@RegisterExtension
+		JupiterIOExtension io = new JupiterIOExtension();
+
+		/**
+		 * A test that needs the checker.
+		 *
+		 * @param tester the console tester
+		 */
+		@Test
+		void test(IOTester tester) {
+			assertNotNull(tester);
+		}
+	}
+
+	/** A class without the mark whose field holds the console checker. */
+	@Policy(activated = false)
+	static class UnmarkedConsoleFixture {
+		/** The console checker. */
+		@RegisterExtension
+		JupiterIOExtension io = new JupiterIOExtension();
+
+		/**
+		 * A test that needs the checker.
+		 *
+		 * @param tester the console tester
+		 */
+		@Test
+		void test(IOTester tester) {
+			assertNotNull(tester);
+		}
+	}
+
+	/** A marked class with a field that names the console checker. */
+	@Policy(activated = false)
+	static class NamedOnAFieldFixture implements AresInjectedTest {
+		/** Names the checker. */
+		@ExtendWith(JupiterIOExtension.class)
+		Object io;
+
+		/**
+		 * A test that needs the checker.
+		 *
+		 * @param tester the console tester
+		 */
+		@Test
+		void test(IOTester tester) {
+			assertNotNull(tester);
+		}
+	}
+
+	/** A marked class whose test names the checker on its parameter. */
+	@Policy(activated = false)
+	static class NamedOnTheTestParameterFixture implements AresInjectedTest {
+
+		/**
+		 * A test that needs the checker.
+		 *
+		 * @param tester the console tester
+		 */
+		@Test
+		void test(@ExtendWith(JupiterIOExtension.class) IOTester tester) {
+			assertNotNull(tester);
+		}
+	}
+
+	/** A marked class whose set-up names the checker on its parameter. */
+	@Policy(activated = false)
+	static class NamedOnASetUpParameterFixture implements AresInjectedTest {
+		/**
+		 * Needs the checker before the test.
+		 *
+		 * @param tester the console tester
+		 */
+		@BeforeEach
+		void setUp(@ExtendWith(JupiterIOExtension.class) IOTester tester) {
+			assertNotNull(tester);
+		}
+
+		/** A plain test. */
+		@Test
+		void test() {
+		}
+	}
+
+	/** A marked class around one that names the checker nowhere itself. */
+	static class NamedAroundFixture {
+		/** Names the checker for the class inside too. */
+		@ExtendWith(JupiterIOExtension.class)
+		static Object io;
+
+		/** The class inside. */
+		@Nested
+		@Policy(activated = false)
+		class Inner implements AresInjectedTest {
+			/**
+			 * A test that needs the checker.
+			 *
+			 * @param tester the console tester
+			 */
+			@Test
+			void test(IOTester tester) {
+				assertNotNull(tester);
+			}
+		}
+	}
+
+	/** A marked class whose hidden test factory fails while JUnit reads it. */
+	@Policy(activated = false)
+	static class FailingFactoryFixture implements AresInjectedTest {
+		/**
+		 * Gives a test, then fails.
+		 *
+		 * @return the tests
+		 */
+		@Hidden
+		@Deadline("2200-01-01 16:00")
+		@TestFactory
+		Stream<DynamicTest> tests() {
+			return Stream.of(1).map(number -> {
+				throw new IllegalStateException("factory failed");
+			});
+		}
+	}
+
 	/** Forgets what an earlier test noted. */
 	@BeforeEach
 	void clear() {
@@ -431,6 +577,39 @@ class AresInjectedMarkTest {
 	void switchedOffKeepsTheConsoleOfATestThatAsksForIt(Class<?> fixture) {
 		assertPassed(runSwitchedOff(fixture));
 		assertEquals(1, NoisyIOManager.BUILT.get());
+	}
+
+	/**
+	 * With Ares off, a test gets its checker wherever it or its class registers it,
+	 * and only once, with and without the mark.
+	 *
+	 * @param fixture the fixture
+	 */
+	@ParameterizedTest
+	@ValueSource(classes = { StaticConsoleFixture.class, InstanceConsoleFixture.class, UnmarkedConsoleFixture.class,
+			NamedOnAFieldFixture.class, NamedOnTheTestParameterFixture.class, NamedOnASetUpParameterFixture.class,
+			NamedAroundFixture.class })
+	void switchedOffKeepsACheckerRegisteredAnywhere(Class<?> fixture) {
+		assertPassed(runSwitchedOff(fixture));
+	}
+
+	/**
+	 * With Ares on, a checker named on a field or parameter reaches the test.
+	 *
+	 * @param fixture the fixture
+	 */
+	@ParameterizedTest
+	@ValueSource(classes = { NamedOnAFieldFixture.class, NamedOnTheTestParameterFixture.class,
+			NamedOnASetUpParameterFixture.class, NamedAroundFixture.class })
+	void aCheckerNamedOnAFieldOrParameterIsGiven(Class<?> fixture) {
+		assertPassed(run(fixture));
+	}
+
+	/** With Ares off, a hidden test factory reports its own failure unchanged. */
+	@Test
+	void switchedOffLeavesTheFailureOfAFactoryAlone() {
+		List<String> failures = failures(runSwitchedOff(FailingFactoryFixture.class));
+		assertTrue(failures.contains("factory failed"), failures.toString());
 	}
 
 	/** No kind of test runs its body when its policy cannot be read. */

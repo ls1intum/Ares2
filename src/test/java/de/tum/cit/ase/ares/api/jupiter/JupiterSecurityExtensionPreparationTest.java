@@ -169,6 +169,32 @@ class JupiterSecurityExtensionPreparationTest {
 		}
 	}
 
+	/** One test with its own policy, next to annotated methods JUnit never runs. */
+	static class OwnPolicyWithIneligibleMethods {
+		/** Never runs, since it is private. */
+		@Test
+		private void hiddenAway() {
+		}
+
+		/** Never runs, since it is static. */
+		@Test
+		static void shared() {
+		}
+
+		/** The only test JUnit runs. */
+		@Test
+		@Policy(activated = false)
+		void own() {
+			hiddenAway();
+		}
+	}
+
+	/** Methods JUnit never runs as tests do not call for the built-in policy. */
+	@Test
+	void onlyMethodsJUnitRunsNeedTheBuiltInPolicy() {
+		assertFalse(JupiterSecurityExtension.hasATestWithoutItsOwnPolicy(OwnPolicyWithIneligibleMethods.class));
+	}
+
 	/**
 	 * Only {@code @Nested} classes JUnit runs count when deciding whether a class
 	 * phase needs the built-in policy.

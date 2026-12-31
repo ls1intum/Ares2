@@ -189,8 +189,8 @@ class MarkingIT {
 	}
 
 	/**
-	 * Tests of every shape are watched. Surefire files the results of a class with
-	 * a nested one under the nested class.
+	 * Tests of every shape are watched. Depending on its version, Surefire files
+	 * the results of a class with a nested one under either class.
 	 */
 	@Test
 	void everyShapeOfTestIsWatched() {
@@ -199,7 +199,7 @@ class MarkingIT {
 		MavenFixture.Run run = fixture.run("test");
 		assertTrue(run.output().contains("Tests run: 6, Failures: 0, Errors: 5")
 				|| run.output().contains("Tests run: 6, Failures: 5, Errors: 0"), run.output());
-		String report = fixture.report("org.example.ShapesTest$Inner");
+		String report = fixture.reportsStartingWith("org.example.ShapesTest");
 		for (String test : List.of("inherited", "composed", "nested")) {
 			assertTrue(blocked(report, test), report);
 		}

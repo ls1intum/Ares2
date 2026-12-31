@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * A small Maven exercise for the integration tests, written into a folder and
@@ -270,6 +272,23 @@ final class MavenFixture {
 		} catch (InterruptedException interrupted) {
 			Thread.currentThread().interrupt();
 			throw new IllegalStateException(interrupted);
+		}
+	}
+
+	/**
+	 * Reads the Surefire reports of a test class and its nested classes.
+	 *
+	 * @param testClass the test class
+	 * @return the text of all of them
+	 */
+	String reportsStartingWith(String testClass) {
+		try (Stream<Path> reports = Files.list(folder.resolve("target/surefire-reports"))) {
+			return reports.map(report -> report.getFileName().toString())
+					.filter(name -> name.startsWith("TEST-" + testClass) && name.endsWith(".xml")).sorted()
+					.map(name -> report(name.substring("TEST-".length(), name.length() - ".xml".length())))
+					.collect(Collectors.joining());
+		} catch (IOException exception) {
+			throw new UncheckedIOException(exception);
 		}
 	}
 

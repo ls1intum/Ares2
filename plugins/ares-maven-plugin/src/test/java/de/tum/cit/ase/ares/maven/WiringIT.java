@@ -74,23 +74,38 @@ class WiringIT {
 	}
 
 	/**
-	 * A Java level set only on the compiler plugin also applies to the woven code,
-	 * so Java 21 syntax in the student code and the tests compiles and the read is
-	 * still blocked.
+	 * Lets the compiler plugin alone set the release, against a lower one in the
+	 * properties.
+	 *
+	 * @param release the release
+	 * @return the exercise
 	 */
-	@Test
-	void weavesWithTheReleaseOfTheCompilerPlugin() {
-		String java21 = "package org.example;\n\nclass %s {\n    static int size(Object value) {\n"
-				+ "        return switch (value) {\n            case String text -> text.length();\n"
-				+ "            default -> 0;\n        };\n    }\n}\n";
-		MavenFixture fixture = new MavenFixture(folder).plugin("""
+	private MavenFixture releaseOfTheCompilerPlugin(int release) {
+		return new MavenFixture(folder).property("maven.compiler.release", "11").plugin("""
 				            <plugin>
 				                <artifactId>maven-compiler-plugin</artifactId>
 				                <version>3.13.0</version>
-				                <configuration><release>21</release></configuration>
+				                <configuration><release>%d</release></configuration>
 				            </plugin>
-				""").write("src/main/java/org/example/Modern.java", java21.formatted("Modern"))
-				.write("src/test/java/org/example/ModernHelper.java", java21.formatted("ModernHelper"));
+				""".formatted(release));
+	}
+
+	/**
+	 * A Java level set only on the compiler plugin also applies to the woven code,
+	 * so newer syntax in the student code and the tests compiles and the read is
+	 * still blocked. A JDK older than 21 tries it with Java 17.
+	 */
+	@Test
+	void weavesWithTheReleaseOfTheCompilerPlugin() {
+		boolean java21 = Runtime.version().feature() >= 21;
+		String code = java21
+				? "package org.example;\n\nclass %s {\n    static int size(Object value) {\n"
+						+ "        return switch (value) {\n            case String text -> text.length();\n"
+						+ "            default -> 0;\n        };\n    }\n}\n"
+				: "package org.example;\n\nrecord %s(String text) {\n}\n";
+		MavenFixture fixture = releaseOfTheCompilerPlugin(java21 ? 21 : 17)
+				.write("src/main/java/org/example/Modern.java", code.formatted("Modern"))
+				.write("src/test/java/org/example/ModernHelper.java", code.formatted("ModernHelper"));
 		MavenFixture.Run run = fixture.run("test");
 		assertTrue(run.output().contains("(ares-weave-main-classes)"), run.output());
 		assertTrue(blocked(fixture.report(MavenFixture.TEST_CLASS), "readsForbidden"), run.output());
