@@ -194,13 +194,21 @@ class TrustedTestClassResolverTest {
 		}
 	}
 
-	/** A copy of a test class in a JAR refuses the run too. */
-	@Test
-	void aCopyInAJarIsRefused() throws IOException {
-		Path original = classFile("test-classes", "org/example/SortingTest.class");
+	/**
+	 * A copy in a JAR refuses the run too, also one of only a class declared inside
+	 * a test class.
+	 *
+	 * @param copy the copied class file
+	 * @throws IOException if the fixture cannot be written
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "org/example/SortingTest.class", "org/example/SortingTest$Helper.class" })
+	void aCopyInAJarIsRefused(String copy) throws IOException {
+		classFile("test-classes", "org/example/SortingTest.class");
+		Path original = classFile("test-classes", copy);
 		Path jar = buildFolder.resolve("library.jar");
 		try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
-			out.putNextEntry(new JarEntry("org/example/SortingTest.class"));
+			out.putNextEntry(new JarEntry(copy));
 			out.write(Files.readAllBytes(original));
 			out.closeEntry();
 		}

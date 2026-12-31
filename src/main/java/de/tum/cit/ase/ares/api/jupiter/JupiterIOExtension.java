@@ -63,21 +63,23 @@ public class JupiterIOExtension
 	 * @param extensionContext the context of the test
 	 * @return whether this resolver leaves the parameter alone
 	 */
-	private static boolean leavesAlone(ParameterContext parameterContext, ExtensionContext extensionContext) {
+	private boolean leavesAlone(ParameterContext parameterContext, ExtensionContext extensionContext) {
 		return onlyMarked(extensionContext) && (AresAutoInjectionSettings.of(extensionContext).switchedOff()
 				|| Object.class == parameterContext.getParameter().getType() || extensionContext.getTestMethod()
 						.filter(parameterContext.getDeclaringExecutable()::equals).isEmpty());
 	}
 
 	/**
-	 * Whether a build plugin is active and the test did not ask for the console
-	 * checker itself.
+	 * Whether a build plugin is active and the test did not ask for this console
+	 * checker itself. Of a checker the mark registers and one a field holds, only
+	 * the one in the field was asked for, so the two never compete.
 	 *
 	 * @param context the context of the test
 	 * @return whether it only carries the plugin's mark
 	 */
-	private static boolean onlyMarked(ExtensionContext context) {
-		return AresAutoInjectionSettings.of(context).active() && !OwnAresRegistrations.askForTheConsole(context);
+	private boolean onlyMarked(ExtensionContext context) {
+		return AresAutoInjectionSettings.of(context).active() && !OwnAresRegistrations.askForTheConsole(context)
+				&& !OwnAresRegistrations.holdInAField(this, context);
 	}
 
 	/**

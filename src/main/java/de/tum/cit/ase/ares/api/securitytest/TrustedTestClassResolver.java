@@ -11,8 +11,8 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.TreeSet;
-import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
@@ -82,7 +82,7 @@ public final class TrustedTestClassResolver {
 					trusted.add(directory.toRealPath());
 				}
 			}
-			for (String name : names) {
+			for (String name : withNestedOnesIn(trusted, names)) {
 				refuseCopiesOf(name, loader, trusted);
 			}
 			for (String folder : names.stream().map(TrustedTestClassResolver::packageFolderOf).distinct().toList()) {
@@ -97,8 +97,29 @@ public final class TrustedTestClassResolver {
 	}
 
 	/**
-	 * Refuses a copy of one test class outside the trusted folders, in a folder or
-	 * a JAR.
+	 * The test classes together with the classes the trusted folders hold inside
+	 * them, which are exempted through them.
+	 */
+	private static Set<String> withNestedOnesIn(List<Path> trusted, List<String> names) throws IOException {
+		Set<String> all = new TreeSet<>(names);
+		for (Path root : trusted) {
+			try (Stream<Path> files = Files.walk(root)) {
+				files.map(file -> root.relativize(file).toString()).filter(file -> file.endsWith(CLASS_SUFFIX))
+						.map(TrustedTestClassResolver::binaryNameOf).filter(name -> isExempted(name, names))
+						.forEach(all::add);
+			}
+		}
+		return all;
+	}
+
+	/** Whether a name is a test class or named as if declared inside one. */
+	private static boolean isExempted(String name, List<String> testClasses) {
+		return testClasses.stream().anyMatch(testClass -> name.equals(testClass) || name.startsWith(testClass + "$"));
+	}
+
+	/**
+	 * Refuses a copy of one test class, or of a class inside it, outside the
+	 * trusted folders, in a folder or a JAR.
 	 */
 	private static void refuseCopiesOf(String name, ClassLoader loader, List<Path> trusted)
 			throws IOException, URISyntaxException {
@@ -121,8 +142,6 @@ public final class TrustedTestClassResolver {
 	private static void refuseCopiesIn(String packageFolder, List<String> names, ClassLoader loader, List<Path> trusted)
 			throws IOException, URISyntaxException {
 		String prefix = packageFolder.replace('/', '.');
-		Predicate<String> exempted = name -> names.stream()
-				.anyMatch(testClass -> name.equals(testClass) || name.startsWith(testClass + "$"));
 		for (URL url : Collections.list(loader.getResources(packageFolder))) {
 			if (!"file".equals(url.getProtocol()) || liesIn(trusted, Path.of(url.toURI()))) {
 				continue;
@@ -131,7 +150,7 @@ public final class TrustedTestClassResolver {
 			try (Stream<Path> files = Files.list(folder)) {
 				Optional<String> copy = files.map(file -> folder.relativize(file).toString())
 						.filter(file -> file.endsWith(CLASS_SUFFIX))
-						.filter(file -> exempted.test(prefix + binaryNameOf(file))).sorted().findFirst();
+						.filter(file -> isExempted(prefix + binaryNameOf(file), names)).sorted().findFirst();
 				if (copy.isPresent()) {
 					throw copied(prefix + binaryNameOf(copy.get()), folder.resolve(copy.get()));
 				}

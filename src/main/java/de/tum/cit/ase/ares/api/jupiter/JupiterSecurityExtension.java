@@ -30,6 +30,7 @@ import org.junit.platform.commons.annotation.Testable;
 import org.junit.platform.commons.function.Try;
 import org.junit.platform.commons.support.AnnotationSupport;
 import org.junit.platform.commons.support.HierarchyTraversalMode;
+import org.junit.platform.commons.support.ModifierSupport;
 import org.junit.platform.commons.support.ReflectionSupport;
 
 import de.tum.cit.ase.ares.api.Policy;
@@ -515,7 +516,7 @@ public class JupiterSecurityExtension
 	/**
 	 * Whether a class, or a {@code @Nested} class inside it that JUnit runs, has a
 	 * test that no {@code @Policy} of its own, of its class or of a nested class
-	 * covers.
+	 * covers. A method JUnit never runs as a test does not count.
 	 *
 	 * @param testClass the class
 	 * @return whether such a test exists
@@ -525,9 +526,22 @@ public class JupiterSecurityExtension
 			return false;
 		}
 		return AnnotationSupport.findAnnotatedMethods(testClass, Testable.class, HierarchyTraversalMode.TOP_DOWN)
-				.stream().anyMatch(method -> !AnnotationSupport.isAnnotated(method, Policy.class))
+				.stream().filter(JupiterSecurityExtension::isMethodJUnitRuns)
+				.anyMatch(method -> !AnnotationSupport.isAnnotated(method, Policy.class))
 				|| ReflectionSupport.findNestedClasses(testClass, JupiterTestGuard::isNestedClassJUnitRuns).stream()
 						.anyMatch(JupiterSecurityExtension::hasATestWithoutItsOwnPolicy);
+	}
+
+	/**
+	 * Whether JUnit can run an annotated method as a test, which it does for no
+	 * private, static or abstract one.
+	 *
+	 * @param method the method
+	 * @return whether it can
+	 */
+	private static boolean isMethodJUnitRuns(Method method) {
+		return ModifierSupport.isNotPrivate(method) && ModifierSupport.isNotStatic(method)
+				&& ModifierSupport.isNotAbstract(method);
 	}
 
 	/**

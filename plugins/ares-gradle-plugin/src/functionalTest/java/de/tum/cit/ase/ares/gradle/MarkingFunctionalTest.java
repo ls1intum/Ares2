@@ -16,7 +16,6 @@ import java.util.jar.JarOutputStream;
 
 import javax.tools.ToolProvider;
 
-import org.gradle.testkit.runner.BuildResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -273,15 +272,18 @@ class MarkingFunctionalTest {
 		}
 	}
 
-	/** A test class from a JAR, which has no mark, stops the run and is named. */
+	/**
+	 * A test class from a JAR, which has no mark, stops the run and is named, on
+	 * Gradle 8 only in the test results.
+	 */
 	@Test
 	void aTestClassFromAJarStopsTheRun() {
 		writeLibrary(library, folder.resolve("libs/library.jar"));
-		BuildResult result = new Fixture(folder).line("""
+		Fixture fixture = new Fixture(folder).line("""
 				dependencies { testImplementation files('libs/library.jar') }
 				test { testClassesDirs += zipTree('libs/library.jar') }
-				""").fail("test", "--info");
-		String output = result.getOutput();
+				""");
+		String output = fixture.fail("test", "--info").getOutput() + fixture.allReports("test");
 		assertTrue(output.contains("The test class " + LIBRARY_TEST + " does not carry the mark"), output);
 		assertFalse(output.contains("library test ran"), output);
 	}
