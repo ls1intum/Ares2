@@ -1020,6 +1020,12 @@ class GeneratedFailureReportingTest {
 		/** A failure that wraps a blocked action, with a text of its own. */
 		private static final String WRAPPED_TEST = "com.example.fixtures.WrappedViolationTest";
 
+		/**
+		 * A test using classes again whose initialiser failed: one was blocked, one
+		 * failed for a reason of its own.
+		 */
+		private static final String REUSED_TEST = "com.example.fixtures.ReusedClassTest";
+
 		/** A test whose JUnit 4 assumption fails, beside a failing test. */
 		private static final String ASSUMPTION_TEST = "com.example.fixtures.FailedAssumptionTest";
 
@@ -1506,6 +1512,32 @@ class GeneratedFailureReportingTest {
 		}
 
 		/**
+		 * The JVM quotes a blocked action again when a class whose initialiser it
+		 * stopped is used a second time. At LOW and with privileged-only reporting only
+		 * the LOW text shows, at DEBUG the quoted text without a hint. An initialiser
+		 * that failed for its own reason keeps its report at LOW, even one that only
+		 * names the class of a blocked action.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void aLaterUseOfAClassWithABlockedInitialiserFollowsTheLevel() throws Exception {
+			String lowText = inEnglish(SecurityViolationFeedbackTexts::low);
+			assertThat(messages(low, REUSED_TEST, Locale.ENGLISH)).hasSize(2).contains(lowText)
+					.noneMatch(message -> message.contains(VIOLATION))
+					.anyMatch(message -> message.startsWith("Could not initialize class"));
+			assertThat(messages(lowPrivileged, REUSED_TEST, Locale.ENGLISH)).containsExactlyInAnyOrder(lowText,
+					SHOWN_POLICY_MESSAGE);
+			for (Path project : List.of(full, debugPrivileged)) {
+				assertThat(messages(project, REUSED_TEST, Locale.ENGLISH)).containsExactlyInAnyOrder(lowText,
+						SHOWN_POLICY_MESSAGE);
+			}
+			assertThat(messages(debug, REUSED_TEST, Locale.ENGLISH)).hasSize(2)
+					.anyMatch(message -> message.startsWith("Exception ") && message.contains(VIOLATION)
+							&& message.endsWith("]"));
+		}
+
+		/**
 		 * With privileged-only reporting at LOW, a failure that wraps a blocked action
 		 * keeps the LOW text: privileged-only reporting lowers HIGH and DEBUG to the
 		 * kind of action, but never raises LOW to it.
@@ -1979,6 +2011,42 @@ class GeneratedFailureReportingTest {
 								public void wraps() {
 									throw new AssertionError("secret expected value",
 											new com.example.ares.api.aop.java.aspectj.adviceandpointcut.AresSecurityViolation("%s"));
+								}
+							}
+							"""
+							.formatted(VIOLATION)));
+			files.add(writeClass(sources, REUSED_TEST,
+					"""
+							import org.junit.jupiter.api.Test;
+
+							public class ReusedClassTest {
+								static class Blocked {
+									static int value = fail();
+									static int fail() {
+										throw new com.example.ares.api.aop.java.aspectj.adviceandpointcut.AresSecurityViolation("%s");
+									}
+								}
+
+								static class Broken {
+									static int value = Integer.parseInt("no com.example.ares.api.aop.java.aspectj.adviceandpointcut.AresSecurityViolation: no number");
+								}
+
+								@Test
+								public void usesABlockedClassAgain() {
+									try {
+										Blocked.value++;
+									} catch (ExceptionInInitializerError first) {
+										Blocked.value++;
+									}
+								}
+
+								@Test
+								public void usesABrokenClassAgain() {
+									try {
+										Broken.value++;
+									} catch (ExceptionInInitializerError first) {
+										Broken.value++;
+									}
 								}
 							}
 							"""

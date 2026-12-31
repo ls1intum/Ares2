@@ -36,7 +36,16 @@ class JavaInstrumentationImageDisposerSetUpTest {
 	 * @return the frame
 	 */
 	private static StackWalker.StackFrame frameOf(String className, Class<?> declaringClass) {
-		Map<String, Object> answers = Map.of("getClassName", className, "getDeclaringClass", declaringClass);
+		return frameAnswering(Map.of("getClassName", className, "getDeclaringClass", declaringClass));
+	}
+
+	/**
+	 * Builds a hand-made stack frame; a question without an answer fails the test.
+	 *
+	 * @param answers the answer of each method
+	 * @return the frame
+	 */
+	private static StackWalker.StackFrame frameAnswering(Map<String, Object> answers) {
 		return (StackWalker.StackFrame) Proxy.newProxyInstance(StackWalker.StackFrame.class.getClassLoader(),
 				new Class<?>[] { StackWalker.StackFrame.class }, (proxy, method, arguments) -> {
 					if (!answers.containsKey(method.getName())) {
@@ -44,6 +53,19 @@ class JavaInstrumentationImageDisposerSetUpTest {
 					}
 					return answers.get(method.getName());
 				});
+	}
+
+	/**
+	 * Builds a frame that also answers its method name.
+	 *
+	 * @param className  the frame's class, by its binary name
+	 * @param methodName the frame's method
+	 * @param loadedAs   the class whose loader and module the frame reports
+	 * @return the frame
+	 */
+	static StackWalker.StackFrame frameIn(String className, String methodName, Class<?> loadedAs) {
+		return frameAnswering(
+				Map.of("getClassName", className, "getMethodName", methodName, "getDeclaringClass", loadedAs));
 	}
 
 	/**

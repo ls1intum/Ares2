@@ -46,6 +46,12 @@ public final class PrecompileGuard implements LauncherSessionListener {
 	/** The copied weaving check, present when AspectJ was chosen. */
 	private static final String WEAVING_CHECK = "de.tum.cit.ase.ares.api.aop.java.aspectj.JavaAspectJWeavingCheck";
 
+	/**
+	 * The package of the classes Precompile generates. It is written in two pieces,
+	 * so the copy step does not rewrite it.
+	 */
+	private static final String GENERATED_PACKAGE = "de.tum." + "cit.ase.ares.generated.";
+
 	/** Creates the guard; JUnit calls this when it reads the registration. */
 	public PrecompileGuard() {
 		super();
@@ -64,15 +70,18 @@ public final class PrecompileGuard implements LauncherSessionListener {
 	}
 
 	/**
-	 * Checks that the runtime checks the policy chose are in place, then runs each
-	 * generated architecture check once. With no compiled supervised class there is
-	 * nothing those checks could judge, so they are skipped, as the copied class
-	 * that reads the compiled output intends.
+	 * Checks that every production class lies in the supervised package and that
+	 * the runtime checks the policy chose are in place, then runs each generated
+	 * architecture check once. With no compiled supervised class there is nothing
+	 * those checks could judge, so they are skipped, as the copied class that reads
+	 * the compiled output intends.
 	 *
 	 * @throws SecurityException naming the first check that failed
 	 */
 	public static void verify() {
-		requireRuntimeEnforcement(generatedAopMode());
+		String aopMode = generatedAopMode();
+		JavaArchunitSupervisedClasses.requireEveryClassSupervised(SUPERVISED_PACKAGE, exemptedClasses());
+		requireRuntimeEnforcement(aopMode);
 		Class<?> checks = architectureChecks();
 		if (JavaArchunitSupervisedClasses.pinned(SUPERVISED_PACKAGE).iterator().hasNext()) {
 			runArchitectureChecks(checks);
@@ -88,18 +97,43 @@ public final class PrecompileGuard implements LauncherSessionListener {
 	 */
 	@Nonnull
 	static String generatedAopMode() {
+		if (generatedSetting("aopMode") instanceof String mode) {
+			return mode;
+		}
+		throw refusal("security.precompile.guard.settings.unreadable", null, JavaAOPTestCaseSettings.class.getName());
+	}
+
+	/**
+	 * Reads the classes the generated settings exempt from supervision: the test
+	 * classes and those Ares needs.
+	 *
+	 * @return their names
+	 * @throws SecurityException if the settings cannot be read
+	 */
+	@Nonnull
+	private static List<String> exemptedClasses() {
+		if (generatedSetting("allowedListedClasses") instanceof String[] names) {
+			return List.of(names);
+		}
+		return List.of();
+	}
+
+	/**
+	 * Reads one value of the generated settings.
+	 *
+	 * @param name the name of the setting
+	 * @return its value, or null if it is not set
+	 * @throws SecurityException if the settings cannot be read
+	 */
+	private static Object generatedSetting(@Nonnull String name) {
 		try {
-			Field aopMode = JavaAOPTestCaseSettings.class.getDeclaredField("aopMode");
-			aopMode.setAccessible(true);
-			Object value = aopMode.get(null);
-			if (value instanceof String mode) {
-				return mode;
-			}
+			Field setting = JavaAOPTestCaseSettings.class.getDeclaredField(name);
+			setting.setAccessible(true);
+			return setting.get(null);
 		} catch (ReflectiveOperationException | RuntimeException unreadable) {
 			throw refusal("security.precompile.guard.settings.unreadable", unreadable,
 					JavaAOPTestCaseSettings.class.getName());
 		}
-		throw refusal("security.precompile.guard.settings.unreadable", null, JavaAOPTestCaseSettings.class.getName());
 	}
 
 	/**
@@ -174,11 +208,66 @@ public final class PrecompileGuard implements LauncherSessionListener {
 			try {
 				test.invoke(checks.getDeclaredConstructor().newInstance());
 			} catch (InvocationTargetException failed) {
-				throw refusal("security.precompile.guard.check.failed", failed.getCause(), test.getName(),
-						String.valueOf(failed.getCause().getMessage()));
+				throw failedCheck(test.getName(), failed.getCause(), feedbackLevel());
 			} catch (ReflectiveOperationException | RuntimeException unusable) {
 				throw refusal("security.precompile.guard.incomplete", unusable, checks.getName());
 			}
+		}
+	}
+
+	/**
+	 * Reads the feedback level of the policy. Precompile writes the class holding
+	 * it only when the policy sets a test behaviour, and the level only when the
+	 * policy configures the failure feedback.
+	 *
+	 * @return the level, {@code HIGH} when the policy sets none
+	 * @throws SecurityException if the class is there but cannot be read
+	 */
+	@Nonnull
+	static String feedbackLevel() {
+		try {
+			return String.valueOf(Class.forName(GENERATED_PACKAGE + "GeneratedTestBehaviorSettings")
+					.getField("REGARDING_THE_FAILURE_FEEDBACK_THE_SECURITY_VIOLATION_FEEDBACK_LEVEL").get(null));
+		} catch (ClassNotFoundException | NoSuchFieldException noneSet) {
+			return "HIGH";
+		} catch (ReflectiveOperationException | RuntimeException | LinkageError unreadable) {
+			throw refusal("security.precompile.guard.settings.unreadable", unreadable,
+					GENERATED_PACKAGE + "GeneratedTestBehaviorSettings");
+		}
+	}
+
+	/**
+	 * Builds the refusal for a failed architecture check at the feedback level. The
+	 * generated failure reporting words it, so the guard says no more than the test
+	 * itself would. Without that class, only that something was blocked is said.
+	 *
+	 * @param check   the name of the check
+	 * @param failure why it failed
+	 * @param level   the feedback level
+	 * @return the refusal to throw
+	 */
+	@Nonnull
+	static SecurityException failedCheck(@Nonnull String check, @Nonnull Throwable failure, @Nonnull String level) {
+		Throwable shown = "HIGH".equals(level) ? failure : reportedFailure(check, failure);
+		if (shown == failure || "DEBUG".equals(level) && shown != null) {
+			return refusal("security.precompile.guard.check.failed", shown, check, String.valueOf(shown.getMessage()));
+		}
+		return refusal("reporting.security.violation.low", null);
+	}
+
+	/**
+	 * Asks the generated failure reporting how a failed check is shown.
+	 *
+	 * @param check   the name of the check
+	 * @param failure why it failed
+	 * @return the failure to show, or null if the reporting cannot be used
+	 */
+	private static Throwable reportedFailure(@Nonnull String check, @Nonnull Throwable failure) {
+		try {
+			return (Throwable) Class.forName(GENERATED_PACKAGE + "GeneratedFailureReporting")
+					.getMethod("failedCheck", String.class, Throwable.class).invoke(null, check, failure);
+		} catch (ReflectiveOperationException | RuntimeException | LinkageError unusable) {
+			return null;
 		}
 	}
 

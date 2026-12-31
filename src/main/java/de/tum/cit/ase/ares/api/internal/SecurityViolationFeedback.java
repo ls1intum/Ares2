@@ -37,6 +37,13 @@ public final class SecurityViolationFeedback {
 			"de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.AresSecurityViolation",
 			"de.tum.cit.ase.ares.api.architecture.java.AresSecurityViolation");
 
+	/** The kind of a blocked action known only from a text the JVM quotes it in. */
+	private static final String QUOTED = "quoted";
+
+	/** The opening of the message of a blocked action, in English or in German. */
+	private static final Pattern STUDENT_CODE_OPENING = Pattern
+			.compile("Ares (Security Error [(]Reason|Sicherheitsfehler [(]Grund): Student-Code;");
+
 	/** The permission flags of a file entry, in the order the manual lists them. */
 	private static final List<String> FILE_FLAGS = List.of("readAllFiles", "overwriteAllFiles", "createAllFiles",
 			"executeAllFiles", "deleteAllFiles");
@@ -51,6 +58,13 @@ public final class SecurityViolationFeedback {
 	 * which is not a path an entry could name.
 	 */
 	private static final String PREFERENCES_BACKING_STORE = "<java.util.prefs backing store>";
+
+	/**
+	 * A blocked action as the JVM quotes it, alone or as the cause that others
+	 * name.
+	 */
+	private static final Pattern QUOTED_VIOLATION = Pattern.compile("Exception (?:[^\\s:]+: )*(?:"
+			+ VIOLATION_CLASSES.stream().map(Pattern::quote).collect(Collectors.joining("|")) + "): ");
 
 	/** The highest port a network entry may name. */
 	private static final int MAXIMUM_PORT = 65_535;
@@ -96,6 +110,26 @@ public final class SecurityViolationFeedback {
 		} catch (ReflectiveOperationException unreadable) {
 			return Optional.empty();
 		}
+	}
+
+	/**
+	 * Returns the blocked action the JVM quotes when a class whose initialiser
+	 * failed is used again. The first failure is then only kept as text of the form
+	 * {@code Exception Type: message [in thread "name"]}, so the quote is known by
+	 * a violation class before its message or by the opening of Ares's messages.
+	 * The kind of action is not known.
+	 *
+	 * @param throwable the failure.
+	 * @return the quoted violation; empty for any other throwable.
+	 */
+	static Optional<Violation> quotedViolationOf(Throwable throwable) {
+		String text = throwable.getClass() == ExceptionInInitializerError.class ? throwable.getMessage() : null;
+		if (text == null || !text.startsWith("Exception ") || !text.endsWith("\"]")) {
+			return Optional.empty();
+		}
+		return QUOTED_VIOLATION.matcher(text).lookingAt() || STUDENT_CODE_OPENING.matcher(text).find()
+				? Optional.of(new Violation(QUOTED, QUOTED, QUOTED, text))
+				: Optional.empty();
 	}
 
 	/**
@@ -149,13 +183,14 @@ public final class SecurityViolationFeedback {
 	 * inspect, a student type it cannot read without running student code, cannot
 	 * be allowed. Neither can a change to a policy file of the test run, a fixed
 	 * architecture rule such as reflection, which no resource entry switches off,
-	 * or an import of test code. None gets a hint.
+	 * an import of test code, or an action known only from a quote. None gets a
+	 * hint.
 	 *
 	 * @param violation the violation.
 	 * @return true when a hint can name an entry
 	 */
 	static boolean isAllowable(Violation violation) {
-		return !UNINSPECTABLE.equals(violation.kind()) && !PROTECTED.equals(violation.kind())
+		return !Set.of(UNINSPECTABLE, PROTECTED, QUOTED).contains(violation.kind())
 				&& !TEST_CODE_IMPORT.equals(violation.action()) && !isFixedProhibition(violation);
 	}
 

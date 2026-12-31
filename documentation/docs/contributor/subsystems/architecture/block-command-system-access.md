@@ -508,12 +508,12 @@ class StudentCode {
 // Reports: Method call at StudentCode.java:5 reaches forbidden ProcessBuilder.start
 ```
 
-**Violation Example** (message key `security.architecture.method.call.message`, format `'%s'\n Method <%s> calls method <%s> in (%s.java:%d) accesses <%s>`):
+**Violation Example** (message key `security.architecture.method.call.message`, format `'%s'\n Method <%s> calls method <%s> in (%s:%d) accesses <%s>`):
 ```
 'Executes commands'
- Method <de.student.StudentCode.exploit()> calls method <java.lang.ProcessBuilder.start()> in (ProcessBuilder.java:1170) accesses <de.student.StudentCode.exploit()>
+ Method <de.student.StudentCode.exploit()> calls method <java.lang.ProcessBuilder.start()> in (StudentCode.java:5) accesses <de.student.StudentCode.exploit()>
 ```
-The placeholders are: rule name, caller signature (nearest student frame), forbidden method signature, declaring class of the sink, source line, and entry-point signature. WALA's JVM-descriptor signatures are converted to source form via `formatJvmSignature` so the resulting `SecurityException` matches the format ArchUnit produces.
+The placeholders are: rule name, caller signature (nearest student frame), forbidden method signature, source file of the caller, line of its call, and entry-point signature. WALA's JVM-descriptor signatures are converted to source form via `formatJvmSignature` so the resulting `SecurityException` matches the format ArchUnit produces.
 
 **Best For:**
 - Precise violation detection
@@ -813,7 +813,7 @@ Method <de.student.StudentCode.exploit()> transitively accesses method <java.lan
 **Violation Example** (format of `security.architecture.method.call.message`):
 ```
 'Executes commands'
- Method <de.student.StudentCode.exploit()> calls method <java.lang.ProcessBuilder.start()> in (ProcessBuilder.java:1170) accesses <de.student.StudentCode.exploit()>
+ Method <de.student.StudentCode.exploit()> calls method <java.lang.ProcessBuilder.start()> in (StudentCode.java:5) accesses <de.student.StudentCode.exploit()>
 ```
 
 **Best For:**
