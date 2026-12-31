@@ -69,15 +69,33 @@ final class PrecompileEarlyTestCode {
 	 */
 	static boolean mayExist() {
 		try {
-			List<Path> folders = new ArrayList<>();
-			for (URL folder : Collections.list(PrecompileEarlyTestCode.class.getClassLoader().getResources(""))) {
-				folders.add(Path.of(folder.toURI()));
-			}
+			List<Path> folders = foldersAmong(
+					Collections.list(PrecompileEarlyTestCode.class.getClassLoader().getResources("")));
 			return folders.isEmpty() || ArchConfiguration
 					.withThreadLocalScope((Function<ArchConfiguration, Boolean>) settings -> isIn(folders, settings));
 		} catch (IOException | URISyntaxException | RuntimeException unreadable) {
 			return true;
 		}
+	}
+
+	/**
+	 * The folders among the roots of the class path. Java 17 names an archive for
+	 * several Java versions there too, such as one JUnit 6 needs. Archives are left
+	 * out, since {@link PrecompileGuard} lets no test in one fail alone.
+	 *
+	 * @param roots the roots
+	 * @return the folders
+	 * @throws URISyntaxException if the address of one is malformed
+	 */
+	@Nonnull
+	static List<Path> foldersAmong(@Nonnull List<URL> roots) throws URISyntaxException {
+		List<Path> folders = new ArrayList<>();
+		for (URL root : roots) {
+			if ("file".equals(root.getProtocol())) {
+				folders.add(Path.of(root.toURI()));
+			}
+		}
+		return folders;
 	}
 
 	/**
