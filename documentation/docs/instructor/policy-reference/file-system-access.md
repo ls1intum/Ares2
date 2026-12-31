@@ -187,7 +187,8 @@ writing needs `createAllFiles` when the file does not exist yet and `overwriteAl
 does. That holds for every way of writing, from `Files.writeString` and `FileWriter` to
 `FileChannel.open` with `CREATE` and `RandomAccessFile` in mode `"rw"`. `createAllFiles` alone therefore lets the code write a new
 file with its content, and `overwriteAllFiles` alone lets it replace an existing file but not
-make one. `CREATE_NEW` always needs `createAllFiles`, and writing without `CREATE` always needs
+make one. An existing file opened with `RandomAccessFile` in mode `"rw"`, `"rws"` or `"rwd"` needs
+`readAllFiles` too, since the code can then read what the file holds. `CREATE_NEW` always needs `createAllFiles`, and writing without `CREATE` always needs
 `overwriteAllFiles`. A later write through a file that is already open, such as
 `FileChannel.write`, needs `overwriteAllFiles`. `createAllFiles` is enough only where the code
 created the file through an opening that Ares checked, and only through what that opening
