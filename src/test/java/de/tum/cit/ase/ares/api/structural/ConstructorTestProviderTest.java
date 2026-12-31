@@ -57,6 +57,17 @@ class ConstructorTestProviderTest {
 		}
 	}
 
+	/** A class whose constructor takes any number of arguments. */
+	static class VariableArguments {
+		/**
+		 * A constructor with a variable number of arguments.
+		 *
+		 * @param names ignored
+		 */
+		protected VariableArguments(String... names) {
+		}
+	}
+
 	/**
 	 * Reads the expected constructors from JSON.
 	 *
@@ -113,5 +124,27 @@ class ConstructorTestProviderTest {
 				""");
 		assertThatThrownBy(() -> ConstructorTestProvider.checkConstructors("Outer.Inner", Outer.Inner.class, expected))
 				.isInstanceOf(AssertionError.class);
+	}
+
+	/**
+	 * A constructor with a variable number of arguments has only the modifiers
+	 * written in its source, and another one is still rejected.
+	 *
+	 * @throws Exception if the JSON is malformed
+	 */
+	@Test
+	void aConstructorWithVariableArgumentsHasOnlyItsWrittenModifiers() throws Exception {
+		var expected = constructors("""
+				[ { "modifiers": [ "protected" ], "parameters": [ "String[]" ] } ]
+				""");
+		assertThatCode(
+				() -> ConstructorTestProvider.checkConstructors("VariableArguments", VariableArguments.class, expected))
+						.doesNotThrowAnyException();
+		var wrong = constructors("""
+				[ { "modifiers": [ "public" ], "parameters": [ "String[]" ] } ]
+				""");
+		assertThatThrownBy(
+				() -> ConstructorTestProvider.checkConstructors("VariableArguments", VariableArguments.class, wrong))
+						.isInstanceOf(AssertionError.class);
 	}
 }

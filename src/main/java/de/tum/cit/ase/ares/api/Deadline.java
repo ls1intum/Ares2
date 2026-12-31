@@ -17,7 +17,8 @@ import de.tum.cit.ase.ares.api.jupiter.*;
  * hidden tests will be executed if there are no relevant
  * {@link ExtendedDeadline} annotations present. The annotation can also be
  * placed on a single method, which will <b>overwrite</b> any annotations on the
- * class level. This annotation is optional if all tests of the test class are
+ * class level. In nested classes the nearest class that sets one counts. This
+ * annotation is optional if all tests of the test class are
  * {@link PublicTest}s.
  * <p>
  * The deadline date (and time) is the date set by this annotation <b>plus</b>

@@ -195,7 +195,7 @@ class ReadinessConsoleTest {
 		PrintStream original = System.out;
 		try {
 			System.setOut(streamOn(atCreation));
-			AresAutoInjectionExtension extension = new AresAutoInjectionExtension();
+			JupiterSecurityExtension extension = new JupiterSecurityExtension();
 			System.setOut(streamOn(beforeFirstCallback));
 			extension.getTestInstantiationExtensionContextScope(run);
 			ReadinessConsole.print(run, ReadinessConsole.disabledLine("GRADLE"));
@@ -248,7 +248,7 @@ class ReadinessConsoleTest {
 			System.setOut(console);
 			Runnable putBack = PermanentConsoleStreams.redirectConsoleTo(console);
 			try {
-				AresAutoInjectionExtension extension = new AresAutoInjectionExtension();
+				JupiterSecurityExtension extension = new JupiterSecurityExtension();
 				extension.getTestInstantiationExtensionContextScope(run);
 				HiddenOutputCapture capture = HiddenOutputCapture.start();
 				try {

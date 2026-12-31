@@ -20,12 +20,10 @@ import de.tum.cit.ase.ares.api.jupiter.ReadinessConsole;
 
 /**
  * Runs fixture tests in a nested JUnit engine with the settings a build plugin
- * would pass, so a test can prove auto-injection through the real pipeline.
+ * would pass, so a test can prove auto-injection through the real pipeline. The
+ * fixtures carry the plugin's mark by hand, as no plugin weaves them here.
  */
 public final class AutoInjectionRun {
-
-	/** JUnit's switch for loading extensions from service files. */
-	public static final String AUTODETECTION = "junit.jupiter.extensions.autodetection.enabled";
 
 	/** Not instantiable. */
 	private AutoInjectionRun() {
@@ -49,7 +47,6 @@ public final class AutoInjectionRun {
 	 */
 	public static Map<String, String> activeParameters(String testClassesDirectories) {
 		Map<String, String> parameters = new LinkedHashMap<>();
-		parameters.put(AUTODETECTION, "true");
 		parameters.put(AresAutoInjectionSettings.ACTIVE, "true");
 		parameters.put(AresAutoInjectionSettings.ENABLED, "true");
 		parameters.put(AresAutoInjectionSettings.STANDARD_POLICY, "");

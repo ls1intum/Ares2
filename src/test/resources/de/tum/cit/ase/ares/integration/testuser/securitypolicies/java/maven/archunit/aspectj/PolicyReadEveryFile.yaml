@@ -1,0 +1,33 @@
+thisPolicyFileCompliesToThePolicyVersion: 1
+regardingTheSupervisedCode:
+  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ
+  theSupervisedCodeUsesTheFollowingPackage: "de.tum.cit.ase.ares"
+  theMainClassInsideThisPackageIs: "Main"
+  theFollowingClassesAreTestClasses:
+    - "de.tum.cit.ase.ares.integration.aop.allowed.OrdinaryUseTest"
+  theFollowingResourceAccessesArePermitted:
+    regardingFileSystemInteractions:
+      - readAllFiles: true
+        overwriteAllFiles: false
+        createAllFiles: false
+        executeAllFiles: false
+        deleteAllFiles: false
+        onThisPathAndAllPathsBelow: "*"
+    regardingNetworkConnections: [ ]
+    regardingCommandExecutions: [ ]
+    regardingThreadCreations: [ ]
+    regardingPackageImports:
+      - importTheFollowingPackage: "java.awt.image"
+      - importTheFollowingPackage: "java.nio.charset"
+      - importTheFollowingPackage: "java.nio.file"
+      - importTheFollowingPackage: "java.nio.file.attribute"
+      - importTheFollowingPackage: "java.util"
+      - importTheFollowingPackage: "java.util.logging"
+      - importTheFollowingPackage: "javax.imageio"
+      - importTheFollowingPackage: "javax.xml.parsers"
+      - importTheFollowingPackage: "org.w3c.dom"
+      - importTheFollowingPackage: "org.xml.sax"
+      - importTheFollowingPackage: "org.xml.sax.ext"
+      - importTheFollowingPackage: "org.xml.sax.helpers"
+    regardingTimeouts:
+      - timeout: 10000

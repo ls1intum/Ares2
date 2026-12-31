@@ -3,6 +3,8 @@ package de.tum.cit.ase.ares.api.internal;
 import static de.tum.cit.ase.ares.api.localization.Messages.localized;
 
 import java.lang.reflect.Method;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -14,6 +16,7 @@ import java.util.stream.Stream;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 
+import de.tum.cit.ase.ares.api.AresConstants;
 import de.tum.cit.ase.ares.api.policy.PolicyValueValidator;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.JavaNameRules;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedbackLevel;
@@ -51,6 +54,23 @@ public final class SecurityViolationFeedback {
 
 	/** The highest port a network entry may name. */
 	private static final int MAXIMUM_PORT = 65_535;
+
+	/** The kind Ares's checks give the code's own end of a connection. */
+	private static final String LISTENER = "network.listener";
+
+	/**
+	 * Where a policy comes from and how its entries are written.
+	 *
+	 * @param file    the name of the policy file, if known.
+	 * @param version the version of the policy format it declares.
+	 */
+	record PolicySource(Optional<String> file, int version) {
+
+		/** Whether network rules name computers to connect to and ports to wait on. */
+		private boolean hasListenerRules() {
+			return version >= AresConstants.NETWORK_LISTENER_POLICY_VERSION;
+		}
+	}
 
 	/** Not instantiable. */
 	private SecurityViolationFeedback() {
@@ -91,9 +111,7 @@ public final class SecurityViolationFeedback {
 	}
 
 	/**
-	 * Renders a violation at a level: {@code HIGH} keeps the message,
-	 * {@code MEDIUM} names only the kind of action, {@code LOW} only that a policy
-	 * was violated, and {@code DEBUG} adds the policy entry that would allow it.
+	 * Renders a violation at a level, with hints for policy version 1.
 	 *
 	 * @param violation  the violation.
 	 * @param level      the level.
@@ -102,13 +120,26 @@ public final class SecurityViolationFeedback {
 	 */
 	public static String render(Violation violation, SecurityViolationFeedbackLevel level,
 			Optional<String> policyFile) {
+		return render(violation, level, new PolicySource(policyFile, AresConstants.MINIMUM_POLICY_VERSION));
+	}
+
+	/**
+	 * Renders a violation at a level: {@code HIGH} keeps the message,
+	 * {@code MEDIUM} names only the kind of action, {@code LOW} only that a policy
+	 * was violated, and {@code DEBUG} adds the policy entry that would allow it.
+	 *
+	 * @param violation the violation.
+	 * @param level     the level.
+	 * @param policy    where the policy comes from.
+	 * @return the text the student sees.
+	 */
+	static String render(Violation violation, SecurityViolationFeedbackLevel level, PolicySource policy) {
 		return switch (level) {
 		case HIGH -> violation.message();
 		case MEDIUM -> phraseOf(violation).map(phrase -> localized("reporting.security.violation.medium", phrase))
 				.orElseGet(() -> localized("reporting.security.violation.low"));
 		case LOW -> localized("reporting.security.violation.low");
-		case DEBUG -> isAllowable(violation)
-				? violation.message() + System.lineSeparator() + hintOf(violation, policyFile)
+		case DEBUG -> isAllowable(violation) ? violation.message() + System.lineSeparator() + hintOf(violation, policy)
 				: violation.message();
 		};
 	}
@@ -165,16 +196,19 @@ public final class SecurityViolationFeedback {
 	 * to paste, or only the category when no single entry allows the action. For a
 	 * thread whose entry has no number left, it says to raise that number.
 	 *
-	 * @param violation  the violation.
-	 * @param policyFile the name of the policy file, if known.
+	 * @param violation the violation.
+	 * @param source    where the policy comes from.
 	 * @return the hint.
 	 */
-	private static String hintOf(Violation violation, Optional<String> policyFile) {
-		String policy = policyFile.map(name -> localized("reporting.security.violation.policy.named", name))
+	private static String hintOf(Violation violation, PolicySource source) {
+		String policy = source.file().map(name -> localized("reporting.security.violation.policy.named", name))
 				.orElseGet(() -> localized("reporting.security.violation.policy.unnamed"));
 		if ("thread".equals(violation.kind())
 				&& violation.message().contains(localized("security.advice.denial.reason.limit.used.up.thread"))) {
 			return localized("reporting.security.violation.hint.limit", categoryOf(violation), policy);
+		}
+		if (source.hasListenerRules() && "network".equals(kindOf(violation))) {
+			return versionTwoNetworkHintOf(violation, policy);
 		}
 		Optional<String> entry = entryOf(violation);
 		Optional<String> permission = permissionOf(violation);
@@ -183,6 +217,58 @@ public final class SecurityViolationFeedback {
 		}
 		return localized("reporting.security.violation.hint", permission.get(), violation.target(), policy)
 				+ System.lineSeparator() + entry.get() + subdomainNoteOf(violation);
+	}
+
+	/**
+	 * Returns the DEBUG hint for a network access under policy version 2: the
+	 * computer to connect to or the port to wait on. A client that is not served
+	 * gets only the category, as the violation does not name its address.
+	 *
+	 * @param violation the violation.
+	 * @param policy    what to call the policy.
+	 * @return the hint.
+	 */
+	private static String versionTwoNetworkHintOf(Violation violation, String policy) {
+		boolean isListener = LISTENER.equals(violation.kind());
+		String category = isListener ? "regardingNetworkListeners" : categoryOf(violation);
+		Optional<String> entry = isListener ? listenerEntryOf(violation) : connectionEntryOf(violation.target());
+		if (entry.isEmpty() || holdsAWildcard(violation)) {
+			return localized("reporting.security.violation.hint.category", category, policy);
+		}
+		String permission = isListener ? localized("reporting.security.violation.permission.listen")
+				: localized("reporting.security.violation.permission.connect");
+		String host = violation.target().substring(0, violation.target().lastIndexOf(':'));
+		boolean coversSubdomains = !isListener && (host.indexOf('.') >= 0 || "localhost".equalsIgnoreCase(host));
+		return localized("reporting.security.violation.hint", permission, violation.target(), policy)
+				+ System.lineSeparator() + entry.get() + (coversSubdomains ? subdomainNoteOf(violation) : "");
+	}
+
+	/**
+	 * Builds the version 2 entry for a port to wait on.
+	 *
+	 * @param violation the violation, whose target is the code's own end.
+	 * @return the entry; empty when the target names no port, or when only a client
+	 *         was refused.
+	 */
+	private static Optional<String> listenerEntryOf(Violation violation) {
+		String target = violation.target();
+		int port = portOf(target.substring(target.lastIndexOf(':') + 1));
+		if (target.lastIndexOf(':') <= 0 || port < 0 || port > MAXIMUM_PORT
+				|| violation.message().contains(localized("security.advice.denial.reason.client.not.allowed"))) {
+			return Optional.empty();
+		}
+		return Optional.of("- listenOnThePort: " + port);
+	}
+
+	/**
+	 * Builds the version 2 entry for a computer to connect to.
+	 *
+	 * @param target the {@code host:port} target.
+	 * @return the entry; empty when none can name the target.
+	 */
+	private static Optional<String> connectionEntryOf(String target) {
+		return networkEntryOf(target, NETWORK_FLAGS.get(0))
+				.map(entry -> entry.lines().limit(2).collect(Collectors.joining(System.lineSeparator())));
 	}
 
 	/**
@@ -213,6 +299,9 @@ public final class SecurityViolationFeedback {
 	static String kindOf(Violation violation) {
 		if (PROTECTED.equals(violation.kind())) {
 			return "file";
+		}
+		if (LISTENER.equals(violation.kind())) {
+			return "network";
 		}
 		return "architecture".equals(violation.kind()) ? kindFromAction(violation.action()) : violation.kind();
 	}
@@ -245,7 +334,7 @@ public final class SecurityViolationFeedback {
 		String action = violation.action().toLowerCase(java.util.Locale.ROOT);
 		return switch (violation.kind()) {
 		case "file", PROTECTED -> Optional.of(fileOperationOf(action));
-		case "network" -> switch (action) {
+		case "network", LISTENER -> switch (action) {
 			case "connect" -> Optional.of("open");
 			case "send", "receive" -> Optional.of(action);
 			default -> Optional.empty();
@@ -366,7 +455,7 @@ public final class SecurityViolationFeedback {
 	private static boolean isExpressible(Violation violation) {
 		String target = violation.target();
 		return switch (kindOf(violation)) {
-		case "file" -> !target.contains("${") && !PREFERENCES_BACKING_STORE.equals(target)
+		case "file" -> !target.contains("${") && !PREFERENCES_BACKING_STORE.equals(target) && isPath(target)
 				&& acceptedSafely(target, PolicyValueValidator.FILE_PATH_PATTERN);
 		case "command" -> !target.contains("${") && !target.contains(" ")
 				&& acceptedSafely(target, PolicyValueValidator.COMMAND_PATTERN);
@@ -374,6 +463,23 @@ public final class SecurityViolationFeedback {
 				.allMatch(name -> acceptedSafely(name, JavaNameRules.INSTANCE::matchesPackageImport));
 		default -> true;
 		};
+	}
+
+	/**
+	 * Whether a name is a path an entry can hold. Only the entry for every path
+	 * covers a name Java cannot turn into a path, or a {@code file:} address Ares
+	 * could not read.
+	 *
+	 * @param name the name.
+	 * @return true for a path
+	 */
+	private static boolean isPath(String name) {
+		try {
+			Path.of(name);
+			return !name.regionMatches(true, 0, "file:", 0, "file:".length());
+		} catch (InvalidPathException unreadable) {
+			return false;
+		}
 	}
 
 	/**

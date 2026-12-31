@@ -16,7 +16,7 @@ import org.gradle.api.tasks.testing.TestOutputEvent;
 import org.gradle.api.tasks.testing.TestOutputListener;
 import org.gradle.process.CommandLineArgumentProvider;
 
-import de.tum.cit.ase.ares.api.jupiter.AresAutoInjectionExtension;
+import de.tum.cit.ase.ares.api.jupiter.AresInjectedTest;
 import de.tum.cit.ase.ares.api.jupiter.ReadinessConsole;
 
 /**
@@ -155,10 +155,10 @@ final class ReadinessActions {
 	static final class RefuseMissingAres implements Action<Task> {
 
 		/**
-		 * The path, inside a JAR or folder, of the class through which Ares joins every
+		 * The path, inside a JAR or folder, of the mark through which Ares joins every
 		 * test.
 		 */
-		private static final String ENTRY = AresAutoInjectionExtension.class.getName().replace('.', '/') + ".class";
+		private static final String ENTRY = AresInjectedTest.class.getName().replace('.', '/') + ".class";
 
 		/**
 		 * Checks the class path the task runs its tests on.

@@ -93,6 +93,13 @@ public final class PolicyValueValidator {
 			.compile("^(?:\\*|localhost|" + IPV4_ADDRESS + "|" + IPV6_ADDRESS + "|" + DNS_NAME + ")$");
 
 	/**
+	 * Matches an IP address, or a range of them written as an address, a slash and
+	 * how many leading bits count, such as {@code 192.0.2.0/24}.
+	 */
+	public static final Pattern ADDRESS_RANGE_PATTERN = Pattern.compile("^(?:" + IPV4_ADDRESS
+			+ "(?:/(?:3[0-2]|[12]?\\d))?|" + IPV6_ADDRESS + "(?:/(?:12[0-8]|1[01]\\d|[1-9]?\\d))?)$");
+
+	/**
 	 * Matches an executable command, or the command wildcard.
 	 * <p>
 	 * A command is an executable name or a path to one, so its shape cannot be
@@ -143,7 +150,7 @@ public final class PolicyValueValidator {
 	 */
 	private static final Map<Pattern, String> EXPECTATION_KEYS = Map.of(FILE_PATH_PATTERN, "policy.value.file.path",
 			HOST_PATTERN, "policy.value.host", COMMAND_PATTERN, "policy.value.command", COMMAND_ARGUMENT_PATTERN,
-			"policy.value.command.argument");
+			"policy.value.command.argument", ADDRESS_RANGE_PATTERN, "policy.value.address.range");
 
 	/**
 	 * Requires a nullable value to fully match a validation pattern.

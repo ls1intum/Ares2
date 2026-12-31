@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.AfterEach;
@@ -43,6 +44,9 @@ public abstract class CommandSystemContract {
 
 	/** Key of the reason given when an allowed command's executable file is not. */
 	private static final String FILE_NOT_ALLOWED = "security.advice.denial.reason.command.executable.path.not.allowed";
+
+	/** Key of the reason given when only the folder of a command is not allowed. */
+	private static final String OTHER_FOLDER = "security.advice.denial.reason.command.other.folder";
 
 	/** A rule list that admits every command line. */
 	private static final String[] ANY_COMMAND = { "*" };
@@ -337,14 +341,14 @@ public abstract class CommandSystemContract {
 		assertRefused(execString("echo hello there"), "echo hello there", NOT_ALLOWED);
 	}
 
-	/** A list given to a constructor is one command line, never split further. */
+	/** A builder's command list is one command line, never split further. */
 	@Test
 	void commandListIsOneCommandLine() {
+		ProcessBuilder allowed = new ProcessBuilder(List.of("echo", "hello world"));
+		ProcessBuilder forbidden = new ProcessBuilder(List.of("echo", "hello", "world"));
 		allow(new String[] { "echo" }, new String[][] { { "hello world" } });
-		assertThatCode(call(ProcessBuilder.class, "<init>", new Class<?>[] { List.class }, null,
-				new Object[] { List.of("echo", "hello world") })).doesNotThrowAnyException();
-		assertRefused(call(ProcessBuilder.class, "<init>", new Class<?>[] { List.class }, null,
-				new Object[] { List.of("echo", "hello", "world") }), "echo hello world", NOT_ALLOWED);
+		assertThatCode(start(allowed)).doesNotThrowAnyException();
+		assertRefused(start(forbidden), "echo hello world", NOT_ALLOWED);
 	}
 
 	/** Starting a builder checks the command the builder holds. */
@@ -516,7 +520,35 @@ public abstract class CommandSystemContract {
 	}
 
 	/**
-	 * An empty entry in the executable list does not admit the working folder.
+	 * The entry {@code *} admits every program of an allowed command, as it admits
+	 * every file elsewhere.
+	 *
+	 * @param folder a fresh folder
+	 * @throws IOException if the file cannot be created
+	 */
+	@Test
+	void aStarEntryAdmitsEveryPermittedProgram(@TempDir Path folder) throws IOException {
+		Path tool = executable(folder.resolve("bin"));
+		ProcessBuilder builder = new ProcessBuilder(tool.toString());
+		allowExecutables(folder.resolve("other").toString(), "*");
+		assertThatCode(exec(tool.toString())).doesNotThrowAnyException();
+		assertThatCode(start(builder)).doesNotThrowAnyException();
+		assertThatCode(startPipeline(List.of(builder, builder))).doesNotThrowAnyException();
+	}
+
+	/** The entry {@code *} permits no command that the command rules refuse. */
+	@Test
+	void aStarEntryDoesNotPermitAnUnlistedCommand() {
+		allow(new String[] { "echo" }, new String[][] { { "hello" } });
+		set("pathsAllowedToBeExecuted", new String[] { "*" });
+		assertThatCode(exec("echo", "hello")).doesNotThrowAnyException();
+		assertRefused(exec("forbidden-command"), "forbidden-command", NOT_ALLOWED);
+		assertRefused(exec("echo", "world"), "echo world", NOT_ALLOWED);
+	}
+
+	/**
+	 * An empty entry in the executable list does not admit the working folder. The
+	 * refusal names the file relative to that folder, which is the project folder.
 	 *
 	 * @throws IOException if the file cannot be resolved
 	 */
@@ -525,7 +557,7 @@ public abstract class CommandSystemContract {
 		Path pom = Path.of("").toAbsolutePath().resolve("pom.xml");
 		assertThat(pom).exists();
 		allowExecutables("");
-		assertFileRefused(exec(pom.toString()), shown(pom));
+		assertFileRefused(exec(pom.toString()), "pom.xml");
 	}
 
 	/**
@@ -599,6 +631,153 @@ public abstract class CommandSystemContract {
 				.doesNotThrowAnyException();
 		assertFileRefused(runAll(List.of(new String[] { inside.toString() }, List.of(outside.toString()))),
 				shown(outside));
+	}
+
+	/**
+	 * Enters the check for {@code Runtime.exec(String[], String[], File)}.
+	 *
+	 * @param folder      the folder the command is to run in
+	 * @param commandLine the command and its arguments
+	 * @return the call, to run inside an assertion
+	 */
+	private ThrowingCallable execIn(File folder, String... commandLine) {
+		return call(Runtime.class, "exec", new Class<?>[] { String[].class, String[].class, File.class }, null,
+				new Object[] { commandLine, null, folder });
+	}
+
+	/**
+	 * An entry that names its arguments admits the command in the start folder
+	 * only. A command given as one text, a builder and each member of a pipeline
+	 * are held to that too.
+	 *
+	 * @param folder a fresh folder
+	 */
+	@Test
+	void namedArgumentsHoldTheCommandInTheStartFolder(@TempDir Path folder) {
+		allow(new String[] { "echo" }, new String[][] { { "hello" } });
+		File other = folder.toFile();
+		assertRefused(execIn(other, "echo", "hello"), "echo hello", OTHER_FOLDER);
+		assertRefused(call(Runtime.class, "exec", new Class<?>[] { String.class, String[].class, File.class }, null,
+				new Object[] { "echo hello", null, other }), "echo hello", OTHER_FOLDER);
+		assertRefused(start(new ProcessBuilder("echo", "hello").directory(other)), "echo hello", OTHER_FOLDER);
+		assertRefused(startPipeline(
+				List.of(new ProcessBuilder("echo", "hello"), new ProcessBuilder("echo", "hello").directory(other))),
+				"echo hello", OTHER_FOLDER);
+	}
+
+	/** Every plain way to name the start folder admits the command. */
+	@Test
+	void startFolderMayBeNamed() {
+		allow(new String[] { "echo" }, new String[][] { { "hello" } });
+		File start = new File("").getAbsoluteFile();
+		for (File folder : new File[] { null, new File("."), start, new File(start, ".") }) {
+			assertThatCode(execIn(folder, "echo", "hello")).doesNotThrowAnyException();
+			assertThatCode(start(new ProcessBuilder("echo", "hello").directory(folder))).doesNotThrowAnyException();
+		}
+		assertThatCode(startPipeline(
+				List.of(new ProcessBuilder("echo", "hello").directory(start), new ProcessBuilder("echo", "hello"))))
+						.doesNotThrowAnyException();
+	}
+
+	/** A way to the start folder through another one counts as another folder. */
+	@Test
+	void startFolderReachedThroughAnotherIsAnotherFolder() {
+		allow(new String[] { "echo" }, new String[][] { { "hello" } });
+		assertRefused(execIn(new File("src/.."), "echo", "hello"), "echo hello", OTHER_FOLDER);
+	}
+
+	/**
+	 * The start folder written with other capital letters counts as another folder,
+	 * also where the file system does not tell them apart.
+	 */
+	@Test
+	void startFolderInOtherLettersIsAnotherFolder() {
+		allow(new String[] { "echo" }, new String[][] { { "hello" } });
+		String start = new File("").getAbsolutePath();
+		String capitals = start.toUpperCase(Locale.ROOT);
+		File other = new File(start.equals(capitals) ? start.toLowerCase(Locale.ROOT) : capitals);
+		assertRefused(execIn(other, "echo", "hello"), "echo hello", OTHER_FOLDER);
+	}
+
+	/**
+	 * The sole argument {@code *} admits the command in every folder, while a
+	 * {@code *} beside another argument does not.
+	 *
+	 * @param folder a fresh folder
+	 */
+	@Test
+	void anyArgumentsAdmitEveryFolder(@TempDir Path folder) {
+		allow(new String[] { "echo" }, new String[][] { { "*" } });
+		File other = folder.toFile();
+		assertThatCode(execIn(other, "echo", "hello")).doesNotThrowAnyException();
+		assertThatCode(start(new ProcessBuilder("echo", "hello").directory(other))).doesNotThrowAnyException();
+		assertThatCode(startPipeline(List.of(new ProcessBuilder("echo", "hello").directory(other))))
+				.doesNotThrowAnyException();
+		allow(new String[] { "echo" }, new String[][] { { "-n", "*" } });
+		assertRefused(execIn(other, "echo", "-n", "hi"), "echo -n hi", OTHER_FOLDER);
+	}
+
+	/**
+	 * A command no entry allows keeps its reason in another folder.
+	 *
+	 * @param folder a fresh folder
+	 */
+	@Test
+	void forbiddenCommandKeepsItsReasonInAnotherFolder(@TempDir Path folder) {
+		allow(new String[] { "echo" }, new String[][] { { "hello" } });
+		assertRefused(execIn(folder.toFile(), "echo", "world"), "echo world", NOT_ALLOWED);
+		assertRefused(startPipeline(List.of(new ProcessBuilder("echo", "hello").directory(folder.toFile()),
+				new ProcessBuilder("echo", "world"))), "echo hello", NOT_ALLOWED);
+		allow(new String[0], new String[0][]);
+		assertRefused(execIn(folder.toFile(), "echo", "hello"), "echo hello",
+				"security.advice.denial.reason.no.rule.command");
+	}
+
+	/** A folder of a class from outside the JDK is refused, even with {@code *}. */
+	@Test
+	void folderOfAForeignClassIsRefused() {
+		allow(ANY_COMMAND, ANY_ARGUMENTS);
+		File foreign = new ForeignFolder();
+		assertThatThrownBy(execIn(foreign, "echo", "hello")).isInstanceOf(SecurityException.class)
+				.hasMessageContaining(ForeignFolder.class.getName());
+		assertThatThrownBy(start(new ProcessBuilder("echo", "hello").directory(foreign)))
+				.isInstanceOf(SecurityException.class).hasMessageContaining(ForeignFolder.class.getName());
+	}
+
+	/**
+	 * A relative program is looked up in the folder of the command, with the links
+	 * of that folder followed.
+	 *
+	 * @param folder a fresh folder
+	 * @throws IOException if the files cannot be created
+	 */
+	@Test
+	void relativeExecutableIsFoundFromTheCommandFolder(@TempDir Path folder) throws IOException {
+		assumeFalse(File.separatorChar == '\\', "Windows finds a relative program from the folder of the JVM");
+		Path inside = executable(folder.resolve("bin"));
+		Path outside = executable(folder.resolve("other"));
+		allowExecutables(inside.getParent().toString());
+		assertThatCode(execIn(inside.getParent().toFile(), "./tool")).doesNotThrowAnyException();
+		assertFileRefused(execIn(outside.getParent().toFile(), "./tool"), shown(outside));
+		assertFileRefused(start(new ProcessBuilder("./tool").directory(outside.getParent().toFile())), shown(outside));
+		Path deep = Files.createDirectories(outside.getParent().resolve("deep"));
+		Path link = Files.createSymbolicLink(inside.getParent().resolve("link"), deep);
+		assertFileRefused(execIn(link.resolve("..").toFile(), "./tool"), shown(outside));
+		assertFileRefused(execIn(inside.getParent().toFile(), "./link/../tool"), shown(outside));
+		assertFileRefused(execIn(outside.getParent().toFile(), "./missing"),
+				outside.toRealPath().resolveSibling("./missing").toString());
+	}
+
+	/** A folder type defined outside the JDK, which can change its answers. */
+	private static final class ForeignFolder extends File {
+
+		/** Version of the serialised form. */
+		private static final long serialVersionUID = 1L;
+
+		/** Creates the folder, naming the one the tests start in. */
+		ForeignFolder() {
+			super(".");
+		}
 	}
 
 	/**
@@ -698,11 +877,14 @@ public abstract class CommandSystemContract {
 		assertThat((Boolean) commandHelper("argumentsMatch", types, null, new String[] { "a" })).isFalse();
 		assertThat((Boolean) commandHelper("argumentsMatch", types, new String[] { "a" }, null)).isFalse();
 		assertThat((Boolean) commandHelper("argumentsMatch", types, new String[] { "x.txt" },
-				new String[] { "/tmp/x.txt" })).isTrue();
-		assertThat((Boolean) commandHelper("argumentsMatch", types, new String[] { "x.txt" },
-				new String[] { "C:\\tmp\\x.txt" })).isTrue();
-		assertThat((Boolean) commandHelper("argumentsMatch", types, new String[] { "x.txt" },
-				new String[] { "/tmp/yx.txt" })).isFalse();
+				new String[] { Path.of("x.txt").toAbsolutePath().toString() })).isTrue();
+		for (String elsewhere : List.of("/tmp/x.txt", "C:\\tmp\\x.txt", "/tmp/yx.txt", "other/x.txt", "sub/../x.txt",
+				Path.of("other", "x.txt").toAbsolutePath().toString(), "\0x.txt")) {
+			assertThat((Boolean) commandHelper("argumentsMatch", types, new String[] { "x.txt" },
+					new String[] { elsewhere })).as(elsewhere).isFalse();
+		}
+		assertThat((Boolean) commandHelper("argumentsMatch", types, new String[] { "\0" }, new String[] { "x.txt" }))
+				.isFalse();
 		assertThat((Boolean) commandHelper("argumentsMatch", types, new String[] { "" }, new String[] { "/tmp/" }))
 				.isFalse();
 	}
@@ -769,6 +951,23 @@ public abstract class CommandSystemContract {
 		assertThat((Path) commandHelper("commandToComparablePath", types, (Object) null)).isNull();
 		assertThat((Path) commandHelper("commandToComparablePath", types, " ")).isNull();
 		assertThat((Path) commandHelper("commandToComparablePath", types, "bad\u0000name")).isNull();
+	}
+
+	/**
+	 * An empty entry of the search path, wherever it stands, is the folder the
+	 * command runs in, while a space is a name. Without a search path there is no
+	 * folder to look in.
+	 */
+	@Test
+	void anEmptySearchPathEntryIsTheCommandFolder() {
+		Class<?>[] types = new Class<?>[] { String.class };
+		String separator = File.pathSeparator;
+		assertThat(
+				(String[]) commandHelper("searchFolders", types, "first" + separator + separator + "last" + separator))
+						.containsExactly("first", ".", "last", ".");
+		assertThat((String[]) commandHelper("searchFolders", types, "")).containsExactly(".");
+		assertThat((String[]) commandHelper("searchFolders", types, " ")).containsExactly(" ");
+		assertThat((String[]) commandHelper("searchFolders", types, (Object) null)).isEmpty();
 	}
 
 	/**

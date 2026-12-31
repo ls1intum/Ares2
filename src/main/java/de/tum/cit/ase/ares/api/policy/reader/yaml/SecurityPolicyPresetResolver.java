@@ -92,7 +92,7 @@ final class SecurityPolicyPresetResolver {
 			JsonNode presetRoot = objectMapper.readTree(resourceStream);
 			SecurityPolicySchemaValidator.validate(presetRoot, false);
 			rejectTestBehaviorOtherThanLimits(presetRoot, resourcePath);
-			SecurityPolicy presetPolicy = objectMapper.treeToValue(presetRoot, SecurityPolicy.class);
+			SecurityPolicy presetPolicy = SecurityPolicyTreeBinder.bind(presetRoot, objectMapper);
 			if (presetPolicy == null || namesTheSupervisedCode(presetPolicy)) {
 				throw new SecurityException(
 						Messages.localized("security.policy.preset.resource.invalid", resourcePath));

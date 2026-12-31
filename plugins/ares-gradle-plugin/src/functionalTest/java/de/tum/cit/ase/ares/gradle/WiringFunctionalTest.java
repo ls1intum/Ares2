@@ -18,7 +18,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 /**
  * How the plugin sets up a real build: weaving, the agent, sequential test
- * tasks and the checks.
+ * tasks, the checks and the Kotlin DSL.
  */
 class WiringFunctionalTest {
 
@@ -234,7 +234,7 @@ class WiringFunctionalTest {
 	@Test
 	void anIndependentTestSuiteGetsAresItself() {
 		Fixture fixture = new Fixture(folder).policy("JAVA_USING_GRADLE_ARCHUNIT_AND_INSTRUMENTATION")
-				.setting(Keys.WEAVER, "false")
+				.setting(Fixture.WEAVER, "false")
 				.write("src/integrationTest/java/org/example/IntegrationTest.java", sequentialTest("IntegrationTest"))
 				.line("""
 						testing {
@@ -276,5 +276,23 @@ class WiringFunctionalTest {
 		BuildResult result = new Fixture(folder).runner("check", "--dry-run").build();
 		assertNotNull(result.getOutput());
 		assertTrue(result.getOutput().contains(":verifyAresReservedPackages SKIPPED"), result.getOutput());
+	}
+
+	/**
+	 * In a Kotlin DSL build, with the settings as extra properties, the forbidden
+	 * read fails and the allowed one passes.
+	 */
+	@Test
+	void kotlinBuildBlocksForbiddenAndAllowsAllowed() {
+		Fixture fixture = new Fixture(folder)
+				.write("src/test/resources/SecurityPolicy.yaml",
+						Fixture.policyText("JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ"))
+				.kotlin()
+				.head("plugins {\n    java\n    id(\"de.tum.cit.ase.ares\")\n}\n\nrepositories {\n    mavenCentral()\n}\n\n")
+				.line("extra[\"" + Fixture.POLICY + "\"] = \"src/test/resources/SecurityPolicy.yaml\"");
+		fixture.fail("test");
+		String report = fixture.report("test", Fixture.TEST_CLASS);
+		assertTrue(Fixture.blocked(report, "readsForbidden()"), report);
+		assertTrue(Fixture.passed(report, "readsAllowed()"), report);
 	}
 }

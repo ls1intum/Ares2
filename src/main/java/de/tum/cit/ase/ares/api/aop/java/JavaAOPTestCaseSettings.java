@@ -6,9 +6,12 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.function.Supplier;
 
 import de.tum.cit.ase.ares.api.localization.Messages;
 
@@ -332,6 +335,12 @@ public final class JavaAOPTestCaseSettings {
 	private static volatile Object[] consoleStreamsFoundFirst = null;
 
 	/**
+	 * Gives the calling thread the sink that collects the refusals of its test, the
+	 * same for both copies of the settings; {@code null} collects none.
+	 */
+	private static volatile Supplier<AtomicReferenceArray<String[]>> refusalSinks = null;
+
+	/**
 	 * Hosts that are allowed to be connected to.
 	 */
 	private static volatile String[] hostsAllowedToBeConnectedTo = null;
@@ -360,6 +369,33 @@ public final class JavaAOPTestCaseSettings {
 	 * Ports that are allowed to receive data from.
 	 */
 	private static volatile int[] portsAllowedToBeReceivedFrom = null;
+
+	/**
+	 * The computers a version 2 policy allows connecting to, also to send to them
+	 * and to receive from them.
+	 */
+	private static volatile String[] hostsAllowedToBeReached = null;
+
+	/**
+	 * The port of each of these computers, {@code 0} for every port.
+	 */
+	private static volatile int[] portsAllowedToBeReached = null;
+
+	/**
+	 * The ports a version 2 policy allows waiting on, {@code 0} for one the system
+	 * picks.
+	 */
+	private static volatile int[] portsAllowedToBeListenedOn = null;
+
+	/**
+	 * The addresses and ranges on other machines that may be served.
+	 */
+	private static volatile String[] sourcesAllowedToBeServed = null;
+
+	/**
+	 * The port each of these addresses may be served on.
+	 */
+	private static volatile int[] portsAllowedToBeServedOn = null;
 
 	/**
 	 * Commands that are allowed to be executed.
@@ -411,8 +447,8 @@ public final class JavaAOPTestCaseSettings {
 	private static final InheritableThreadLocal<Object> INHERITED_END_MARK = new InheritableThreadLocal<>();
 
 	/**
-	 * Whether no thread is checked at all, because Ares does not guard what runs
-	 * now: a test whose policy is deactivated, or a plain JUnit test.
+	 * Whether only left-over threads are checked, because Ares does not guard what
+	 * runs now: a test whose policy is deactivated, or a plain JUnit test.
 	 */
 	private static volatile boolean supervisionSuspended = false;
 
@@ -421,6 +457,183 @@ public final class JavaAOPTestCaseSettings {
 	 * nothing is allowed until the JVM ends.
 	 */
 	private static volatile boolean supervisionAbandoned = false;
+
+	/**
+	 * The mark of a thread that arms or pauses supervision, as the one JUnit runs
+	 * on. It counts as left over only while it is in {@link #leftOverHosts}.
+	 */
+	private static final Object HOST = new Object();
+
+	/**
+	 * The mark of a thread made during a supervised phase. A thread that inherits
+	 * from a marked one is marked too. While the checks are suspended, it stays
+	 * checked.
+	 */
+	private static final Object LEFT_OVER = new Object();
+
+	/**
+	 * The number the JDK gave a thread when the supervised phase began, or
+	 * {@code -1} while none is open.
+	 */
+	private static volatile long phaseOpenedAt = -1;
+
+	/**
+	 * The thread numbers at the start and the end of each closed phase, in turn. A
+	 * thread with a number in between was made in that phase, also one that
+	 * inherits no mark. The array is replaced, never changed.
+	 */
+	private static volatile long[] closedPhases = new long[0];
+
+	/**
+	 * The threads that opened a supervised phase and ran on when another one closed
+	 * it, as a set-up does that ignores its time limit. Each counts as left over
+	 * until it calls Ares again. The array is replaced, never changed.
+	 */
+	private static volatile Thread[] leftOverHosts = new Thread[0];
+
+	/** The threads that armed something in the open phase. */
+	private static Thread[] openers = new Thread[0];
+
+	/**
+	 * The thread that calls Ares, and those it descends from that called Ares
+	 * before. JUnit makes a thread for a time limit from the one it runs on, which
+	 * then waits, so that one is never left over.
+	 */
+	private static final InheritableThreadLocal<Thread[]> HOSTS = new InheritableThreadLocal<>();
+
+	/** The mark of each thread, {@link #HOST}, {@link #LEFT_OVER} or none. */
+	private static final InheritableThreadLocal<Object> PHASE_MARK = new PhaseMark();
+
+	/**
+	 * Decides on the mark of a new thread when it is made. A thread that JUnit runs
+	 * on can change between two phases, so no mark has to be removed later.
+	 */
+	private static final class PhaseMark extends InheritableThreadLocal<Object> {
+
+		/**
+		 * Marks a thread made by a left-over one or during a phase.
+		 *
+		 * @param parentMark the mark of the thread that makes it
+		 * @return {@link #LEFT_OVER}, or {@code null}
+		 */
+		@Override
+		protected Object childValue(Object parentMark) {
+			return parentMark == LEFT_OVER || phaseOpenedAt >= 0 || contains(leftOverHosts, Thread.currentThread())
+					? LEFT_OVER
+					: null;
+		}
+	}
+
+	/**
+	 * Whether a thread is among others.
+	 *
+	 * @param threads the others
+	 * @param thread  the thread
+	 * @return {@code true} if it is
+	 */
+	private static boolean contains(Thread[] threads, Thread thread) {
+		for (Thread other : threads) {
+			if (other == thread) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Leaves out a thread, and each one that has ended.
+	 *
+	 * @param threads the threads
+	 * @param thread  the thread to leave out
+	 * @return the others that still run
+	 */
+	private static Thread[] without(Thread[] threads, Thread thread) {
+		List<Thread> others = new ArrayList<>();
+		for (Thread other : threads) {
+			if (other != thread && other.isAlive()) {
+				others.add(other);
+			}
+		}
+		return others.toArray(new Thread[0]);
+	}
+
+	/**
+	 * Adds a thread, and leaves out each one that has ended.
+	 *
+	 * @param threads the threads
+	 * @param thread  the thread to add
+	 * @return all of them, the new one last
+	 */
+	private static Thread[] with(Thread[] threads, Thread thread) {
+		Thread[] others = without(threads, thread);
+		Thread[] all = Arrays.copyOf(others, others.length + 1);
+		all[others.length] = thread;
+		return all;
+	}
+
+	/**
+	 * Counts the calling thread as one that JUnit and Ares run on, so it is not
+	 * left over, even if it was before.
+	 */
+	private static void countAsHost() {
+		Thread current = Thread.currentThread();
+		PHASE_MARK.set(HOST);
+		Thread[] hosts = HOSTS.get();
+		HOSTS.set(with(hosts == null ? new Thread[0] : hosts, current));
+		leftOverHosts = without(leftOverHosts, current);
+	}
+
+	/**
+	 * Begins a supervised phase, once its policy is armed. Each thread made from
+	 * now on, until the phase is paused or ended, counts as left over afterwards. A
+	 * phase that is open already goes on.
+	 */
+	public static void openPhase() {
+		synchronized (SETTINGS_LOCK) {
+			if (supervisionAbandoned) {
+				return;
+			}
+			countAsHost();
+			openers = with(openers, Thread.currentThread());
+			if (phaseOpenedAt < 0) {
+				phaseOpenedAt = nextThreadNumber();
+			}
+		}
+	}
+
+	/**
+	 * Ends the open phase, if any. Whichever thread armed something in it is left
+	 * over from now on, unless it is the calling one or that descends from it. The
+	 * phase counts as open until then, so no thread made meanwhile goes without a
+	 * mark. The caller holds {@link #SETTINGS_LOCK} and counts as a host.
+	 */
+	private static void closePhase() {
+		if (phaseOpenedAt < 0) {
+			return;
+		}
+		long[] phases = Arrays.copyOf(closedPhases, closedPhases.length + 2);
+		phases[phases.length - 2] = phaseOpenedAt;
+		phases[phases.length - 1] = nextThreadNumber();
+		closedPhases = phases;
+		for (Thread opener : openers) {
+			if (!contains(HOSTS.get(), opener)) {
+				leftOverHosts = with(leftOverHosts, opener);
+			}
+		}
+		openers = new Thread[0];
+		phaseOpenedAt = -1;
+	}
+
+	/**
+	 * Takes the next number the JDK gives to a thread. It gives them in order, when
+	 * a thread is made. The thread made here is never started and inherits nothing.
+	 *
+	 * @return the number
+	 */
+	@SuppressWarnings("deprecation")
+	private static long nextThreadNumber() {
+		return new Thread(null, null, "ares-phase-number", 0, false).getId();
+	}
 
 	/**
 	 * Ends a supervised test. Every allowance goes, but the package, the test
@@ -442,11 +655,14 @@ public final class JavaAOPTestCaseSettings {
 	 * Allows nothing and suspends nothing for a phase without a policy, as
 	 * {@link #endSupervision()} does. Threads the calling thread created since the
 	 * last end stay unchecked, so one that started in such a phase is not refused
-	 * before its test.
+	 * before its test. If the phase was suspended, other threads keep the
+	 * allowances from before it, as one of the set-up needs them in the test ahead.
 	 */
 	public static void keepSupervisionEnded() {
 		synchronized (SETTINGS_LOCK) {
-			clearAllowances();
+			if (!supervisionSuspended) {
+				clearAllowances();
+			}
 			JavaAOPTestCaseSettings.supervisionSuspended = false;
 			if (supervisionEndedOnThread != Thread.currentThread()) {
 				pauseSupervision();
@@ -465,6 +681,8 @@ public final class JavaAOPTestCaseSettings {
 			if (supervisionAbandoned) {
 				return;
 			}
+			countAsHost();
+			closePhase();
 			Object endMark = new Object();
 			INHERITED_END_MARK.set(endMark);
 			JavaAOPTestCaseSettings.supervisionEndMark = endMark;
@@ -497,7 +715,7 @@ public final class JavaAOPTestCaseSettings {
 	}
 
 	/**
-	 * Whether every check is lifted now, see {@link #suspendSupervision()}.
+	 * Whether the checks are lifted now, see {@link #suspendSupervision()}.
 	 *
 	 * @return {@code true} while a suspension holds
 	 */
@@ -516,11 +734,14 @@ public final class JavaAOPTestCaseSettings {
 	}
 
 	/**
-	 * Lifts every check, for what Ares does not guard, until a test is armed or
-	 * {@link #liftSuspension()} or {@link #endSupervision()} runs.
+	 * Lifts the checks, for what Ares does not guard, until a test is armed or
+	 * {@link #liftSuspension()} or {@link #endSupervision()} runs. A thread made
+	 * during a supervised phase stays checked and keeps the allowances there are.
 	 */
 	public static void suspendSupervision() {
 		synchronized (SETTINGS_LOCK) {
+			countAsHost();
+			closePhase();
 			supervisionSuspended = !supervisionAbandoned;
 		}
 	}
@@ -562,8 +783,13 @@ public final class JavaAOPTestCaseSettings {
 			JavaAOPTestCaseSettings.pathsProtectedFromChange = null;
 			JavaAOPTestCaseSettings.aresOutputStreamClasses = null;
 			JavaAOPTestCaseSettings.consoleStreamsFoundFirst = null;
+			JavaAOPTestCaseSettings.refusalSinks = null;
 			JavaAOPTestCaseSettings.supervisionEndedOnThread = null;
 			JavaAOPTestCaseSettings.supervisionEndMark = null;
+			JavaAOPTestCaseSettings.phaseOpenedAt = -1;
+			JavaAOPTestCaseSettings.closedPhases = new long[0];
+			JavaAOPTestCaseSettings.openers = new Thread[0];
+			JavaAOPTestCaseSettings.leftOverHosts = new Thread[0];
 			JavaAOPTestCaseSettings.supervisionSuspended = false;
 		}
 	}
@@ -587,6 +813,11 @@ public final class JavaAOPTestCaseSettings {
 		JavaAOPTestCaseSettings.portsAllowedToBeSentTo = null;
 		JavaAOPTestCaseSettings.hostsAllowedToBeReceivedFrom = null;
 		JavaAOPTestCaseSettings.portsAllowedToBeReceivedFrom = null;
+		JavaAOPTestCaseSettings.hostsAllowedToBeReached = null;
+		JavaAOPTestCaseSettings.portsAllowedToBeReached = null;
+		JavaAOPTestCaseSettings.portsAllowedToBeListenedOn = null;
+		JavaAOPTestCaseSettings.sourcesAllowedToBeServed = null;
+		JavaAOPTestCaseSettings.portsAllowedToBeServedOn = null;
 		JavaAOPTestCaseSettings.commandsAllowedToBeExecuted = null;
 		JavaAOPTestCaseSettings.argumentsAllowedToBePassed = null;
 		JavaAOPTestCaseSettings.threadClassAllowedToBeCreated = null;

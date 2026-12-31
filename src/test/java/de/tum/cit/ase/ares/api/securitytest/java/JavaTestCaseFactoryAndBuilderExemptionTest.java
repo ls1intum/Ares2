@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
@@ -17,11 +18,17 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 
@@ -32,6 +39,8 @@ import de.tum.cit.ase.ares.api.architecture.ArchitectureMode;
 import de.tum.cit.ase.ares.api.architecture.ArchitectureTestCase;
 import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase;
 import de.tum.cit.ase.ares.api.buildtoolconfiguration.BuildMode;
+import de.tum.cit.ase.ares.api.buildtoolconfiguration.BuildToolConfiguration;
+import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.phobos.JavaPhobosTestCase;
 import de.tum.cit.ase.ares.api.phobos.PhobosTestCase;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicy;
@@ -126,7 +135,90 @@ class JavaTestCaseFactoryAndBuilderExemptionTest {
 		pinnedFactory.writeTestCases(Path.of("target/generated"));
 		verify(writer).writeTestCases(eq(BuildMode.MAVEN), eq(ArchitectureMode.ARCHUNIT), eq(AOPMode.ASPECTJ),
 				anyList(), anyList(), eq(EXEMPTED), eq("example.nest"), eq("Main"), anyList(), anyList(), anyList(),
-				any(), any());
+				any(), eq(Optional.empty()), eq(SecurityPolicy.CURRENT_POLICY_VERSION), any());
+	}
+
+	/**
+	 * An empty submission arms the settings but runs no architecture check, which
+	 * would find nothing to judge; any other submission runs them.
+	 */
+	@Test
+	void anEmptySubmissionIsArmedWithoutArchitectureChecks() {
+		JavaArchitectureTestCase check = mock(JavaArchitectureTestCase.class);
+		doAnswer(invocation -> {
+			invocation.<List<ArchitectureTestCase>>getArgument(8).add(check);
+			return null;
+		}).when(creator).createTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(), anyList(),
+				anyList(), anyList(), any(), any(), anyBoolean());
+		JavaTestCaseFactoryAndBuilder checking = new JavaTestCaseFactoryAndBuilder(creator, writer, executer, reader,
+				scanner, Path.of("packages.yaml"), Path.of("classes.yaml"), BuildMode.GRADLE, ArchitectureMode.WALA,
+				AOPMode.ASPECTJ, null, null);
+
+		checking.executeTestCases();
+		when(creator.submissionIsKnownToBeEmpty()).thenReturn(true);
+		checking.executeTestCases();
+
+		InOrder order = inOrder(executer);
+		order.verify(executer).executeTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(),
+				eq(List.of(check)), anyList());
+		order.verify(executer).executeTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(),
+				eq(List.of()), anyList());
+	}
+
+	/**
+	 * Builds the factory for a Gradle project under WALA, with a real creator and
+	 * no test class to exempt.
+	 *
+	 * @param project the project folder
+	 * @param aopMode the runtime enforcement
+	 * @return the factory
+	 */
+	private JavaTestCaseFactoryAndBuilder walaFactory(Path project, AOPMode aopMode) {
+		when(scanner.scanForTestClasses()).thenReturn(new String[0]);
+		JavaCreator real = new JavaCreator(new BuildToolConfiguration(BuildMode.GRADLE, project,
+				List.of(project.resolve("src/main/java")), List.of(project.resolve("src/test/java")),
+				project.resolve("build/classes/java/main"), project.resolve("build/classes/java/test"), true, true));
+		return new JavaTestCaseFactoryAndBuilder(real, writer, executer, reader, scanner, Path.of("packages.yaml"),
+				Path.of("classes.yaml"), BuildMode.GRADLE, ArchitectureMode.WALA, aopMode, null, null);
+	}
+
+	/**
+	 * A template holding only files that are no source code is armed in both WALA
+	 * modes, without an architecture check, which WALA would refuse.
+	 */
+	@ParameterizedTest
+	@EnumSource(AOPMode.class)
+	void aTemplateWithoutSourceCodeIsArmedUnderWala(AOPMode aopMode, @TempDir Path project) throws IOException {
+		Path sources = Files.createDirectories(project.resolve("src/main/java"));
+		Files.writeString(sources.resolve("README.md"), "Write your solution here.");
+		Files.writeString(sources.resolve(".gitignore"), "*.class");
+
+		walaFactory(project, aopMode).executeTestCases();
+
+		verify(executer).executeTestCases(any(), any(), eq(aopMode), anyList(), anyList(), anyList(), any(), any(),
+				eq(List.of()), anyList());
+	}
+
+	/**
+	 * Without a Java source or output, a class in the output of another language
+	 * stops the run in both WALA modes before anything is armed.
+	 */
+	@ParameterizedTest
+	@EnumSource(AOPMode.class)
+	void aClassOfAnotherLanguageIsNoEmptySubmissionUnderWala(AOPMode aopMode, @TempDir Path project)
+			throws IOException {
+		Path output = Files.createDirectories(project.resolve("build/classes/kotlin/main/example/nest"));
+		Files.writeString(output.resolve("Main.class"), "content");
+
+		JavaTestCaseFactoryAndBuilder checking = walaFactory(project, aopMode);
+		SecurityException refused = assertThrows(SecurityException.class, checking::executeTestCases);
+
+		assertEquals(
+				Messages.localized("security.policy.exempted.class.output.unreadable",
+						BuildToolConfiguration.canonicalise(project.resolve("build/classes/java/main"))),
+				refused.getMessage());
+		verify(executer, never()).executeTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(),
+				anyList(), anyList());
 	}
 
 	/**
@@ -280,7 +372,7 @@ class JavaTestCaseFactoryAndBuilderExemptionTest {
 		JavaTestCaseFactoryAndBuilder pinnedFactory = pinnedFactoryWithCreatedCases();
 		List<Path> writerFiles = List.of(Path.of("Sentinel.java"));
 		when(writer.writeTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(), anyList(),
-				anyList(), anyList(), any(), any())).thenReturn(writerFiles);
+				anyList(), anyList(), any(), any(), anyInt(), any())).thenReturn(writerFiles);
 
 		List<Path> written = pinnedFactory.writeTestCases(Path.of("target/generated"));
 
@@ -289,7 +381,7 @@ class JavaTestCaseFactoryAndBuilderExemptionTest {
 		ArgumentCaptor<List<JavaAOPTestCase>> aopCases = ArgumentCaptor.forClass(List.class);
 		ArgumentCaptor<List<JavaPhobosTestCase>> phobosCases = ArgumentCaptor.forClass(List.class);
 		verify(writer).writeTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(),
-				architectureCases.capture(), aopCases.capture(), phobosCases.capture(), any(), any());
+				architectureCases.capture(), aopCases.capture(), phobosCases.capture(), any(), any(), anyInt(), any());
 		assertEquals(List.of(architectureCase), architectureCases.getValue());
 		assertEquals(List.of(aopCase), aopCases.getValue());
 		assertEquals(List.of(phobosCase), phobosCases.getValue());

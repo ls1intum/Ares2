@@ -52,8 +52,9 @@ The plugin's version is the Ares version it sets up. Keep `useJUnitPlatform()` i
 
 - **Ares on the test class path.** The build declares no Ares dependency of its own.
 - **Weaving**, while the weaver is on. The plugin applies `io.freefair.aspectj.post-compile-weaving` itself and weaves the Ares aspects into the main classes only, the code students write.
+- **The mark on every test class**, even while the weaver is off. The same weaving plugin adds it to every source set except the main one. It tells JUnit to start Ares, and it is not enforcement ([Auto-Injection](../auto-injection.md#how-ares-joins-a-test)). The plugin marks Groovy and Kotlin tests too, but Ares looks for compiled test classes only in the folder for Java. It therefore refuses such a test instead of running it unwatched, so write the tests in Java.
 - **The agent and the Java Virtual Machine (JVM) arguments** Ares needs, on every `Test` task. While the agent is off, the plugin leaves out `-javaagent`.
-- **Supervision of every test.** Every `Test` task runs on the JUnit Platform with the settings as system properties, so every JUnit Jupiter test runs under Ares ([Auto-Injection](../auto-injection.md)). A `Test` task whose class path holds no Ares, such as one assembled by hand without the test source set's runtime class path, fails before its tests start.
+- **Supervision of every test.** Every `Test` task runs on the JUnit Platform with the settings as system properties, and every marked JUnit Jupiter test runs under Ares ([Auto-Injection](../auto-injection.md)). A `Test` task whose class path holds no Ares, such as one assembled by hand without the test source set's runtime class path, fails before its tests start.
 - **The reserved-package boundary**, as the task `verifyAresReservedPackages`, before every `Test` task and before `check`. See [below](#reject-student-classes-in-reserved-packages).
 - **The policy check**, as the task `checkAresPolicy`, before every `Test` task. It fails the build when the policy names a Maven configuration, or a backend that the settings switch off.
 - **The source-folder report** of every `Test` task. See [below](#report-the-source-folders-for-tests-without-a-policy).
@@ -67,7 +68,7 @@ The plugin's version is the Ares version it sets up. Keep `useJUnitPlatform()` i
 | `ares.is-enabled-for-this-exercise` | `true` | `false` switches every part of Ares off |
 | `ares.the-standard-policy-for-this-exercise-is` | not set | Path of the policy, relative to the project folder. Not set means Ares's built-in, most restrictive policy |
 | `ares.instrumentation.agent-is-enabled-in-this-exercise` | `true` | `false` attaches no instrumentation agent |
-| `ares.aspectj.weaver-is-enabled-in-this-exercise` | `true` | `false` weaves no AspectJ aspects |
+| `ares.aspectj.weaver-is-enabled-in-this-exercise` | `true` | `false` weaves no AspectJ aspects into the student's code. The plugin still marks the test classes |
 
 Write the settings in `build.gradle`. The plugin reads them from `gradle.properties` as well, and a line in `build.gradle` wins over the same key there.
 
@@ -133,7 +134,7 @@ regardingTheSupervisedCode:
         readAllFiles: true
         overwriteAllFiles: true
         createAllFiles: true
-        executeAllFiles: true
+        executeAllFiles: false
         deleteAllFiles: true
     regardingNetworkConnections: [ ]
     regardingCommandExecutions: [ ]
@@ -170,11 +171,11 @@ With Ares 2 active, a submission whose `getName()` opens `new FileOutputStream("
 now produces:
 
 ```text
-Ares Security Error (Reason: Student-Code; Stage: Execution): org.example.Penguin.getName tried to illegally overwrite the file /path/to/project/secret.txt via java.io.FileOutputStream.<init> (called by org.example.PenguinTest.testPenguinPublic), but was blocked by Ares, because no rule in the policy allows this file.
+Ares Security Error (Reason: Student-Code; Stage: Execution): org.example.Penguin.getName tried to illegally overwrite the file secret.txt via java.io.FileOutputStream.<init> (called by org.example.PenguinTest.testPenguinPublic), but was blocked by Ares, because no rule in the policy allows this file.
 ```
 
-This is what the default feedback level `HIGH` shows. It names the full path of the file, so students
-see where the project lies on the build machine. If you do not want them to see such paths, set
+This is what the default feedback level `HIGH` shows. It names a file inside the project relative to
+the project folder, and any other file by its full path. If you do not want students to see which file it was, set
 `theSecurityViolationFeedbackLevelIs` to `MEDIUM`, as
 [Failure feedback](/contributor/subsystems/policy/security-policy-manual#773-failure-feedback)
 describes. This setting needs policy version 2.
@@ -247,7 +248,7 @@ A test that runs without a security policy takes no exempt test classes from a p
 - The test class path holds anything but their outputs and the modules that source set resolves
   from a repository, such as another project of the build or a local jar.
 
-Tests with a policy are never refused for a missing report; where a valid one for the project is there, Ares still reads the folders from it. Ares copies the values the test JVM started with when it first needs them, so setting a system property does not change them. Code that tampers with the JVM's internals before that copy is outside this protection.
+An exercise whose template starts without any class needs the report even with a policy, since Ares otherwise refuses the run because the output folder is missing. The plugin always sends it. A template that holds only a `package-info.java` counts as empty too. Apart from an empty submission, tests with a policy are never refused for a missing report; where a valid one for the project is there, Ares still reads the folders from it. Ares copies the values the test JVM started with when it first needs them, so setting a system property does not change them. Code that tampers with the JVM's internals before that copy is outside this protection.
 
 The exempt test classes are the ones Ares recognises across the reported test source set, whatever `--tests`, includes or tags select for the run.
 

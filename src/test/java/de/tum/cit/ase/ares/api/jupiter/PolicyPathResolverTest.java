@@ -20,7 +20,7 @@ import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.internal.ConfigurationUtils;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
 import de.tum.cit.ase.ares.testutilities.LocalizedRefusal;
-import de.tum.cit.ase.ares.testutilities.MockContexts;
+import de.tum.cit.ase.ares.testutilities.MethodContexts;
 
 class PolicyPathResolverTest {
 
@@ -109,7 +109,7 @@ class PolicyPathResolverTest {
 	 * @throws NoSuchMethodException if the method is missing
 	 */
 	private static JupiterContext contextOf(Class<?> testClass, String methodName) throws NoSuchMethodException {
-		return JupiterContext.of(MockContexts.forMethod(testClass, methodName));
+		return JupiterContext.of(MethodContexts.contextFor(testClass, methodName));
 	}
 
 	/** Method policy wins over class policy and setting. */

@@ -96,16 +96,35 @@ final class SecurityPolicyMerger {
 	 *
 	 * @param layers the permissions, bottom first.
 	 * @return the merged permissions.
+	 * @throws SecurityException if the listeners of the layers contradict each
+	 *                           other.
 	 */
 	@Nonnull
 	static ResourceAccesses mergeResources(@Nonnull List<ResourceAccesses> layers) {
+		try {
+			return combine(layers);
+		} catch (IllegalArgumentException contradiction) {
+			throw new SecurityException(contradiction.getMessage(), contradiction);
+		}
+	}
+
+	/**
+	 * Combines each list of the layers by its own rule.
+	 *
+	 * @param layers the permissions, bottom first.
+	 * @return the merged permissions.
+	 */
+	@Nonnull
+	private static ResourceAccesses combine(@Nonnull List<ResourceAccesses> layers) {
 		return new ResourceAccesses(
 				union(layers.stream().map(ResourceAccesses::regardingFileSystemInteractions).toList()),
 				union(layers.stream().map(ResourceAccesses::regardingNetworkConnections).toList()),
 				union(layers.stream().map(ResourceAccesses::regardingCommandExecutions).toList()),
 				mergeThreads(layers.stream().map(ResourceAccesses::regardingThreadCreations).toList()),
 				union(layers.stream().map(ResourceAccesses::regardingPackageImports).toList()),
-				mergeTimeouts(layers.stream().map(ResourceAccesses::regardingTimeouts).toList()));
+				mergeTimeouts(layers.stream().map(ResourceAccesses::regardingTimeouts).toList()),
+				union(layers.stream().map(ResourceAccesses::regardingNetworkConnectionTargets).toList()),
+				union(layers.stream().map(ResourceAccesses::regardingNetworkListeners).toList()));
 	}
 
 	/**
@@ -301,10 +320,13 @@ final class SecurityPolicyMerger {
 	/**
 	 * Merges the output category: the largest character limit wins; mirroring comes
 	 * from the nearest layer setting it; the two I/O-manager fields come together
-	 * from the nearest layer setting either, never mixed.
+	 * from the nearest layer setting either. If it chooses {@code NONE}, the output
+	 * settings of the layers below it are dropped.
 	 *
 	 * @param layers the layers that set the category, bottom first.
 	 * @return the merged category; null when no layer sets it.
+	 * @throws SecurityException if a layer above one choosing {@code NONE} sets a
+	 *                           limit or mirroring.
 	 */
 	@Nullable
 	static OutputConfiguration mergeOutput(@Nonnull List<OutputConfiguration> layers) {
@@ -318,10 +340,29 @@ final class SecurityPolicyMerger {
 						|| layer.theCustomInputAndOutputManagerIs() != null);
 		InputOutputManagerKind kind = manager.map(OutputConfiguration::theInputAndOutputAreManagedBy).orElse(null);
 		if (kind == InputOutputManagerKind.NONE) {
-			return new OutputConfiguration(null, null, kind, null);
+			return withoutManager(layers.subList(layers.lastIndexOf(manager.orElseThrow()) + 1, layers.size()));
 		}
 		return new OutputConfiguration(nearest(layers, OutputConfiguration::theOutputIsMirrored), characters, kind,
 				manager.map(OutputConfiguration::theCustomInputAndOutputManagerIs).orElse(null));
+	}
+
+	/**
+	 * The output category without an I/O manager. As in a single file, an output
+	 * setting beside it is refused, since it would do nothing.
+	 *
+	 * @param above the layers above the one choosing {@code NONE}, bottom first.
+	 * @return the merged category.
+	 * @throws SecurityException naming the output settings of those layers.
+	 */
+	@Nonnull
+	private static OutputConfiguration withoutManager(@Nonnull List<OutputConfiguration> above) {
+		try {
+			return new OutputConfiguration(nearest(above, OutputConfiguration::theOutputIsMirrored),
+					nearest(above, OutputConfiguration::theMaximumNumberOfOutputCharactersIs),
+					InputOutputManagerKind.NONE, null);
+		} catch (IllegalArgumentException withoutEffect) {
+			throw new SecurityException(withoutEffect.getMessage(), withoutEffect);
+		}
 	}
 
 	/**

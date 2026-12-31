@@ -8,6 +8,8 @@ import java.lang.invoke.MethodType;
 import java.lang.invoke.SerializedLambda;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.net.ProxySelector;
+import java.net.http.HttpClient;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -16,7 +18,10 @@ import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ThreadFactory;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -26,6 +31,7 @@ import javax.annotation.Nullable;
 import org.aspectj.lang.JoinPoint;
 import org.aspectj.lang.annotation.Before;
 import org.aspectj.runtime.reflect.Factory;
+import org.xml.sax.EntityResolver;
 
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSupported;
 import de.tum.cit.ase.ares.api.aop.java.aspectj.JavaAspectJCheckedCalls;
@@ -62,6 +68,10 @@ public final class JavaAspectJCallCheck {
 	@Nonnull
 	private static final Object[] NOTHING_HELD = {};
 
+	/** The running calls after which an XML parser gets its checking resolver back. */
+	@Nonnull
+	private static final ThreadLocal<Deque<JoinPoint>> CHANGES = ThreadLocal.withInitial(ArrayDeque::new);
+
 	/** The class the call names. */
 	@Nonnull
 	private final Class<?> owner;
@@ -83,6 +93,12 @@ public final class JavaAspectJCallCheck {
 	/** Whether the call hands a pool a batch of tasks. */
 	private final boolean handsOverBatch;
 
+	/** Whether the call hands a batch of tasks to a pool it does not name. */
+	private final boolean forksBatch;
+
+	/** Whether the call can make a pool start threads without a task. */
+	private final boolean startsWorkers;
+
 	/** Whether the call hands a pool one task. */
 	private final boolean handsOverTask;
 
@@ -91,6 +107,18 @@ public final class JavaAspectJCallCheck {
 	 * call goes through a reference.
 	 */
 	private final boolean mayRunOtherCode;
+
+	/**
+	 * Whether the call goes through a reference and may take the checking resolver
+	 * away from an XML parser.
+	 */
+	private final boolean changesXmlParser;
+
+	/**
+	 * Whether the call may replace the proxy selector with which Ares watches
+	 * proxies, or concerns the one of a new HTTP client.
+	 */
+	private final boolean changesProxies;
 
 	/** The advice that may apply. */
 	@Nonnull
@@ -125,6 +153,22 @@ public final class JavaAspectJCallCheck {
 		private static final JavaAspectJCheckedCalls BATCHES = JavaAspectJCheckedCalls
 				.ofPointcuts(JavaAOPTestCaseSupported.THREAD_CREATION, Set.of("taskBatchCalls"));
 
+		/** The calls that hand over a batch without naming the pool. */
+		@Nonnull
+		private static final JavaAspectJCheckedCalls FORKED_BATCHES = JavaAspectJCheckedCalls
+				.ofPointcuts(JavaAOPTestCaseSupported.THREAD_CREATION, Set.of("forkingBatchCalls"));
+
+		/** The pool calls that can start threads without a task. */
+		@Nonnull
+		private static final JavaAspectJCheckedCalls WORKER_STARTS = JavaAspectJCheckedCalls
+				.ofPointcuts(JavaAOPTestCaseSupported.THREAD_CREATION, Set.of("workerStartingCalls"));
+
+		/** The calls that give the JDK a thread factory. */
+		@Nonnull
+		private static final JavaAspectJCheckedCalls FACTORIES = JavaAspectJCheckedCalls.ofPointcuts(
+				JavaAOPTestCaseSupported.THREAD_CREATION,
+				Set.of("firstValueIsFactory", "secondValueIsFactory", "sixthValueIsFactory", "factoryChanges"));
+
 		/** The pool calls that hand over one task. */
 		@Nonnull
 		private static final JavaAspectJCheckedCalls SINGLE_TASKS = JavaAspectJCheckedCalls
@@ -134,6 +178,17 @@ public final class JavaAspectJCallCheck {
 		@Nonnull
 		private static final JavaAspectJCheckedCalls HOLDING = JavaAspectJCheckedCalls.ofPointcuts(
 				JavaAOPTestCaseSupported.FILESYSTEM_INTERACTION, Set.of("openingsThatMayRunOtherCode"));
+
+		/** The calls that may take the checking resolver away from an XML parser. */
+		@Nonnull
+		private static final JavaAspectJCheckedCalls XML_CHANGES = JavaAspectJCheckedCalls.ofPointcuts(
+				JavaAOPTestCaseSupported.FILESYSTEM_INTERACTION,
+				Set.of("xmlResolverChoices", "xmlReaderChoices", "xmlParserSettings", "xmlParserResets"));
+
+		/** The calls that choose the proxies for later connections. */
+		@Nonnull
+		private static final JavaAspectJCheckedCalls PROXY_CHOICES = JavaAspectJCheckedCalls
+				.ofPointcuts(JavaAOPTestCaseSupported.NETWORK_CONNECTION, Set.of("networkProxyChoices"));
 	}
 
 	/**
@@ -159,9 +214,14 @@ public final class JavaAspectJCallCheck {
 		List<String> parameters = Arrays.stream(descriptor.parameterArray()).map(Class::getName).toList();
 		this.handsOverBatch = onObject && !parameters.isEmpty()
 				&& AllAdvice.BATCHES.matches(owner, member, parameters, receiver -> true);
+		this.forksBatch = !onObject && AllAdvice.FORKED_BATCHES.matches(owner, member, parameters, receiver -> true);
+		this.startsWorkers = onObject && AllAdvice.WORKER_STARTS.matches(owner, member, parameters, receiver -> true);
 		this.handsOverTask = onObject && !parameters.isEmpty()
 				&& AllAdvice.SINGLE_TASKS.matches(owner, member, parameters, receiver -> true);
 		this.mayRunOtherCode = !throughSuper && AllAdvice.HOLDING.matches(owner, member, parameters, receiver -> true);
+		this.changesXmlParser = !throughSuper
+				&& AllAdvice.XML_CHANGES.matches(owner, member, parameters, receiver -> true);
+		this.changesProxies = AllAdvice.PROXY_CHOICES.matches(owner, member, parameters, receiver -> true);
 		Factory factory = new Factory(caller.getSimpleName() + ".java", caller);
 		String[] names = new String[descriptor.parameterCount()];
 		Arrays.fill(names, "");
@@ -179,41 +239,60 @@ public final class JavaAspectJCallCheck {
 	}
 
 	/**
-	 * Links one step into a prepared class: {@code check} asks the aspects,
-	 * {@code copyOptions} and {@code openOptions} keep the options of an opening as
-	 * they were checked, {@code opened} and {@code failed} report how it ended.
-	 * {@code release} ends what {@code check} holds. {@code handOver} and
-	 * {@code finished} stand around a call that hands tasks to a pool.
+	 * Links one step into a prepared class. A step is a method of this class, such
+	 * as {@link #check}, that runs before or after a call.
 	 *
-	 * @param caller     the class making the call
+	 * @param caller     the calling class
 	 * @param step       the step
-	 * @param type       the types of the step
+	 * @param type       its types
 	 * @param owner      the class the call names
-	 * @param member     the name of the called method
-	 * @param descriptor the types of the called method
+	 * @param member     the called method
+	 * @param descriptor its types
 	 * @param form       how it is reached
 	 * @return the linked step
-	 * @throws ReflectiveOperationException never, the steps are methods of this class
+	 * @throws ReflectiveOperationException never
 	 */
 	@Nonnull
 	public static CallSite link(@Nonnull MethodHandles.Lookup caller, @Nonnull String step, @Nonnull MethodType type,
 			@Nonnull Class<?> owner, @Nonnull String member, @Nonnull MethodType descriptor, @Nonnull String form)
 			throws ReflectiveOperationException {
+		if ("ownReader".equals(step)) {
+			if (type.returnType() == ThreadFactory.class
+					|| type.returnType() == ForkJoinPool.ForkJoinWorkerThreadFactory.class) {
+				return new ConstantCallSite(MethodHandles.lookup()
+						.findStatic(JavaAspectJThreadSystemAdviceDefinitions.class, "chosenFactory",
+								MethodType.methodType(Object.class, Object.class))
+						.asType(type));
+			}
+			boolean ofClient = type.returnType() == Optional.class;
+			return new ConstantCallSite(MethodHandles.lookup().findStatic(
+					ofClient ? JavaAspectJNetworkSystemAdviceDefinitions.class : JavaAspectJFileSystemAdviceDefinitions.class,
+					ofClient ? "withoutAres" : type.returnType() == EntityResolver.class ? "chosenResolver" : "usedObject",
+					MethodType.methodType(Object.class, Object.class)).asType(type));
+		}
 		List<String> parameters = Arrays.stream(descriptor.parameterArray()).map(Class::getName).toList();
+		boolean forksBatch = AllAdvice.FORKED_BATCHES.matches(owner, member, parameters, receiver -> true);
 		List<Advice> advice = "<init>".equals(member) && JavaAspectJRewrittenClasses.checksItsConstruction(owner) ? List.of()
 				: AllAdvice.LIST.stream()
 						.filter(candidate -> candidate.calls().matches(owner, member, parameters, receiver -> true))
 						.toList();
-		if (advice.isEmpty()) {
-			return new ConstantCallSite(
-					type.returnType() == void.class ? MethodHandles.empty(type) : unchanged(step, type));
+		boolean givesFactory = "handFactory".equals(step)
+				&& AllAdvice.FACTORIES.matches(owner, member, parameters, receiver -> true)
+				&& !("<init>".equals(member) && owner.getClassLoader() != null);
+		if (advice.isEmpty() && !forksBatch && !givesFactory
+				&& !AllAdvice.WORKER_STARTS.matches(owner, member, parameters, receiver -> true)) {
+			return new ConstantCallSite(type.returnType() == void.class ? MethodHandles.empty(type)
+					: unchanged(step, type, form));
 		}
 		JavaAspectJCallCheck check = new JavaAspectJCallCheck(caller.lookupClass(), owner, member, descriptor, form,
 				advice);
 		MethodHandle handle = MethodHandles.lookup()
 				.findVirtual(JavaAspectJCallCheck.class, step,
 						MethodType.methodType(
-								step.endsWith("Options") || "handOver".equals(step) ? Object.class : void.class,
+								step.endsWith("Options") || step.endsWith("Factory") || "handOver".equals(step) || "copySource".equals(step)
+										|| "handHandler".equals(step) || "givenBatch".equals(step)
+										|| "watchSelector".equals(step)
+										? Object.class : void.class,
 								Object[].class))
 				.bindTo(check);
 		return new ConstantCallSite(handle.asCollector(Object[].class, type.parameterCount()).asType(type));
@@ -221,15 +300,21 @@ public final class JavaAspectJCallCheck {
 
 	/**
 	 * Returns the step that leaves the options or tasks as they are. The options are
-	 * the last value of their type, the tasks the first one after the object.
+	 * the last value of their type, the tasks the first one after the object, if
+	 * there is one, and what a call returned is the first value.
 	 *
 	 * @param step the step
 	 * @param type the types of the step
+	 * @param form how the called method is reached
 	 * @return the step
 	 */
 	@Nonnull
-	private static MethodHandle unchanged(@Nonnull String step, @Nonnull MethodType type) {
-		int position = "handOver".equals(step) ? 1 : type.parameterList().lastIndexOf(type.returnType());
+	private static MethodHandle unchanged(@Nonnull String step, @Nonnull MethodType type, @Nonnull String form) {
+		int position = switch (step) {
+		case "handOver" -> "static".equals(form) ? 0 : 1;
+		case "givenBatch" -> 0;
+		default -> type.parameterList().lastIndexOf(type.returnType());
+		};
 		return MethodHandles.permuteArguments(MethodHandles.identity(type.returnType()), type, position);
 	}
 
@@ -355,8 +440,14 @@ public final class JavaAspectJCallCheck {
 	 * @throws Throwable the refusal
 	 */
 	private void check(@Nonnull Object[] values) throws Throwable {
+		if (changesProxies) {
+			JavaAspectJNetworkSystemAdviceDefinitions.watchProxies();
+		}
 		if (!mayRunOtherCode) {
 			askAdvice(values);
+			if (changesXmlParser) {
+				CHANGES.get().push(joinPoint(values));
+			}
 			return;
 		}
 		Object[] held = JavaAspectJFileSystemAdviceDefinitions.holdTheTarget(joinPoint(values));
@@ -374,13 +465,20 @@ public final class JavaAspectJCallCheck {
 
 	/**
 	 * Ends what {@link #check} holds, when the call returned or threw or was
-	 * refused.
+	 * refused. An XML parser gets its checking resolver back, and Ares watches
+	 * proxies again.
 	 *
 	 * @param values not used
 	 */
 	private void release(@Nonnull Object[] values) {
 		if (mayRunOtherCode) {
 			JavaAspectJFileSystemAdviceDefinitions.releaseTheTarget(HELD.get().pop());
+		}
+		if (changesXmlParser) {
+			JavaAspectJFileSystemAdviceDefinitions.guardAgain(CHANGES.get().pop());
+		}
+		if (changesProxies) {
+			JavaAspectJNetworkSystemAdviceDefinitions.watchProxies();
 		}
 	}
 
@@ -404,7 +502,12 @@ public final class JavaAspectJCallCheck {
 				MethodHandles.Lookup lookup = MethodHandles.publicLookup();
 				Object instance = lookup
 						.findStatic(candidate.aspectClass(), "aspectOf", MethodType.methodType(candidate.aspectClass())).invoke();
-				lookup.unreflect(candidate.method()).invoke(instance, joinPoint);
+				MethodHandle asked = lookup.unreflect(candidate.method()).bindTo(instance);
+				if (candidate.method().getParameterCount() == 0) {
+					asked.invoke();
+				} else {
+					asked.invoke(joinPoint);
+				}
 			}
 		}
 		if (throughSuper && isAboutFiles()) {
@@ -421,6 +524,14 @@ public final class JavaAspectJCallCheck {
 	 */
 	@Nullable
 	private Object handOver(@Nonnull Object[] values) {
+		if (startsWorkers) {
+			boolean begun = isEnforcing();
+			if (begun) {
+				JavaAspectJThreadSystemAdviceDefinitions.beginStartingWorkers(joinPoint(values));
+			}
+			HAND_OVERS.get().push(begun);
+			return null;
+		}
 		Object given = values[onObject ? 1 : 0];
 		Object handedOver = given;
 		boolean opened = false;
@@ -428,6 +539,8 @@ public final class JavaAspectJCallCheck {
 			handedOver = JavaAspectJThreadSystemAdviceDefinitions.aspectOf().checkTaskBatch(joinPoint(values),
 					(Collection<?>) given);
 			opened = handedOver != given;
+		} else if (isEnforcing() && forksBatch) {
+			handedOver = JavaAspectJThreadSystemAdviceDefinitions.aspectOf().checkForkedBatch(joinPoint(values), given);
 		} else if (isEnforcing() && handsOverTask) {
 			opened = JavaAspectJThreadSystemAdviceDefinitions.aspectOf().checkSingleTaskHandOver(joinPoint(values));
 		}
@@ -436,12 +549,40 @@ public final class JavaAspectJCallCheck {
 	}
 
 	/**
+	 * Puts the factory of Ares before the one the code gives a pool.
+	 *
+	 * @param values the pool, if the call names one, and the factory
+	 * @return the factory to hand on
+	 */
+	@Nullable
+	private Object handFactory(@Nonnull Object[] values) {
+		return onObject
+				? JavaAspectJThreadSystemAdviceDefinitions.checkingFactoryFor(values[1], values[0],
+						throughSuper ? owner : values[0].getClass())
+				: JavaAspectJThreadSystemAdviceDefinitions.checkingFactory(values[0], null);
+	}
+
+	/**
+	 * Returns the batch the code handed over where the call returned the copy.
+	 *
+	 * @param values what the call returned, the copy and the batch
+	 * @return what the code gets back
+	 */
+	@Nullable
+	private Object givenBatch(@Nonnull Object[] values) {
+		return values[0] == values[1] ? values[2] : values[0];
+	}
+
+	/**
 	 * Ends what {@link #handOver} began, when the call returned or threw.
 	 *
 	 * @param values nothing
 	 */
 	private void finished(@Nonnull Object[] values) {
-		if (HAND_OVERS.get().pop()) {
+		boolean begun = HAND_OVERS.get().pop();
+		if (begun && startsWorkers) {
+			JavaAspectJThreadSystemAdviceDefinitions.endStartingWorkers();
+		} else if (begun) {
 			JavaAspectJThreadSystemAdviceDefinitions.closeTaskScope();
 		}
 	}
@@ -458,6 +599,65 @@ public final class JavaAspectJCallCheck {
 			return Class.forName(typeName, false, ClassLoader.getPlatformClassLoader()).isInstance(object);
 		} catch (ClassNotFoundException unknown) {
 			return true;
+		}
+	}
+
+	/**
+	 * Copies the source an XML parser is given, so that the check and the JDK see
+	 * the same.
+	 *
+	 * @param values the parser and the source
+	 * @return the copy, or the source itself for a parser that may keep it
+	 */
+	@Nullable
+	private Object copySource(@Nonnull Object[] values) {
+		return isAboutFiles() ? JavaAspectJFileSystemAdviceDefinitions.sourceFor(values[0], descriptor.parameterArray(),
+				throughSuper, values[1]) : values[1];
+	}
+
+	/**
+	 * Gives the handler of a {@code SAXParser} to its reader, so that Ares can check
+	 * the files the handler does not resolve.
+	 *
+	 * @param values the parser and the handler
+	 * @return the handler still to be passed on, or {@code null}
+	 */
+	@Nullable
+	private Object handHandler(@Nonnull Object[] values) {
+		return isAboutFiles() ? JavaAspectJFileSystemAdviceDefinitions.handedToReader(values[0],
+				descriptor.parameterArray(), values[1]) : values[1];
+	}
+
+	/**
+	 * Puts the selector of Ares before the one an HTTP client is given, or before a
+	 * new default one.
+	 *
+	 * @param values the selector
+	 * @return the selector to pass on, or {@code null}
+	 */
+	@Nullable
+	private Object watchSelector(@Nonnull Object[] values) {
+		if (!changesProxies) {
+			return values[0];
+		}
+		if (!"setDefault".equals(member)) {
+			return JavaAspectJNetworkSystemAdviceDefinitions.watched(values[0]);
+		}
+		return setsTheDefaultOfTheJdk() ? JavaAspectJNetworkSystemAdviceDefinitions.watchedDefault(values[0])
+				: values[0];
+	}
+
+	/**
+	 * Whether the reference leads to the JDK, not to a method of the same name that
+	 * a subclass declares.
+	 *
+	 * @return whether it does
+	 */
+	private boolean setsTheDefaultOfTheJdk() {
+		try {
+			return owner.getMethod("setDefault", ProxySelector.class).getDeclaringClass() == ProxySelector.class;
+		} catch (NoSuchMethodException hidden) {
+			return false;
 		}
 	}
 
@@ -500,10 +700,17 @@ public final class JavaAspectJCallCheck {
 	/**
 	 * Reports what the call returned, as the advice after a direct call does.
 	 *
-	 * @param values the returned object
+	 * @param values the returned object, and the object asked if there is one
 	 */
 	private void opened(@Nonnull Object[] values) {
 		CREATING.remove();
+		if (values[0] instanceof HttpClient client) {
+			if ("build".equals(member) && onObject && values[1] instanceof HttpClient.Builder builder) {
+				JavaAspectJNetworkSystemAdviceDefinitions.rememberClient(client, builder.getClass());
+			} else if ("newHttpClient".equals(member) && owner == HttpClient.class) {
+				JavaAspectJNetworkSystemAdviceDefinitions.rememberClient(client, owner);
+			}
+		}
 		if (isEnforcing() && isAboutFiles()) {
 			JavaAspectJFileSystemAdviceDefinitions.rememberOpened(values[0], onObject);
 		}

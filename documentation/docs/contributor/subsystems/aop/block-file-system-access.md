@@ -303,6 +303,7 @@ Read APIs listed below access file contents or metadata without modifying them.
 | java.nio.file.Files | newDirectoryStream | ✅ | ✅ |
 | java.nio.file.Files | walk | ✅ | ✅ |
 | java.nio.file.Files | walkFileTree | ✅ | ✅ |
+| java.nio.file.Watchable | register | ✅ | ✅ |
 | java.nio.file.spi.FileSystemProvider | newDirectoryStream | ✅ | ✅ |
 | javax.swing.filechooser.FileSystemView | getFiles | ✅ | ✅ |
 | javax.swing.filechooser.FileSystemView | getChild | ✅ | ✅ |
@@ -310,7 +311,7 @@ Read APIs listed below access file contents or metadata without modifying them.
 
 **Opens a named file inside the Java library**
 
-AspectJ sees only the call the student code makes, so each method that opens its file inside the library needs a pointcut of its own. Byte Buddy sees the inner opening, unless the library opens the file later on another thread or natively. Then it checks the call as well. The tables name the methods that Ares checks. `JdkFileOpeningCoverageTest` searches the running Java library for methods of general use that hand a `File`, a `Path` or a text on to an opening. It fails when one that it finds has no pointcut for its parameters, or when the lists of the two backends drift apart. Byte Buddy still refuses `CatalogManager` even for a permitted file, because it takes the `file:` address that the parser gets for a file name. For `ICC_Profile.getInstance(String)` AspectJ repeats the search of the library in `colourProfileFile()` and checks the file found. Where the code replaced the table of the system properties, Ares allows only a policy that covers every file.
+AspectJ sees only the call the student code makes, so each method that opens its file inside the library needs a pointcut of its own. Byte Buddy sees the inner opening, unless the library opens the file later on another thread or natively. Then it checks the call as well. The tables name the methods that Ares checks. `JdkFileOpeningCoverageTest` searches the running Java library for methods of general use that hand a `File`, a `Path` or a text on to an opening. It fails when one that it finds has no pointcut for its parameters, or when the lists of the two backends drift apart. `CatalogManager` hands the XML parser a `file:` address, which both backends read as the file it names. For `ICC_Profile.getInstance(String)` AspectJ repeats the search of the library in `colourProfileFile()` and checks the file found. Where the code replaced the table of the system properties, Ares allows only a policy that covers every file.
 
 | Class (fully qualified) | Method | Pointcut in AspectJ | Pointcut in Byte Buddy |
 | --- | --- | --- | --- |
@@ -413,6 +414,10 @@ Write APIs listed below modify existing content or attributes.
 | java.util.logging.FileHandler | close | ✅ | ✅ |
 | java.util.zip.InflaterOutputStream | `<new>` | ✅ | ✅ |
 | javax.print.DocPrintJob | print | ✅ | ✅ |
+
+> **Note:** Ares checks a new `FileHandler` by the files its pattern can name, see `logFilesToCheck()`. Files that do not exist, the lock file among them, need the create rule. So does the folder of the names that a higher unique number gives. Files that exist need the overwrite rule. A handler that keeps several files or has a size limit writes to its own files again and needs both rules for all of them. Byte Buddy sees the Java library delete the lock file and rename older logs as well. `isLogHandlerTidyingUp()` lets these steps pass where the rules of the opening cover the files.
+
+> **Note:** Code can extend a stream, reader, writer or `Properties` and keep text in a field or take text in its constructor. That text is no path. Both backends skip the constructor of a student class itself and check its `super(...)` call and what it does inside. They skip the fields a student class declares, and a method that only shares its name with a library method. In Precompile, AspectJ has no agent that sees `super(...)`, so it still checks the values given to such a constructor.
 
 **Writes a named file inside the Java library**
 
@@ -548,6 +553,8 @@ Link creation APIs and conditional creates (e.g., `FileChannel.open` with create
 | java.nio.file.Files | createTempDirectory | ✅ | ✅ |
 | java.nio.file.spi.FileSystemProvider | createDirectory | ✅ | ✅ |
 
+> **Note:** `checkTempFolderCreationSpecialCase()` checks `Files.createTempDirectory` by the folder that holds the new one, the named or the default one. The start of the name is no path. `File.mkdirs` and `Files.createDirectories` make the missing folders above a permitted one as well. AspectJ checks only the call. Byte Buddy sees each step and lets these pass in `isCreationOfAMissingParent()`, but only a folder strictly above a path of the create list, and only while the library method itself makes it.
+
 ---
 
 <a id="25-what-are-the-monitored-delete-operations"></a>
@@ -587,13 +594,16 @@ Delete APIs listed below can remove files and empty directories.
 
 **Monitored in delete pointcuts too (can delete source file)**
 
-> **Note:** Both backends monitor `Files.move`, `FileSystemProvider.move` and `SecureDirectoryStream.move` under READ, WRITE and DELETE, since a move reads and deletes its source and writes its target. The read and delete firings check the source, the write firing the target. The source needs read and delete. The target needs create when it is missing and overwrite when it exists. `copy` stays out of the delete pointcuts of both backends, because copying does not delete the source.
+> **Note:** Both backends monitor `Files.move`, `FileSystemProvider.move`, `SecureDirectoryStream.move` and `File.renameTo` under READ, WRITE and DELETE, since a move reads and deletes its source and writes its target. The read and delete firings check the source, the write firing the target. The source needs read and delete. The target needs create when it is missing and overwrite when it exists. `copy` stays out of the delete pointcuts of both backends, because copying does not delete the source.
 
 | Class (fully qualified) | Method | Pointcut in AspectJ | Pointcut in Byte Buddy |
 | --- | --- | --- | --- |
+| java.io.File | renameTo | ✅ | ✅ |
 | java.nio.file.Files | move | ✅ | ✅ |
 | java.nio.file.spi.FileSystemProvider | move | ✅ | ✅ |
 | java.nio.file.SecureDirectoryStream | move | ✅ | ✅ |
+
+> **Note:** Output thrown away with `Redirect.DISCARD` needs no file rule. Byte Buddy sees the opening of the null device for it and lets exactly that opening pass.
 
 > **Note:** Both backends check a process redirect where the code names the file. `ProcessBuilder.redirectOutput`, `redirectError`, `Redirect.to` and `Redirect.appendTo` count as a write: a create for a missing file, an overwrite for an existing one. `redirectInput` and `Redirect.from` count as a read. On Windows the Java runtime opens a redirect file natively when the process starts, so no later check sees it. A file that `Redirect.appendTo` names before it exists is therefore checked only as a create on Windows, even when a later start of the same builder appends to it. The static checks list these methods too, so a policy without any file rule refuses them before the tests run.
 
@@ -614,7 +624,7 @@ Execute APIs listed below trigger execution-like behaviour on files.
 
 **Executes the file on the console (command line execution)**
 
-> **Note:** `ProcessBuilder.start()` and `Runtime.exec()` are handled by the **Command System** rather than the File System in both AspectJ and Byte Buddy modes, as they execute commands rather than individual files. `ProcessBuilder.startPipeline()` has no direct pointcut in either the file system or the command system; it is only caught indirectly (an attribute-filter rule exists for it, and its internal thread creation triggers the Thread system). The File System pointcuts for execute only cover library loading (`load`/`loadLibrary`) and Desktop launches.
+> **Note:** `ProcessBuilder.start()` and `Runtime.exec()` are handled by the **Command System** rather than the File System in both AspectJ and Byte Buddy modes, as they execute commands rather than individual files. The Command System handles `ProcessBuilder.startPipeline()` too. The File System pointcuts for execute only cover library loading (`load`/`loadLibrary`) and Desktop launches.
 
 | Class (fully qualified) | Method | Pointcut in AspectJ | Pointcut in Byte Buddy |
 | --- | --- | --- | --- |
@@ -1312,6 +1322,9 @@ Object[] filteredParameters = filterVariables(parameters, parameterIgnoreRule);
 | `Files.write(path, bytes, ...)` | Only parameter 0 (the `Path`) | The written content is not a path |
 | `Files.newDirectoryStream(dir, glob)` | Only parameter 0 (the directory `Path`) | The glob filters entry names and never grants directory access |
 | `Files.readString(path, cs)` | Only parameter 0 (the `Path`) | The charset is not a path |
+| `Files.setAttribute(path, name, value, ...)` | Only parameter 0 (the `Path`) | The name and the value of an attribute are not paths. The same holds for `FileSystemProvider.setAttribute` of the JDK |
+| `UserDefinedFileAttributeView.write(name, bytes)` | Nothing (all parameters ignored) | The name of an attribute is not a path. This counts only for the views of the JDK |
+| `DocumentBuilder.parse(...)`, `SAXParser.parse(...)` | Only parameter 0 (the document) | The last text beside an `InputStream` is the address from which the parser looks up other files. A `file:` address given as text counts as the file it names, even with blanks or `url:` in front. Ares does not read one with a blank at its end |
 | `Runtime.exec(cmd, ...)` | Only parameter 0 (the command) | Flags like `"-c"` are not paths |
 | `RandomAccessFile.<new>(file, mode)` | Only parameter 0 (the file) | The mode string (`"r"`/`"rw"`/...) is not a path |
 | `DataOutputStream.writeUTF/writeChars/writeBytes(String)` | Nothing (all parameters ignored) | The argument is payload, never a path; the underlying file was validated when the `FileOutputStream` was opened |
@@ -1322,7 +1335,7 @@ Object[] filteredParameters = filterVariables(parameters, parameterIgnoreRule);
 
 **Some questions the JDK asks for itself pass without a rule.** Under instrumentation, `isExemptInspection()` lets it ask about its stored font list, class files and archives while a class loads, files a class loader looks up, and the places where it searches for a colour profile. A profile name with `.` or `..` as a part gets no such exemption.
 
-**A path inside a ZIP or JAR archive counts as the archive itself.** `newFileSystem(Path, ...)` needs the read rule of the archive, and the create rule too when the archive is missing. `ARCHIVES_OPENED_UNDER_CHECK` then holds the returned file system with the real path of its archive. Reading an entry needs the read rule of the archive. Every change inside, a deletion included, needs its overwrite rule, or its create rule when the checked call made the archive. Ares remembers a file system only when it is the one of the archive the checked call named, so it never takes an inner opening for the outer one. AspectJ remembers none while the class path adds a file system provider to those of the Java library, since such a provider can return another archive. AspectJ remembers an archive only when opening it runs no foreign code. The settings must be a `HashMap`, `LinkedHashMap`, `Map.of`, `Collections.emptyMap` or `Collections.singletonMap` that holds only texts, whole numbers and booleans. An `encoding` among them must be `UTF-8`, `US-ASCII` or `ISO-8859-1`. Ares does not remember an archive opened through a `URI`, a class loader, a link or another archive, nor any other file system, so it still refuses their entries. Under instrumentation, the advice sees the JDK write the archive back on closing. That passes only for an archive the policy lets the code change, and only as a direct step of the JDK's own `ZipFileSystem`. The JDK puts a large new entry, and the copy of an entry that a `FileChannel` works on, into a temporary file beside the archive. The check of the entry decides about those files.
+**A path inside a ZIP or JAR archive counts as the archive itself.** `newFileSystem(Path, ...)` needs the read rule of the archive, and the create rule too when the archive is missing. For `newFileSystem(URI, ...)`, `withArchiveAsPath()` first puts the path of the archive in place of a `jar:` address. It reads the address as the JDK does: up to the first `!/`, and without decoding it first. `ARCHIVES_OPENED_UNDER_CHECK` then holds the returned file system with the real path of its archive. Reading an entry needs the read rule of the archive. Every change inside, a deletion included, needs its overwrite rule, or its create rule when the checked call made the archive. Ares remembers a file system only when it is the one of the archive the checked call named, so it never takes an inner opening for the outer one. AspectJ remembers none while the class path adds a file system provider to those of the Java library, since such a provider can return another archive. AspectJ remembers an archive only when opening it runs no foreign code. The settings must be a `HashMap`, `LinkedHashMap`, `Map.of`, `Collections.emptyMap` or `Collections.singletonMap` that holds only texts, whole numbers and booleans. An `encoding` among them must be `UTF-8`, `US-ASCII` or `ISO-8859-1`. AspectJ does not remember an archive opened with a class loader, while instrumentation sees the provider of the JDK open it and remembers it. Ares does not remember an archive opened through a link or another archive, nor any other file system, so it still refuses their entries. Under instrumentation, the advice sees the JDK write the archive back on closing. That passes only for an archive the policy lets the code change, and only as a direct step of the JDK's own `ZipFileSystem`. The JDK puts a large new entry, and the copy of an entry that a `FileChannel` works on, into a temporary file beside the archive. The check of the entry decides about those files.
 
 **4. Result**
 
@@ -1391,9 +1404,11 @@ for (Object variable : filteredVariables) {
 - **`candidate`** (Path): Canonicalised path of the file being accessed (all symlinks resolved via `toRealPath()`, or via the deepest existing ancestor when the target does not exist yet)
 - **`allowNonExistingPaths`** (boolean): Whether missing paths are allowed for this action (e.g., create/delete)
 - **`allowedPath`** (Path): Canonicalised allowed path prefix (same resolution rules as the candidate)
-- **`variableToPath()`** (method): Helper that converts `String`, `Path`, `File`, and `URI`/`URL` values with a `file` scheme to a normalised absolute `Path`; other types (and non-`file` URIs/URLs) are ignored
+- **`variableToPath()`** (method): Helper that converts `String`, `Path`, `File`, and `URI`/`URL` values with a `file` scheme to a normalised absolute `Path`; other types (and non-`file` URIs/URLs) are ignored. A name Java cannot turn into a path gives no path here either, as `refuseUnreadableNames()` has already judged it
 - **`resolveExistingAncestorRealPath()`** (method): Helper that resolves symlinks in the deepest existing ancestor of a non-existing path and re-appends the remaining segments
 - **`pathMatches()`** (method): Helper that canonicalises the allowed path and checks whether the candidate starts with it
+
+**A name that is no path comes first.** `Path.of` rejects some names the operating system still opens, such as `notes.txt::$DATA` on Windows. Before the comparison above, `refuseUnreadableNames()` looks for such a name in the receiver and the filtered parameters. `file:` addresses that name no file count too. For a `URL`, `fileOpenedAt()` finds the file that the JDK opens, which takes more spellings than `Path.of(URI)`. Only the rule `"*"` allows an unreadable name, and none of the exceptions in 5.4.5 applies. A write needs that rule for overwriting and for creating, and an opening for reading and writing needs it for reading as well. Passing this step is not enough for a change: `refuseChangeOfProtectedPath()` runs afterwards and cannot read the name either. It refuses every change under it while `pathsProtectedFromChange` is set, as in every Postcompile run with a policy. Precompile leaves it unset, so there the rule `"*"` is enough. `checkInspection()` does the same for a question about a file. Text that names no file is left alone: the parts of a temporary file's name, the name of a resource, and the text given to a constructor of the student's own class. `refuseChangeOfProtectedPath()` can still refuse such a text when the class is a `Writer`, as it takes every argument for a possible target. For a class of the student, instrumentation checks the constructor of the JDK that opens the file. AspectJ sees only the outer constructor, so it checks the text when the class extends one of `CLASSES_OPENING_A_NAMED_FILE`. Fields of an object stay out of this check, as they often hold free text.
 
 **4. Result**
 
@@ -1501,7 +1516,7 @@ throw new SecurityException(localize(
     systemMethodToCheck,                                       // de.student.StudentCode.exploit
     localizeAction(messageAction),                             // "read" (the reported verb; "create" is aliased to
                                                                // "overwrite" for truncating writers, see below)
-    illegallyInteractedThroughParameter,                       // "/etc/passwd"
+    shownPath(illegallyInteractedThroughParameter),            // "/etc/passwd"
     describeDeniedCall(thisJoinPoint, fullMethodSignature)     // "java.nio.file.Files.readString(java.nio.file.Path)"
         + describeCaller(studentCalledMethod),                 // " (called by org.junit.TestClass.testStudent)"
     buildDenialReason("file", actionToCheck, noAllowRuleConfigured)
@@ -1514,7 +1529,7 @@ This is the AspectJ form for a path found in the parameters; Ares reports a path
 
 - **`systemMethodToCheck`** (String): From 5.2.2 - the student method that attempted the file access (e.g., `"de.student.StudentCode.exploit"`)
 - **`messageAction`** (String): The reported operation verb, the checked action from 5.3. An opening for writing reports `"create"` for a missing file and `"overwrite"` for an existing one
-- **`illegallyInteractedThroughParameter`** (String): From 5.4.3/5.4.4 - the forbidden file path that was accessed (e.g., `"/etc/passwd"`)
+- **`illegallyInteractedThroughParameter`** (String): From 5.4.3/5.4.4 - the forbidden file path that was accessed (e.g., `"/etc/passwd"`). `shownPath(...)` cuts the project folder off a file inside it
 - **`fullMethodSignature`** (String): From section 4.1 - complete method signature showing exactly which method was called (e.g., `"java.nio.file.Files.readString(java.nio.file.Path)"`)
 - **`studentCalledMethod`** (String): From 5.2.3 - the test method that invoked the student code (e.g., `"org.junit.TestClass.testStudent"`); omitted from the message when null
 - **`noAllowRuleConfigured`** (boolean): `true` when the policy allows the checked action for no path at all

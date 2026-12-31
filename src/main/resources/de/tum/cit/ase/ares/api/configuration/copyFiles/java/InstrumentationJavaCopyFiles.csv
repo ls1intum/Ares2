@@ -2,7 +2,7 @@ Source,Value,Target
 aop/java/instrumentation/advice/IgnoreValues.java,1,ares/api/aop/java/instrumentation/advice/IgnoreValues.java
 aop/java/instrumentation/advice/JavaInstrumentationAdviceAbstractToolbox.java,13,ares/api/aop/java/instrumentation/advice/JavaInstrumentationAdviceAbstractToolbox.java
 aop/java/instrumentation/advice/FileTarget.java,2,ares/api/aop/java/instrumentation/advice/FileTarget.java
-aop/java/instrumentation/advice/AresSecurityViolation.java,1,ares/api/aop/java/instrumentation/advice/AresSecurityViolation.java
+aop/java/instrumentation/advice/AresSecurityViolation.java,2,ares/api/aop/java/instrumentation/advice/AresSecurityViolation.java
 aop/java/instrumentation/advice/NetworkTarget.java,2,ares/api/aop/java/instrumentation/advice/NetworkTarget.java
 aop/java/instrumentation/advice/ThreadTarget.java,2,ares/api/aop/java/instrumentation/advice/ThreadTarget.java
 aop/java/instrumentation/advice/CommandTarget.java,2,ares/api/aop/java/instrumentation/advice/CommandTarget.java
@@ -17,6 +17,7 @@ aop/java/instrumentation/advice/JavaInstrumentationInspectPathMethodAdvice.java,
 aop/java/instrumentation/advice/JavaInstrumentationOpenWithOptionSetMethodAdvice.java,1,ares/api/aop/java/instrumentation/advice/JavaInstrumentationOpenWithOptionSetMethodAdvice.java
 aop/java/instrumentation/advice/JavaInstrumentationOverwritePathMethodAdvice.java,1,ares/api/aop/java/instrumentation/advice/JavaInstrumentationOverwritePathMethodAdvice.java
 aop/java/instrumentation/advice/JavaInstrumentationExecutePathMethodAdvice.java,1,ares/api/aop/java/instrumentation/advice/JavaInstrumentationExecutePathMethodAdvice.java
+aop/java/instrumentation/advice/JavaInstrumentationFinishWorkerMethodAdvice.java,1,ares/api/aop/java/instrumentation/advice/JavaInstrumentationFinishWorkerMethodAdvice.java
 aop/java/instrumentation/advice/JavaInstrumentationLoadLibraryMethodAdvice.java,1,ares/api/aop/java/instrumentation/advice/JavaInstrumentationLoadLibraryMethodAdvice.java
 aop/java/instrumentation/advice/JavaInstrumentationLibraryLoadWeaveRecord.java,1,ares/api/aop/java/instrumentation/advice/JavaInstrumentationLibraryLoadWeaveRecord.java
 aop/java/instrumentation/advice/JavaInstrumentationDeletePathMethodAdvice.java,1,ares/api/aop/java/instrumentation/advice/JavaInstrumentationDeletePathMethodAdvice.java
@@ -31,7 +32,10 @@ aop/java/instrumentation/advice/JavaInstrumentationExecuteCommandMethodAdvice.ja
 aop/java/instrumentation/pointcut/JavaInstrumentationBindingDefinitions.java,25,ares/api/aop/java/instrumentation/pointcut/JavaInstrumentationBindingDefinitions.java
 aop/java/instrumentation/pointcut/JavaInstrumentationPointcutDefinitions.java,2,ares/api/aop/java/instrumentation/pointcut/JavaInstrumentationPointcutDefinitions.java
 aop/java/instrumentation/JavaInstrumentationAgent.java,21,ares/api/aop/java/instrumentation/JavaInstrumentationAgent.java
+aop/java/instrumentation/CallSiteTransformer.java,1,ares/api/aop/java/instrumentation/CallSiteTransformer.java
 aop/java/instrumentation/RecordMethodsPassThrough.java,1,ares/api/aop/java/instrumentation/RecordMethodsPassThrough.java
+aop/java/instrumentation/advice/JavaInstrumentationAcceptNetworkMethodAdvice.java,1,ares/api/aop/java/instrumentation/advice/JavaInstrumentationAcceptNetworkMethodAdvice.java
+aop/java/instrumentation/advice/JavaInstrumentationChooseProxyMethodAdvice.java,1,ares/api/aop/java/instrumentation/advice/JavaInstrumentationChooseProxyMethodAdvice.java
 aop/java/instrumentation/advice/JavaInstrumentationConnectNetworkConstructorAdvice.java,1,ares/api/aop/java/instrumentation/advice/JavaInstrumentationConnectNetworkConstructorAdvice.java
 aop/java/instrumentation/advice/JavaInstrumentationConnectNetworkMethodAdvice.java,1,ares/api/aop/java/instrumentation/advice/JavaInstrumentationConnectNetworkMethodAdvice.java
 aop/java/instrumentation/advice/JavaInstrumentationReceiveNetworkConstructorAdvice.java,1,ares/api/aop/java/instrumentation/advice/JavaInstrumentationReceiveNetworkConstructorAdvice.java

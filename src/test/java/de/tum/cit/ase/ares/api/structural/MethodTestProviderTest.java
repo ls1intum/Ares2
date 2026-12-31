@@ -79,6 +79,20 @@ class MethodTestProviderTest {
 		}
 	}
 
+	/** A class with one method that takes any number of arguments. */
+	static final class VariableArguments {
+
+		/**
+		 * Counts its arguments.
+		 *
+		 * @param values the arguments
+		 * @return how many there are
+		 */
+		static int count(String... values) {
+			return values.length;
+		}
+	}
+
 	/** The folder a scanned project is written to. */
 	@TempDir
 	Path root;
@@ -195,5 +209,28 @@ class MethodTestProviderTest {
 			assertThatThrownBy(() -> ScannedProject.runAll(failing)).isInstanceOf(AssertionFailedError.class)
 					.hasMessage(singleFailure("structural.method.return", "single"));
 		}
+	}
+
+	/**
+	 * A method with a variable number of arguments has only the modifiers written
+	 * in its source, and any other is still reported.
+	 */
+	@Test
+	void aMethodWithVariableArgumentsHasOnlyItsWrittenModifiers() {
+		assertThatCode(() -> checkVariableArguments("\"static\"")).doesNotThrowAnyException();
+		assertThatThrownBy(() -> checkVariableArguments("\"static\",\"transient\""))
+				.isInstanceOf(AssertionFailedError.class);
+		assertThatThrownBy(() -> checkVariableArguments("\"public\",\"static\""))
+				.isInstanceOf(AssertionFailedError.class);
+	}
+
+	/**
+	 * Checks {@link VariableArguments} against the given modifiers.
+	 *
+	 * @param modifiers the expected modifiers, as quoted JSON strings
+	 */
+	private static void checkVariableArguments(String modifiers) {
+		MethodTestProvider.checkMethods("VariableArguments", VariableArguments.class, StructuralTestProvider
+				.parseJsonArray(SINGLE_DESCRIPTION.formatted("count", "int", "String[]", modifiers, "")));
 	}
 }

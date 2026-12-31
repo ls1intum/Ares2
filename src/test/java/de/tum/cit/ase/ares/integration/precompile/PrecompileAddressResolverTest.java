@@ -267,7 +267,7 @@ class PrecompileAddressResolverTest {
 				    }
 				    public static void main(String[] arguments) throws Exception {
 				        if (arguments[0].equals("lookUpFirst")) {
-				            java.net.InetAddress.getByName("localhost");
+				            java.net.InetAddress.class.getMethod("getByName", String.class).invoke(null, "localhost");
 				        }
 				        attempt("BY_NAME", example.resolver.ConnectSubject::byName);
 				        attempt("UNLISTED", example.resolver.ConnectSubject::unlisted);

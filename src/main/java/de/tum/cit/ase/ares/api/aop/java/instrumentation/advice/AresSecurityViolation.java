@@ -1,5 +1,10 @@
 package de.tum.cit.ase.ares.api.aop.java.instrumentation.advice;
 
+import java.lang.reflect.Field;
+import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.function.Supplier;
+
 /**
  * The error Ares throws when it blocks an action of student code. Besides the
  * full message it keeps the kind, action and target separately, so the report
@@ -60,7 +65,46 @@ public final class AresSecurityViolation extends SecurityException {
 				|| caller.getClassLoader() != AresSecurityViolation.class.getClassLoader()) {
 			return new SecurityException(message);
 		}
-		return new AresSecurityViolation(kind, String.valueOf(action), String.valueOf(target), message);
+		AresSecurityViolation violation = new AresSecurityViolation(kind, String.valueOf(action),
+				String.valueOf(target), message);
+		note(violation.kind, violation.action, violation.target, message);
+		return violation;
+	}
+
+	/**
+	 * Adds a refusal to the sink of the test this thread belongs to, unless the
+	 * sink holds it already or is full, so a refusal that is caught can still be
+	 * shown. Without a sink, as in a generated exercise, nothing is kept.
+	 *
+	 * @param refusal the kind, action, target and message.
+	 */
+	private static void note(String... refusal) {
+		AtomicReferenceArray<String[]> sink = sinkOfThisThread();
+		for (int i = 0; sink != null && i < sink.length(); i++) {
+			if (sink.compareAndSet(i, null, refusal)
+					|| Arrays.equals(sink.get(i), 0, refusal.length, refusal, 0, refusal.length)) {
+				return;
+			}
+		}
+	}
+
+	/**
+	 * Reads the sink from the settings the checks of this package use. If it cannot
+	 * be read, only the note is lost: the action is refused either way.
+	 *
+	 * @return the sink, or {@code null} if nothing is collected.
+	 */
+	@SuppressWarnings("unchecked")
+	private static AtomicReferenceArray<String[]> sinkOfThisThread() {
+		try {
+			Field sinks = Class.forName("de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings")
+					.getDeclaredField("refusalSinks");
+			sinks.setAccessible(true);
+			Object ofEachThread = sinks.get(null);
+			return ofEachThread == null ? null : ((Supplier<AtomicReferenceArray<String[]>>) ofEachThread).get();
+		} catch (@SuppressWarnings("unused") ReflectiveOperationException unreadable) {
+			return null;
+		}
 	}
 
 	/**

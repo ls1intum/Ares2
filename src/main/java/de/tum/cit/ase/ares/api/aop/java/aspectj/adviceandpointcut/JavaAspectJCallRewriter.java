@@ -75,6 +75,35 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 					+ "Ljava/lang/invoke/CallSite;",
 			false);
 
+	/** The descriptor of the source an XML parser reads. */
+	@Nonnull
+	private static final String XML_SOURCE = "Lorg/xml/sax/InputSource;";
+
+	/**
+	 * The methods that return the reader, parser or resolver inside another one, or
+	 * the proxy selector of an HTTP client.
+	 */
+	@Nonnull
+	private static final Set<String> READER_GETTERS = Set.of("getXMLReader()Lorg/xml/sax/XMLReader;",
+			"getParent()Lorg/xml/sax/XMLReader;", "getParser()Lorg/xml/sax/Parser;",
+			"getEntityResolver()Lorg/xml/sax/EntityResolver;", "proxy()Ljava/util/Optional;",
+			"getThreadFactory()Ljava/util/concurrent/ThreadFactory;",
+			"getFactory()Ljava/util/concurrent/ForkJoinPool$ForkJoinWorkerThreadFactory;");
+
+	/** The descriptor of what chooses the proxies of an HTTP client. */
+	@Nonnull
+	private static final String PROXY_SELECTOR = "Ljava/net/ProxySelector;";
+
+	/** The descriptors of the factories a pool makes its threads with. */
+	@Nonnull
+	private static final Set<String> THREAD_FACTORIES = Set.of("Ljava/util/concurrent/ThreadFactory;",
+			"Ljava/util/concurrent/ForkJoinPool$ForkJoinWorkerThreadFactory;");
+
+	/** The descriptors of the handlers a {@code SAXParser} is given. */
+	@Nonnull
+	private static final Set<String> XML_HANDLERS = Set.of("Lorg/xml/sax/helpers/DefaultHandler;",
+			"Lorg/xml/sax/HandlerBase;");
+
 	/** The descriptor of an array of options for opening a file. */
 	@Nonnull
 	private static final String OPTION_ARRAY = "[Ljava/nio/file/OpenOption;";
@@ -83,9 +112,9 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 	@Nonnull
 	private static final String OPTION_SET = "Ljava/util/Set;";
 
-	/** The descriptor of a collection, which holds the tasks of a batch. */
+	/** The descriptors of a collection and an array holding a batch of tasks. */
 	@Nonnull
-	private static final String BATCH = "Ljava/util/Collection;";
+	private static final Set<String> BATCHES = Set.of("Ljava/util/Collection;", "[Ljava/util/concurrent/ForkJoinTask;");
 
 	/** Creates the transformer. */
 	JavaAspectJCallRewriter() {
@@ -139,7 +168,8 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 		try {
 			Set<String> checkedOverrides = new HashSet<>();
 			byte[] rewritten = rewrite(classFile, checkedOverrides);
-			JavaAspectJRewrittenClasses.add(loader, className.replace('/', '.'), checkedOverrides);
+			JavaAspectJRewrittenClasses.add(loader, className.replace('/', '.'), checkedOverrides,
+					JavaAspectJUnobservableAccessCheck.bridgesOf(classFile));
 			return rewritten;
 		} catch (RuntimeException | Error unchanged) {
 			return null;
@@ -205,7 +235,8 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 	 * @return {@code false} if it never does
 	 */
 	private static boolean mayHandOver(@Nonnull String owner, @Nonnull String name, @Nonnull String descriptor) {
-		return !descriptor.startsWith("()") && Checked.HAND_OVERS.hasName(owner.replace('/', '.'), name);
+		return Checked.HAND_OVERS.hasName(owner.replace('/', '.'), name)
+				&& (!descriptor.startsWith("()") || Checked.WORKER_STARTS.hasName(owner.replace('/', '.'), name));
 	}
 
 	/** Holds the checked calls, read when the agent starts. */
@@ -218,8 +249,14 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 
 		/** The calls that hand tasks to a pool. */
 		@Nonnull
-		private static final JavaAspectJCheckedCalls HAND_OVERS = JavaAspectJCheckedCalls
-				.ofPointcuts(JavaAOPTestCaseSupported.THREAD_CREATION, Set.of("taskBatchCalls", "taskHandingCalls"));
+		private static final JavaAspectJCheckedCalls HAND_OVERS = JavaAspectJCheckedCalls.ofPointcuts(
+				JavaAOPTestCaseSupported.THREAD_CREATION,
+				Set.of("taskBatchCalls", "taskHandingCalls", "forkingBatchCalls", "workerStartingCalls"));
+
+		/** The pool calls that can start threads without a task. */
+		@Nonnull
+		private static final JavaAspectJCheckedCalls WORKER_STARTS = JavaAspectJCheckedCalls
+				.ofPointcuts(JavaAOPTestCaseSupported.THREAD_CREATION, Set.of("workerStartingCalls"));
 	}
 
 	/** Rewrites one class while ASM reads it. */
@@ -322,6 +359,30 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 		}
 
 		/**
+		 * Whether a call may return the guard Ares put before an XML reader, parser,
+		 * resolver or proxy selector.
+		 *
+		 * @param name       the method name
+		 * @param descriptor the method descriptor
+		 * @return {@code false} if it never does
+		 */
+		private static boolean mayReturnGuard(@Nonnull String name, @Nonnull String descriptor) {
+			return READER_GETTERS.contains(name + descriptor);
+		}
+
+		/**
+		 * Replaces a guard the call returned by the reader, parser, resolver or proxy
+		 * selector of the code.
+		 *
+		 * @param method the method to write to
+		 * @param target the called method
+		 */
+		private static void visitOwnReader(@Nonnull MethodVisitor method, @Nonnull Target target) {
+			String type = Type.getReturnType(target.descriptor()).getDescriptor();
+			visitStep(method, "ownReader", "(" + type + ")" + type, target);
+		}
+
+		/**
 		 * Adds the hidden method a reference is led through.
 		 *
 		 * @param reference     the reference
@@ -395,17 +456,63 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 				visitStep(method, "copyOptions", "(" + type + ")" + type, target);
 				method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, options));
 			}
+			if (reference.getTag() != Opcodes.H_INVOKESTATIC
+					&& JavaAspectJUnobservableAccessCheck.readsXmlSource(reference.getName(), reference.getDesc())) {
+				String type = parameters.get(1).getDescriptor();
+				method.visitVarInsn(Opcodes.ALOAD, 0);
+				method.visitVarInsn(Opcodes.ALOAD, slotOf(parameters, 1));
+				visitStep(method, "copySource", "(" + parameters.get(0).getDescriptor() + type + ")" + type, target);
+				method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, 1));
+			}
+			if (reference.getTag() != Opcodes.H_INVOKESTATIC && "parse".equals(reference.getName())
+					&& parameters.size() > 2 && XML_HANDLERS.contains(parameters.get(2).getDescriptor())) {
+				String type = parameters.get(2).getDescriptor();
+				method.visitVarInsn(Opcodes.ALOAD, 0);
+				method.visitVarInsn(Opcodes.ALOAD, slotOf(parameters, 2));
+				visitStep(method, "handHandler", "(" + parameters.get(0).getDescriptor() + type + ")" + type, target);
+				method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, 2));
+			}
+			int selector = reference.getTag() == Opcodes.H_INVOKESTATIC ? 0 : 1;
+			if ((selector == 0 ? "setDefault" : "proxy").equals(reference.getName())
+					&& reference.getDesc().startsWith("(" + PROXY_SELECTOR + ")")) {
+				String type = parameters.get(selector).getDescriptor();
+				method.visitVarInsn(Opcodes.ALOAD, slotOf(parameters, selector));
+				visitStep(method, "watchSelector", "(" + type + ")" + PROXY_SELECTOR, target);
+				method.visitTypeInsn(Opcodes.CHECKCAST, parameters.get(selector).getInternalName());
+				method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, selector));
+			}
+			boolean called = !creates && reference.getTag() != Opcodes.H_INVOKESTATIC;
+			for (int i = called ? 1 : 0; i < parameters.size(); i++) {
+				String type = parameters.get(i).getDescriptor();
+				if (THREAD_FACTORIES.contains(type)) {
+					if (called) {
+						method.visitVarInsn(Opcodes.ALOAD, 0);
+					}
+					method.visitVarInsn(Opcodes.ALOAD, slotOf(parameters, i));
+					visitStep(method, "handFactory",
+							"(" + (called ? parameters.get(0).getDescriptor() : "") + type + ")" + type, target);
+					method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, i));
+				}
+			}
 			String arguments = descriptor.substring(0, descriptor.indexOf(')') + 1);
 			load(method, parameters);
 			visitStep(method, "check", arguments + "V", target);
-			boolean handsOver = !creates && reference.getTag() != Opcodes.H_INVOKESTATIC
-					&& mayHandOver(reference.getOwner(), reference.getName(), reference.getDesc());
+			boolean handsOver = !creates && mayHandOver(reference.getOwner(), reference.getName(), reference.getDesc());
+			int first = reference.getTag() == Opcodes.H_INVOKESTATIC ? 0 : 1;
+			boolean batch = handsOver && parameters.size() > first
+					&& BATCHES.contains(parameters.get(first).getDescriptor());
+			boolean returnsBatch = batch && first == 0 && result.equals(parameters.get(0));
+			int given = slotOf(parameters, parameters.size());
+			if (returnsBatch) {
+				method.visitVarInsn(Opcodes.ALOAD, 0);
+				method.visitVarInsn(Opcodes.ASTORE, given);
+			}
 			if (handsOver) {
-				boolean batch = reference.getDesc().startsWith("(" + BATCH);
 				load(method, parameters);
-				visitStep(method, "handOver", arguments + (batch ? parameters.get(1).getDescriptor() : "V"), target);
+				visitStep(method, "handOver", arguments + (batch ? parameters.get(first).getDescriptor() : "V"),
+						target);
 				if (batch) {
-					method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, 1));
+					method.visitVarInsn(Opcodes.ASTORE, slotOf(parameters, first));
 				}
 			}
 			Label start = new Label();
@@ -430,9 +537,23 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			if (handsOver) {
 				visitStep(method, "finished", "()V", target);
 			}
+			if (mayReturnGuard(reference.getName(), reference.getDesc())) {
+				visitOwnReader(method, target);
+			}
+			if (returnsBatch) {
+				String type = result.getDescriptor();
+				method.visitVarInsn(Opcodes.ALOAD, 0);
+				method.visitVarInsn(Opcodes.ALOAD, given);
+				visitStep(method, "givenBatch", "(" + type + type + type + ")" + type, target);
+			}
 			if (result.getSort() == Type.OBJECT) {
+				boolean onObject = !creates && reference.getTag() != Opcodes.H_INVOKESTATIC;
 				method.visitInsn(Opcodes.DUP);
-				visitStep(method, "opened", "(Ljava/lang/Object;)V", target);
+				if (onObject) {
+					method.visitVarInsn(Opcodes.ALOAD, 0);
+				}
+				visitStep(method, "opened",
+						onObject ? "(Ljava/lang/Object;Ljava/lang/Object;)V" : "(Ljava/lang/Object;)V", target);
 			}
 			method.visitInsn(result.getOpcode(Opcodes.IRETURN));
 			method.visitLabel(failed);
@@ -581,9 +702,6 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean ofInterface) {
 				boolean ofSameName = !"<init>".equals(name) && methodName.equals(name);
 				boolean throughSuper = opcode == Opcodes.INVOKESPECIAL && isThroughSuper(owner, name);
-				if (throughSuper && "<init>".equals(name) && "()V".equals(descriptor)) {
-					checkedOverrides.add(JavaAspectJRewrittenClasses.EMPTY_SUPER);
-				}
 				if (throughSuper && !((name + descriptor).equals(methodKey) && handsOn)
 						&& mayBeChecked(owner, name, descriptor)) {
 					changed = true;
@@ -607,6 +725,10 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 					visitCheckBefore(target);
 				}
 				super.visitMethodInsn(opcode, owner, name, descriptor, ofInterface);
+				if (throughSuper && mayReturnGuard(name, descriptor)) {
+					changed = true;
+					visitOwnReader(mv, new Target(owner, name, descriptor, Target.THROUGH_SUPER));
+				}
 			}
 
 			/**
@@ -639,6 +761,25 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 					slots[i] = free;
 					free += arguments[i].getSize();
 					super.visitVarInsn(arguments[i].getOpcode(Opcodes.ISTORE), slots[i]);
+				}
+				if (JavaAspectJUnobservableAccessCheck.readsXmlSource(target.name(), descriptor)) {
+					super.visitVarInsn(Opcodes.ALOAD, 0);
+					super.visitVarInsn(Opcodes.ALOAD, slots[0]);
+					visitStep(mv, "copySource", "(L" + self + ";" + XML_SOURCE + ")" + XML_SOURCE, target);
+					super.visitVarInsn(Opcodes.ASTORE, slots[0]);
+				}
+				boolean called = !"<init>".equals(target.name());
+				for (int i = 0; i < arguments.length; i++) {
+					String type = arguments[i].getDescriptor();
+					if (THREAD_FACTORIES.contains(type)) {
+						if (called) {
+							super.visitVarInsn(Opcodes.ALOAD, 0);
+						}
+						super.visitVarInsn(Opcodes.ALOAD, slots[i]);
+						visitStep(mv, "handFactory", "(" + (called ? "L" + self + ";" : "") + type + ")" + type,
+								target);
+						super.visitVarInsn(Opcodes.ASTORE, slots[i]);
+					}
 				}
 				String checked = descriptor.substring(0, descriptor.indexOf(')') + 1) + "V";
 				if (!"<init>".equals(target.name())) {
@@ -677,7 +818,8 @@ public final class JavaAspectJCallRewriter implements ClassFileTransformer {
 			public void visitInvokeDynamicInsn(String name, String descriptor, Handle bootstrap, Object... arguments) {
 				if (!bootstrap.getOwner().equals("java/lang/invoke/LambdaMetafactory")
 						|| !(arguments[1] instanceof Handle reference) || isOwnPrivateMethod(reference)
-						|| !mayBeChecked(reference.getOwner(), reference.getName(), reference.getDesc())) {
+						|| !mayBeChecked(reference.getOwner(), reference.getName(), reference.getDesc())
+								&& !mayReturnGuard(reference.getName(), reference.getDesc())) {
 					super.visitInvokeDynamicInsn(name, descriptor, bootstrap, arguments);
 					return;
 				}

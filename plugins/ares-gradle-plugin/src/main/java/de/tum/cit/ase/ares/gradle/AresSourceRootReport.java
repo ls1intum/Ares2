@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -264,14 +265,15 @@ public abstract class AresSourceRootReport implements CommandLineArgumentProvide
 	}
 
 	/**
-	 * Whether a folder holds a class file anywhere below it.
+	 * Whether a folder holds a class file, in either letter case, anywhere below
+	 * it.
 	 *
 	 * @param folder the folder
 	 * @return true if it holds one
 	 */
 	static boolean holdsClassFiles(Path folder) {
-		return Files.isDirectory(folder)
-				&& filesUnder(folder).anyMatch(file -> file.getFileName().toString().endsWith(".class"));
+		return Files.isDirectory(folder) && filesUnder(folder)
+				.anyMatch(file -> file.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".class"));
 	}
 
 	/**

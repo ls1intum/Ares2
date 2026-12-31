@@ -41,6 +41,11 @@ Ares Sicherheitsfehler (Grund: Student-Code; Phase: Ausführung): ...
   checks that a message's stage matches where Ares raised it, so treat the stage as a hint
   rather than a certainty.
 
+A line on the error output that starts with `Ares note on` is no failure. Ares refused an action, but
+the refusal is not the reported failure of the test, for example because the tested code caught it. The
+[security policy manual](/contributor/subsystems/policy/security-policy-manual#773-failure-feedback)
+says when Ares writes this line.
+
 The [error message template](/contributor/subsystems/package-overview#error-message-template)
 lists every part and the rules for writing a new message.
 
@@ -55,6 +60,7 @@ lists every part and the rules for writing a new message.
 | `Failed to find premain agent`, or agent-related errors | Agent JAR not found, or wrong classifier | Ensure the dependency uses the `:agent` classifier (Gradle) or the `<classifier>agent</classifier>` artefact item (Maven) |
 | **The build succeeds but nothing is woven** | The Ares JAR is on the compile classpath but not on the **aspect path** | Add `aspect "de.tum.cit.ase:ares:..."` (Gradle) or the `<aspectLibraries>` entry (Maven). `ajc` ignores binary aspects that are not on the aspect path. Ares then refuses every test and names a class that lacks the Ares aspects |
 | `Ares can check under AspectJ only if its agent prepares ...` | The student code reaches a checked operation through a method reference, `super` or `super(...)`, and the Ares agent is not attached, started too late or could not change the class | Attach the agent with `-javaagent:` to the test run, as in the agent step above. Without the agent, the student has to call the operation directly or in a lambda |
+| `The class '...' was loaded before the policy applied, and Ares could not prepare it` | With instrumentation, the student code reaches the tests as a JAR, for example from another Gradle project, and Java loaded the named class together with the test class. Ares cannot check its calls any more | Give the tests the folder with the class files instead of the JAR. If that is not possible, name the class only inside test methods, not as the type of a field or parameter or as a superclass |
 | `InaccessibleObjectException` at runtime | Missing `--add-opens` / `--add-exports` flags | Ensure the complete list from the agent step above / the agent step above is present. A partial list fails only once a policy exercises the corresponding advice |
 | Coverage reports nothing after adding Ares | A plain `<argLine>` overwrote the property JaCoCo sets | Prefix the Surefire `<argLine>` with `@{argLine}` and declare an empty `<argLine>` property |
 | `Could not resolve all files for configuration ':aresAgent'`, or "expected exactly one file" | The configuration is transitive, so it holds more than the agent JAR | Set `transitive = false` on the dedicated configurations, as in the agent-configuration step above |
@@ -62,6 +68,8 @@ lists every part and the rules for writing a new message.
 | `IllegalStateException` saying the project root holds no `pom.xml`, `build.gradle` or `build.gradle.kts` | The directory the tests run from carries no supported build descriptor | Run from the project root that holds the build descriptor |
 | `Ares refuses to run tests while JUnit parallel execution is enabled` on every test | `junit.jupiter.execution.parallel.enabled=true` is set in `junit-platform.properties`, the build file or a system property. Ares keeps one policy for the whole JVM, so a test that ends in parallel could lift it while another test still runs student code | Remove the setting or set it to `false`. Setting the execution mode to `same_thread` is not enough, because Ares refuses whenever this setting reads `true` |
 | `cannot find symbol: class PrivilegedExceptionsOnly` when compiling the tests | Ares 2.3.0 removed the `@PrivilegedExceptionsOnly` annotation; the setting lives in the security policy only | Remove the annotation and its import, and set `onlyPrivilegedExceptionsAreReported` and `theFailureMessageForOtherExceptionsIs` under `theFollowingTestBehaviorIsConfigured.regardingTheFailureFeedbackForTheTestCases` (see the security policy manual, section 7.7.3) |
+| A refusal by Ares, for example of a command, with `Could not initialize plugin: interface org.mockito.plugins.MockMaker` listed below it as suppressed | With instrumentation, student code is the first to use Mockito in the test run. Mockito then prepares itself in ways the policy does not allow | Create a first mock in a `@BeforeAll` method of the test class, as in [the notes on the presets](policy-cookbook/building-on-presets.md#the-presets) |
+| `no sources specified` from the `aspectj-maven-plugin` | Maven only: `src/main/java` holds no source file, for example in a template that starts empty. `ajc` stops before Ares runs | Keep one source file in the template. A `package-info.java` in the supervised package is enough |
 | `logback.xml occurs multiple times on the classpath` | The agent JAR and the ordinary Ares JAR each carry one | A warning only; enforcement is unaffected |
 | `[Xlint:adviceDidNotMatch]` warnings during compilation | An `_ASPECTJ` build reports each Ares advice that found no matching join point in the woven code | Expected and non-fatal when the exercise performs none of those operations. Their presence shows the weaver processed the Ares aspects, so do not suppress the category |
 | The reserved-package check never runs under `gradlew test` | A boundary version 1 snippet hooked `check` alone | Migrate to boundary version 3, which gates every `Test` task too (the Gradle step above) |
@@ -70,6 +78,7 @@ lists every part and the rules for writing a new message.
 | `Ares found no compiled classes in <folder>` | The `withinPath` or the supervised package names a folder without compiled classes, while the project has compiled classes elsewhere. Ares refuses rather than pass every static check unchecked | Gradle: `classes/java/main/<package/path>`, Maven: `classes/<package/path>` |
 | `The compiled class <class> of the supervised package <package> lies in the output folder <folder>` | A `.class` file lies among the resources of a Gradle project, without source code in the build. Ares does not analyse it, so it refuses rather than let the class run unchecked | Provide the class as source code, or keep a class of your own with the tests. See [Classes outside the supervised package](protect-a-java-project/policy-configuration.md#classes-outside-the-supervised-package) |
 | `The compiled class <class> lies outside the supervised package <package>` | The production output holds a class that the policy does not supervise. Ares refuses rather than let it run unchecked | If the class is yours, move it below the supervised package or choose another way from [Classes outside the supervised package](protect-a-java-project/policy-configuration.md#classes-outside-the-supervised-package) |
+| A hidden test shows only `Hidden test failed.`, with no Ares message | A hidden test hides every failure detail, an Ares policy or configuration error included, so the real message never reaches the feedback | Run the same policy under a public test (`@Public` or `@PublicTest`): it shows the full Ares message, unless the policy's failure-feedback settings (for example `onlyPrivilegedExceptionsAreReported`) replace it, which you then relax while diagnosing. Fix the configuration, then switch the test back to hidden |
 | `Ares could not find every policy file of this test run`, often on every test | Ares cannot read a test class, for example because a library it needs is missing. Or a `@Policy` value is no valid path, or leads into a loop of links. Ares could then not protect that policy file from changes. The message does not name the class or file at fault, because the test it belongs to can be hidden | Run each test class alone. The one that still fails is at fault, or its policy lists the one at fault. Correct its `@Policy` value or its test dependencies |
 
 ## Symptom table: migrating from Ares 1
@@ -82,7 +91,7 @@ lists every part and the rules for writing a new message.
 | The build succeeds but every test is refused as not woven | The Ares JAR is on the compile classpath but not on the **aspect path** | Add `aspect "de.tum.cit.ase:ares:..."` (Gradle) or the `<aspectLibraries>` entry (Maven). `ajc` ignores binary aspects that are not on the aspect path. Ares then refuses every test and names a class that lacks the Ares aspects |
 | Tests pass, and nothing is restricted, and no error appears | The test carries a plain `@Test` and `@Policy` but no Ares test annotation, so the extension was never registered | Add `@Public`, `@Hidden`, `@PublicTest` or `@HiddenTest` (the step named in section 7 of this guide) |
 | `Ares could not verify the compiled test class` | `theFollowingClassesAreTestClasses` names a package instead of exact class names | List every test class by its fully qualified name (the step named in section 6.4 of this guide) |
-| A policy is rejected on load | `thisPolicyFileCompliesToThePolicyVersion` is missing or is not `1`, or one of the six lists is absent | All six lists must be present even when empty (the step named in section 6.1 of this guide) |
+| A policy is rejected on load | `thisPolicyFileCompliesToThePolicyVersion` is missing or is neither `1` nor `2`, or one of the six lists is absent | All six lists must be present even when empty (the step named in section 6.1 of this guide) |
 | A policy loads but the run fails with a supervised-code error | `theSupervisedCodeUsesTheFollowingPackage` is missing or blank. The schema tolerates that, but a **present** policy must name the package, and Ares fails closed rather than guessing it | Set the supervised package (the step named in section 6.1 of this guide) |
 | A `timeout` value of `0` is rejected | `timeout` must be strictly positive | Use a positive value, or leave the list empty |
 | Policy seems to have no effect | Wrong `withinPath` | Gradle: `classes/java/main/<package/path>`; Maven: `classes/<package/path>` |
@@ -156,6 +165,11 @@ set a longer time with `theGracePeriodIs`, next to `theStrictTimeoutIs` in
 
 Results from before the timeout stay. Fix the endless code first, or shut down the executor the code
 left open. The later tests then run again.
+
+A correct submission can reach a short limit in Precompile with instrumentation. The first test that
+uses a student class waits while Ares prepares that class, which can take several seconds for
+many classes. Set a longer limit there. In Postcompile, Ares prepares the student classes before the
+first test, so this time does not count.
 
 Ares guards `@BeforeAll` methods and the constructors of enclosing classes only when its annotations
 are on the class. With the annotations on the methods alone, Ares misses a thread such a constructor

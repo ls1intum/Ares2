@@ -208,7 +208,7 @@ class AresAutoInjectionSettingsTest {
 	@Test
 	void classPathJUnitFileWithoutAresKeysIsAccepted() throws IOException {
 		Files.writeString(temporaryFolder.resolve(JUNIT_PROPERTIES_FILE),
-				AutoInjectionRun.AUTODETECTION + "=true" + System.lineSeparator());
+				"junit.jupiter.extensions.autodetection.enabled=true" + System.lineSeparator());
 		try (URLClassLoader loader = new URLClassLoader(new URL[] { temporaryFolder.toUri().toURL() }, null)) {
 			assertTrue(AresAutoInjectionSettings.read(key -> Optional.ofNullable(active().get(key)), loader).active());
 		}
@@ -259,7 +259,6 @@ class AresAutoInjectionSettingsTest {
 	void valuesAreFrozenAfterTheFirstRead() {
 		READ.clear();
 		Map<String, String> parameters = active();
-		parameters.put(AutoInjectionRun.AUTODETECTION, "false");
 		try {
 			AutoInjectionRun.run(parameters, selectClass(FreezeFixture.class)).testEvents()
 					.assertStatistics(statistics -> statistics.succeeded(2));

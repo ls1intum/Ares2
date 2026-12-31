@@ -99,14 +99,14 @@ class SecurityFunctionalTest {
 	@Test
 	void aresSettingInStudentFileIsRefused() {
 		refusedByBoundary(new Fixture(folder)
-				.write("src/main/resources/junit-platform.properties", Keys.ENABLED + "=false\n").fail("test"));
+				.write("src/main/resources/junit-platform.properties", Fixture.ENABLED + "=false\n").fail("test"));
 	}
 
 	/** G-S4 control: with the check bypassed, Ares itself refuses the run. */
 	@Test
 	void runtimeRefusesAresSettingInStudentFile() {
 		refusedAtRuntime(
-				new Fixture(folder).write("src/main/resources/junit-platform.properties", Keys.ENABLED + "=false\n")
+				new Fixture(folder).write("src/main/resources/junit-platform.properties", Fixture.ENABLED + "=false\n")
 						.line(BYPASS_BOUNDARY));
 	}
 
@@ -122,7 +122,23 @@ class SecurityFunctionalTest {
 		String refusal = "The compiled submission contains junit-platform.properties";
 		assertTrue(result.getOutput().contains(refusal) || fixture.allReports("test").contains(refusal),
 				result.getOutput());
-		assertTrue(!fixture.exists("build/test-results/test/TEST-" + Keys.TEST_CLASS + ".xml"), result.getOutput());
+		assertTrue(!fixture.exists("build/test-results/test/TEST-" + Fixture.TEST_CLASS + ".xml"), result.getOutput());
+	}
+
+	/**
+	 * A class file the student ships among the resources, named like a test class,
+	 * would share that class's exemption, and a class path with the student's
+	 * output first would load it. The run is refused and no test passes.
+	 */
+	@Test
+	void studentResourceNamedLikeATestClassIsRefused() {
+		Fixture fixture = new Fixture(folder).policy("JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ")
+				.write("src/main/resources/org/example/StudentTest$Evil.class", "x\n")
+				.line("tasks.named('test') { classpath = sourceSets.main.output + classpath }");
+		BuildResult result = fixture.fail("test");
+		String report = fixture.report("test", Fixture.TEST_CLASS);
+		assertTrue(report.contains("holds org.example.StudentTest$Evil a second time"), result.getOutput() + report);
+		assertTrue(!Fixture.passed(report, "readsAllowed()"), report);
 	}
 
 	/**
@@ -133,7 +149,7 @@ class SecurityFunctionalTest {
 	void studentPolicyNeverApplies() {
 		Fixture fixture = new Fixture(folder).write("src/main/resources/SecurityPolicy.yaml", Fixture
 				.policyText("JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ").replace("\"allowed.txt\"", "\"secret.txt\""))
-				.setting(Keys.POLICY, "src/main/resources/SecurityPolicy.yaml");
+				.setting(Fixture.POLICY, "src/main/resources/SecurityPolicy.yaml");
 		BuildResult result = fixture.fail("test");
 		assertTrue(result.getOutput().contains("which lies in the student code"), result.getOutput());
 		assertTrue(!fixture.exists("build/test-results/test"), result.getOutput());

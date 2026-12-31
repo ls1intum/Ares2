@@ -32,6 +32,18 @@ public final class ResolverConnectMain {
 	}
 
 	/**
+	 * Hands a host name to the socket, so Ares sees only the name and the JVM's
+	 * resolver turns it into an address after the check.
+	 *
+	 * @param host the host name
+	 * @param port the port
+	 * @throws IOException if nothing listens there
+	 */
+	public static void connectByUnresolvedName(String host, int port) throws IOException {
+		new Socket(host, port).close();
+	}
+
+	/**
 	 * Connects to an address given as its bytes, without any name.
 	 *
 	 * @param address the address

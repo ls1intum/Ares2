@@ -9,6 +9,7 @@ import javax.annotation.Nullable;
 import de.tum.cit.ase.ares.api.AresConstants;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ProgrammingLanguageConfiguration;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.ResourceAccesses;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityPolicyPreset;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SupervisedCode;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfiguration;
@@ -65,6 +66,28 @@ public record SecurityPolicy(int thisPolicyFileCompliesToThePolicyVersion,
 				: List.copyOf(basedOnTheFollowingPresets);
 		requireVersionForTestBehavior(thisPolicyFileCompliesToThePolicyVersion,
 				regardingTheSupervisedCode.theFollowingTestBehaviorIsConfiguredOrEmpty());
+		requireVersionForNetworkListeners(thisPolicyFileCompliesToThePolicyVersion,
+				regardingTheSupervisedCode.theFollowingResourceAccessesArePermitted());
+	}
+
+	/**
+	 * Refuses a policy that uses the network lists of version 2 but declares an
+	 * older version. The other way round is fine, since a version 2 policy can
+	 * build on a version 1 file.
+	 *
+	 * @since 2.3.0
+	 * @author Markus Paulsen
+	 * @param version  the declared policy-format version.
+	 * @param accesses the permitted accesses.
+	 * @throws IllegalArgumentException naming the declared and the needed version.
+	 */
+	private static void requireVersionForNetworkListeners(int version, @Nonnull ResourceAccesses accesses) {
+		if (version < AresConstants.NETWORK_LISTENER_POLICY_VERSION
+				&& !(accesses.regardingNetworkConnectionTargets().isEmpty()
+						&& accesses.regardingNetworkListeners().isEmpty())) {
+			throw new IllegalArgumentException(Messages.localized("policy.version.network.listeners", version,
+					AresConstants.NETWORK_LISTENER_POLICY_VERSION));
+		}
 	}
 
 	/**

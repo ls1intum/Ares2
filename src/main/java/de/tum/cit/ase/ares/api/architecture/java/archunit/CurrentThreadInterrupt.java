@@ -4,9 +4,7 @@ package de.tum.cit.ase.ares.api.architecture.java.archunit;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
-import java.util.HashSet;
 import java.util.Optional;
-import java.util.Set;
 
 import javax.annotation.Nonnull;
 
@@ -15,11 +13,9 @@ import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaMethodCall;
 import com.tngtech.archunit.core.domain.Source;
 import com.tngtech.archunit.thirdparty.org.objectweb.asm.ClassReader;
-import com.tngtech.archunit.thirdparty.org.objectweb.asm.ClassVisitor;
 import com.tngtech.archunit.thirdparty.org.objectweb.asm.Handle;
 import com.tngtech.archunit.thirdparty.org.objectweb.asm.Label;
 import com.tngtech.archunit.thirdparty.org.objectweb.asm.MethodVisitor;
-import com.tngtech.archunit.thirdparty.org.objectweb.asm.Opcodes;
 
 import de.tum.cit.ase.ares.api.localization.Messages;
 //</editor-fold>
@@ -45,9 +41,6 @@ public final class CurrentThreadInterrupt {
 	/** The class both calls of the idiom belong to, as class files name it. */
 	@Nonnull
 	private static final String THREAD_OWNER = "java/lang/Thread";
-
-	/** The ASM API level, the newest one the ASM inside ArchUnit offers. */
-	private static final int ASM_API = Opcodes.ASM9;
 	// </editor-fold>
 
 	// <editor-fold desc="Constructor">
@@ -97,7 +90,7 @@ public final class CurrentThreadInterrupt {
 	static boolean interruptsOnlyTheCurrentThread(@Nonnull byte[] classFile) {
 		InterruptVisitor visitor = new InterruptVisitor();
 		new ClassReader(classFile).accept(visitor, ClassReader.SKIP_FRAMES | ClassReader.SKIP_DEBUG);
-		return !visitor.interruptsAnotherThread && visitor.declaredMethods.containsAll(visitor.compilerNamedCalls);
+		return !visitor.interruptsAnotherThread && visitor.holdsEveryReportedCall();
 	}
 	// </editor-fold>
 
@@ -105,63 +98,14 @@ public final class CurrentThreadInterrupt {
 	/**
 	 * Looks through every method of a class.
 	 */
-	private static final class InterruptVisitor extends ClassVisitor {
+	private static final class InterruptVisitor extends CompilerNamedCallVisitor {
 
 		/** Whether some call may interrupt a thread other than the current one. */
 		private boolean interruptsAnotherThread;
 
-		/** The name of the class, as class files write it. */
-		private String className;
-
-		/** The methods the class declares, each as owner, name and descriptor. */
-		@Nonnull
-		private final Set<String> declaredMethods = new HashSet<>();
-
-		/**
-		 * The called methods named like the ones a compiler generates. ArchUnit reports
-		 * what such a method does as done by its caller, even from another class.
-		 */
-		@Nonnull
-		private final Set<String> compilerNamedCalls = new HashSet<>();
-
-		/**
-		 * Creates the visitor.
-		 */
-		private InterruptVisitor() {
-			super(ASM_API);
-		}
-
-		/**
-		 * Notes the name of the class.
-		 */
+		/** Starts the instructions of one method. */
 		@Override
-		public void visit(int version, int access, String name, String signature, String superName,
-				String[] interfaces) {
-			className = name;
-		}
-
-		/**
-		 * Notes a called method if its name looks generated.
-		 *
-		 * @param owner      the class named in the call
-		 * @param name       the name of the method
-		 * @param descriptor its descriptor
-		 */
-		private void noteCall(@Nonnull String owner, @Nonnull String name, @Nonnull String descriptor) {
-			if (name.startsWith("access$") || name.startsWith("lambda$")) { //$NON-NLS-1$ //$NON-NLS-2$
-				compilerNamedCalls.add(owner + '.' + name + descriptor);
-			}
-		}
-
-		/**
-		 * Starts one method.
-		 *
-		 * @return the visitor for its instructions
-		 */
-		@Override
-		public MethodVisitor visitMethod(int access, String name, String descriptor, String signature,
-				String[] exceptions) {
-			declaredMethods.add(className + '.' + name + descriptor);
+		MethodVisitor instructionVisitor() {
 			return new InstructionVisitor(this);
 		}
 	}
@@ -186,7 +130,7 @@ public final class CurrentThreadInterrupt {
 		 * @param result the visitor of the class
 		 */
 		private InstructionVisitor(@Nonnull InterruptVisitor result) {
-			super(ASM_API);
+			super(CompilerNamedCallVisitor.ASM_API);
 			this.result = result;
 		}
 
@@ -241,11 +185,7 @@ public final class CurrentThreadInterrupt {
 		@Override
 		public void visitInvokeDynamicInsn(String name, String descriptor, Handle bootstrapMethodHandle,
 				Object... bootstrapMethodArguments) {
-			for (Object argument : bootstrapMethodArguments) {
-				if (argument instanceof Handle method) {
-					result.noteCall(method.getOwner(), method.getName(), method.getDesc());
-				}
-			}
+			result.noteReferences(bootstrapMethodArguments);
 			currentThreadIsNext = false;
 		}
 

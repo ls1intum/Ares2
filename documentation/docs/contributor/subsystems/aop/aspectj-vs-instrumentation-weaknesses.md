@@ -68,6 +68,11 @@ Consequence: **raw NIO and multicast network operations are not reliably
 enforced under ASPECTJ.** ASPECTJ-mode network policies should be treated as
 covering the high-level, directly-called socket APIs only.
 
+An `HttpURLConnection` that follows a redirect is the same case. The JDK opens the connection to the
+new host itself, so AspectJ checks only the host the code named. A `java.net.http.HttpClient` follows
+redirects on threads of its own, where neither mode can tell whose request it is. Both modes therefore
+refuse a request of a client that follows redirects unless the policy allows every host and port.
+
 ## 3. Indirect, reflective and library-mediated calls escape
 
 Only woven call sites are intercepted, so an operation reached through a
@@ -77,6 +82,12 @@ layer AspectJ did not weave escapes enforcement:
   is not woven, so its internal call to the JDK is not seen.
 - A reflective invocation (`Method.invoke`) made from inside the JDK reflection
   machinery is a JDK-internal call site and is not woven.
+- An XML parser connects inside the JDK to fetch what a document names on
+  another host. Ares checks this without weaving. The network aspect wraps the
+  default `ProxySelector`, which the JDK asks before each such connection.
+  The JDK opens the files a document names. For these the file aspect
+  puts a checking `EntityResolver` around the one the code chose.
+  For a filter or `SAXParser` the code wrote, Ares stands before the JDK reader inside it.
 - Any helper that the build does not run through the AspectJ weaver is a blind
   spot.
 - A method reference such as `thread::start` compiles to a dynamic call, and
@@ -95,6 +106,11 @@ layer AspectJ did not weave escapes enforcement:
   It reads the pointcuts of the aspects, so it refuses only code that the
   aspects check on a direct call. The next point and the one on `notify`
   describe this refusal.
+- In Precompile no agent prepares the classes, so AspectJ checks the values given
+  to the constructor of a student class that extends a stream, reader or writer.
+  It refuses text that is no permitted path there, although the class opens no
+  file. Instrumentation, and AspectJ in Postcompile, check the `super(...)` call
+  instead.
 - Ares accepts an override that calls the method it overrides once and with its
   own parameters, because AspectJ checks the code that calls the override. An
   override that does more than that must not take a parameter whose content can

@@ -344,7 +344,8 @@ public class JavaPhobosTestCase extends PhobosTestCase {
 		List<ResourceLimitsPermission> limits = List.of();
 		switch ((JavaPhobosTestCaseSupported) phobosTestCaseSupported) {
 		case FILESYSTEM_INTERACTION -> files = permissions.stream().map(FilePermission.class::cast).toList();
-		case NETWORK_CONNECTION -> networks = permissions.stream().map(NetworkPermission.class::cast).toList();
+		case NETWORK_CONNECTION -> networks = JavaNetworkSystemExtractor.entriesOf(permissions,
+				NetworkPermission.class);
 		case TIMEOUT -> limits = permissions.stream().map(ResourceLimitsPermission.class::cast).toList();
 		default -> throw new SecurityException(
 				Messages.localized("security.phobos.testcase.unsupported", phobosTestCaseSupported));

@@ -187,7 +187,7 @@ class ReflectionTestUtilsTest {
 	void test_testNewInstance_invocationTarget() {
 		tests.assertThatEvents().haveExactly(1, testFailedWith(testNewInstance_invocationTarget,
 				AssertionFailedError.class,
-				"Could not instantiate the class SomeClass because the constructor with 1 parameters threw an exception and could not be initialised. Make sure to check the constructor implementation."));
+				"Could not instantiate the class SomeClass because the constructor with 1 parameters threw an exception and could not be initialised: java.lang.RuntimeException. Make sure to check the constructor implementation."));
 	}
 
 	@TestTest

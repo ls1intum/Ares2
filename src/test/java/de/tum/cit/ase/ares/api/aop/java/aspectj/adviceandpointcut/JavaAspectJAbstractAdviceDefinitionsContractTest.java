@@ -11,6 +11,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.aspectj.JavaAspectJWeavingCheck;
+import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.testutilities.AdviceBaseContract;
 import de.tum.cit.ase.ares.testutilities.AdviceSettings;
 
@@ -42,18 +43,16 @@ class JavaAspectJAbstractAdviceDefinitionsContractTest extends AdviceBaseContrac
 	}
 
 	/**
-	 * The filter rules of this backend show a key instead of a text when the
-	 * message texts cannot be found or answer nothing.
+	 * The filter rules of this backend take their texts from Ares too, whatever the
+	 * class loader of the current thread holds.
 	 */
 	@Test
-	void aRuleWithoutMessageTextsShowsTheKey() {
+	void aRuleTakesItsTextsFromAres() {
 		Class<?>[] types = new Class<?>[] { String.class, Object[].class };
-		assertThat((String) withContextLoader(new ClassLoader(null) {
-		}, () -> AdviceSettings.call(IgnoreValues.class, "localize", types, "some.key", new Object[0])))
-				.isEqualTo("some.key");
+		String key = "aop.ignore.index.not.available";
 		assertThat((String) withContextLoader(silentMessagesLoader(),
-				() -> AdviceSettings.call(IgnoreValues.class, "localize", types, "some.key", new Object[0])))
-						.isEqualTo("some.key");
+				() -> AdviceSettings.call(IgnoreValues.class, "localize", types, key, new Object[] { "x" })))
+						.isEqualTo(Messages.localized(key, "x"));
 	}
 
 	/**

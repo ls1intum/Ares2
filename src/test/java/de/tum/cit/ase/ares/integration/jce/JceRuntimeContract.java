@@ -163,6 +163,23 @@ public final class JceRuntimeContract {
 	}
 
 	/**
+	 * Returns a file as a refusal names it: relative to the working folder if it
+	 * lies there, a dot for that folder itself, otherwise with its full path.
+	 *
+	 * @param file the file
+	 * @return the name with the spaces around it
+	 */
+	public static String named(Path file) {
+		Path folder = Path.of("").toAbsolutePath();
+		Path full = file.toAbsolutePath();
+		if (!full.startsWith(folder)) {
+			return " " + full + " ";
+		}
+		String inside = folder.relativize(full).toString();
+		return " " + (inside.isEmpty() ? "." : inside) + " ";
+	}
+
+	/**
 	 * Accepts only a filesystem SecurityException naming the operation's actual
 	 * fixture.
 	 */
@@ -180,7 +197,7 @@ public final class JceRuntimeContract {
 		} catch (Exception failure) {
 			Throwable cause = failure;
 			while (cause != null) {
-				if (cause instanceof SecurityException && cause.getMessage().contains(file.toAbsolutePath().toString())
+				if (cause instanceof SecurityException && cause.getMessage().contains(named(file))
 						&& cause.getMessage().contains(advice)) {
 					return;
 				}

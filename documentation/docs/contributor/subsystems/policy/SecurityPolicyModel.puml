@@ -83,6 +83,8 @@ note top of ResourceAccesses
   - allowed: immutable exhaustive list (default: empty)
   regardingNetworkConnections: nonnull
   - allowed: immutable exhaustive list (default: empty)
+  regardingNetworkConnectionTargets, regardingNetworkListeners: nonnull
+  - the network lists of policy version 2 (default: empty)
   regardingCommandExecutions: nonnull
   - allowed: immutable exhaustive list (default: empty)
   regardingThreadCreations: nonnull

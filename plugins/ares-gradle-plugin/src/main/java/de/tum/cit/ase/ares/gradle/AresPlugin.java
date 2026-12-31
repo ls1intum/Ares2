@@ -8,6 +8,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.gradle.api.GradleException;
 import org.gradle.api.Plugin;
@@ -50,8 +51,11 @@ public class AresPlugin implements Plugin<Project> {
 	/** The build tool named in the readiness lines. */
 	static final String BUILD_TOOL = "GRADLE";
 
-	/** The JUnit switch that loads Ares into every test without an annotation. */
-	static final String AUTODETECTION = "junit.jupiter.extensions.autodetection.enabled";
+	/** The classifier of the JAR whose only aspect marks test classes. */
+	static final String INJECTION = ":injection";
+
+	/** The languages whose compile tasks the weaving plugin can weave after. */
+	private static final List<String> LANGUAGES = List.of("java", "kotlin", "groovy", "scala");
 
 	/** The task that checks the reserved packages. */
 	static final String BOUNDARY_TASK = "verifyAresReservedPackages";
@@ -115,7 +119,7 @@ public class AresPlugin implements Plugin<Project> {
 		project.getTasks().withType(Test.class)
 				.configureEach(test -> test.doFirst(new ReadinessActions.RefuseManualAgent()));
 		if (!settings.enabled()) {
-			configureWeaving(project, false, null);
+			configureWeaving(project, null, null);
 			project.getTasks().withType(Test.class)
 					.configureEach(test -> configureSwitchedOffTest(project, settings, test));
 			return;
@@ -124,7 +128,8 @@ public class AresPlugin implements Plugin<Project> {
 			project.getDependencies().add("implementation", "org.aspectj:aspectjrt:" + versions.aspectj());
 			project.getDependencies().add("aspect", aresCoordinates(versions, ""));
 		}
-		configureWeaving(project, settings.weaverEnabled(), detached(project, aresCoordinates(versions, "")));
+		configureWeaving(project, settings.weaverEnabled() ? detached(project, aresCoordinates(versions, "")) : null,
+				detached(project, aresCoordinates(versions, INJECTION)));
 		configurePolicyCheck(project, settings, policyCheck);
 		AresJvmArguments jvmArguments = project.getObjects().newInstance(AresJvmArguments.class);
 		jvmArguments.getAgentJar().from(detached(project, aresCoordinates(versions, ":agent")));
@@ -218,21 +223,39 @@ public class AresPlugin implements Plugin<Project> {
 	}
 
 	/**
-	 * Weaves the aspects into the student's classes only, with only the ares
-	 * artefact on the aspect path, or switches weaving off everywhere.
+	 * Weaves the checks into the student's classes and the mark that starts Ares
+	 * into the classes of every other source set. Neither reaches the other's
+	 * classes. A task of no source set is not woven.
+	 *
+	 * @param project the project
+	 * @param checks  the JAR with the checks, or null to weave none
+	 * @param mark    the JAR with the mark, or null to weave none
 	 */
-	private static void configureWeaving(Project project, boolean weave, FileCollection aspectPath) {
-		String mainCompile = mainSourceSet(project).getCompileJavaTaskName();
-		project.getTasks().withType(JavaCompile.class).configureEach(compile -> {
-			AjcAction ajc = compile.getExtensions().findByType(AjcAction.class);
+	private static void configureWeaving(Project project, FileCollection checks, FileCollection mark) {
+		SourceSetContainer sourceSets = project.getExtensions().getByType(SourceSetContainer.class);
+		project.getTasks().configureEach(task -> {
+			AjcAction ajc = task.getExtensions().findByType(AjcAction.class);
 			if (ajc != null) {
-				boolean weaveHere = weave && mainCompile.equals(compile.getName());
-				ajc.getEnabled().set(weaveHere);
-				if (weaveHere) {
+				FileCollection aspectPath = sourceSets.stream()
+						.filter(sourceSet -> compileTaskNames(sourceSet).anyMatch(task.getName()::equals)).findFirst()
+						.map(sourceSet -> SourceSet.MAIN_SOURCE_SET_NAME.equals(sourceSet.getName()) ? checks : mark)
+						.orElse(null);
+				ajc.getEnabled().set(aspectPath != null);
+				if (aspectPath != null) {
 					ajc.getOptions().getAspectpath().setFrom(aspectPath);
 				}
 			}
 		});
+	}
+
+	/**
+	 * The names of the tasks that compile one source set, one for each language.
+	 *
+	 * @param sourceSet the source set
+	 * @return the names, also of languages the project does not use
+	 */
+	private static Stream<String> compileTaskNames(SourceSet sourceSet) {
+		return LANGUAGES.stream().map(sourceSet::getCompileTaskName);
 	}
 
 	/** Points the policy check at the base policy and the two switches. */
@@ -255,9 +278,7 @@ public class AresPlugin implements Plugin<Project> {
 	private static void configureSupervisedTest(Project project, AresSettings settings, AresJvmArguments jvmArguments,
 			Test test, List<TaskProvider<?>> checks) {
 		test.useJUnitPlatform();
-		Map<String, String> properties = settingProperties(project, settings);
-		properties.put(AUTODETECTION, "true");
-		test.getJvmArgumentProviders().add(systemProperties(project, test, properties));
+		test.getJvmArgumentProviders().add(systemProperties(project, test, settingProperties(project, settings)));
 		test.getJvmArgumentProviders().add(jvmArguments);
 		test.getJvmArgumentProviders().add(sourceRootReport(project, test));
 		test.doNotTrackState("Ares reports the folders this task runs when each run starts");

@@ -892,11 +892,23 @@ final class StrictTimeoutSources {
 				}
 
 				/**
+				 * Whether a failure skips its test: opentest4j's abort, or JUnit 4's failed
+				 * assumption, which AssertJ throws too. That one is compared by name, since an
+				 * exercise may lack JUnit 4.
+				 */
+				private static boolean isAbort(Throwable failure) {
+					String type = failure.getClass().getName();
+					return failure instanceof org.opentest4j.TestAbortedException
+							|| "org.junit.AssumptionViolatedException".equals(type)
+							|| "org.junit.internal.AssumptionViolatedException".equals(type);
+				}
+
+				/**
 				 * A copy without cause that keeps an aborted test aborted: opentest4j's own abort
 				 * for an abort, otherwise a plain detached failure.
 				 */
 				private static Throwable detached(Throwable failure, String text, StackTraceElement[] stack) {
-					if (failure instanceof org.opentest4j.TestAbortedException) {
+					if (isAbort(failure)) {
 						Throwable abort = new org.opentest4j.TestAbortedException(text);
 						abort.setStackTrace(stack);
 						return abort;

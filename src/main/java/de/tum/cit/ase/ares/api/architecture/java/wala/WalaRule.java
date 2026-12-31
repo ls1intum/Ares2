@@ -12,7 +12,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Set;
+import java.util.stream.Stream;
 
+import com.ibm.wala.classLoader.BytecodeClass;
 import com.ibm.wala.classLoader.CallSiteReference;
 import com.ibm.wala.classLoader.IClass;
 import com.ibm.wala.classLoader.IMethod;
@@ -21,18 +23,19 @@ import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.ibm.wala.ipa.cha.IClassHierarchy;
 import com.ibm.wala.shrike.shrikeCT.InvalidClassFileException;
 import com.ibm.wala.ssa.SSAAbstractInvokeInstruction;
+import com.ibm.wala.ssa.SymbolTable;
 import com.ibm.wala.types.ClassLoaderReference;
 import com.ibm.wala.types.TypeName;
 import com.ibm.wala.types.TypeReference;
 import com.ibm.wala.util.collections.Iterator2Iterable;
 import com.tngtech.archunit.core.domain.JavaAccess;
-import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.domain.JavaCodeUnit;
 import com.tngtech.archunit.core.domain.JavaMethod;
 
 import de.tum.cit.ase.ares.api.architecture.java.ForbiddenMethodMatcher;
 import de.tum.cit.ase.ares.api.architecture.java.archunit.CurrentThreadInterrupt;
+import de.tum.cit.ase.ares.api.architecture.java.archunit.HarmlessCloseOperation;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ClassPermission;
 
@@ -43,6 +46,15 @@ public class WalaRule {
 
 	/** The method that returns the thread running it. */
 	private static final String CURRENT_THREAD_METHOD = "java.lang.Thread.currentThread()";
+
+	/** The method that sets what happens when the user closes a window. */
+	private static final String CLOSE_OPERATION_METHOD = "javax.swing.JFrame.setDefaultCloseOperation(int)";
+
+	/**
+	 * The largest close operation that cannot end the program: 0 does nothing, 1
+	 * hides the window and 2 closes it, while 3 ends the program.
+	 */
+	private static final int LARGEST_HARMLESS_CLOSE_OPERATION = 2;
 
 	final String ruleName;
 	final Set<String> forbiddenMethods;
@@ -144,7 +156,7 @@ public class WalaRule {
 
 	private boolean isDirectlyForbidden(JavaAccess<?> access, IClassHierarchy classHierarchy) {
 		if (ForbiddenMethodMatcher.isStandardAllowed(access.getTarget().getFullName())
-				|| CurrentThreadInterrupt.isMadeBy(access)) {
+				|| CurrentThreadInterrupt.isMadeBy(access) || HarmlessCloseOperation.isSetBy(access)) {
 			return false;
 		}
 		Set<String> targets = new HashSet<>();
@@ -155,7 +167,77 @@ public class WalaRule {
 			return true;
 		}
 		return forbiddenMethods.stream()
-				.anyMatch(forbidden -> matchesInheritedTarget(access, forbidden, classHierarchy));
+				.anyMatch(forbidden -> matchesInheritedTarget(access, forbidden, classHierarchy))
+				|| matchesInheritedImplementation(access, classHierarchy);
+	}
+
+	/**
+	 * Tells whether a call on a type the student wrote can run a forbidden method
+	 * that a class behind that type inherits.
+	 *
+	 * @param access         the access to check
+	 * @param classHierarchy WALA's class hierarchy, or {@code null} if there is
+	 *                       none
+	 * @return {@code true} if it can
+	 * @throws SecurityException if a class hierarchy cannot be classified
+	 */
+	private boolean matchesInheritedImplementation(JavaAccess<?> access, IClassHierarchy classHierarchy) {
+		return classHierarchy == null ? ForbiddenMethodMatcher.matchesInheritedImplementation(access, forbiddenMethods)
+				: ForbiddenMethodMatcher.matchesInheritedImplementation(access, forbiddenMethods,
+						new WalaClasses(classHierarchy));
+	}
+
+	/**
+	 * Looks classes up in WALA's class hierarchy.
+	 *
+	 * @param classHierarchy WALA's class hierarchy
+	 */
+	private record WalaClasses(IClassHierarchy classHierarchy) implements ForbiddenMethodMatcher.UnknownClasses {
+
+		/** Decides with the class and its superclasses, as WALA read them. */
+		@Override
+		public boolean inherits(String className, String forbiddenOwner) {
+			return matchesUsingWalaHierarchy(className, forbiddenOwner, classHierarchy);
+		}
+
+		/** Goes up the superclasses until one has the method with a body. */
+		@Override
+		public Optional<String> implementingClass(String className, String method) {
+			IClass current = lookupClass(classHierarchy, className);
+			if (current == null || lacksASuperclass(current)) {
+				throw new SecurityException(Messages.localized(
+						"security.architecture.wala.inherited.target.hierarchy.incomplete", className, method));
+			}
+			while (current != null && inheritedMethodsOf(current, method).findAny().isEmpty()) {
+				current = current.getSuperclass();
+			}
+			return Optional.ofNullable(current)
+					.filter(type -> !inheritedMethodsOf(type, method).allMatch(IMethod::isAbstract))
+					.map(WalaClasses::binaryName);
+		}
+
+		/**
+		 * Lists the methods of a class that subclasses inherit, with or without a body.
+		 *
+		 * @param type   the class
+		 * @param method the method name and its parameter types in parentheses
+		 * @return the methods of that name and with these parameters
+		 */
+		private static Stream<? extends IMethod> inheritedMethodsOf(IClass type, String method) {
+			String wanted = ForbiddenMethodMatcher.canonicalise(binaryName(type) + "." + method);
+			return type.getDeclaredMethods().stream().filter(declared -> !declared.isStatic() && !declared.isPrivate())
+					.filter(declared -> wanted.equals(ForbiddenMethodMatcher.canonicalise(declared.getSignature())));
+		}
+
+		/**
+		 * Returns the name Java uses for a class.
+		 *
+		 * @param type the class as WALA read it
+		 * @return its binary name
+		 */
+		private static String binaryName(IClass type) {
+			return type.getName().toString().substring(1).replace('/', '.');
+		}
 	}
 
 	static boolean matchesInheritedTarget(JavaAccess<?> access, String forbidden) {
@@ -175,69 +257,27 @@ public class WalaRule {
 	 *                           classified
 	 */
 	static boolean matchesInheritedTarget(JavaAccess<?> access, String forbidden, IClassHierarchy classHierarchy) {
-		String target = access.getTarget().getFullName();
-		int targetParenthesis = target.indexOf('(');
-		int forbiddenParenthesis = forbidden.indexOf('(');
-		if (targetParenthesis < 0 || forbiddenParenthesis < 0) {
-			return false;
-		}
-		int targetMethodSeparator = target.lastIndexOf('.', targetParenthesis);
-		int forbiddenMethodSeparator = forbidden.lastIndexOf('.', forbiddenParenthesis);
-		if (targetMethodSeparator < 0 || forbiddenMethodSeparator < 0) {
-			return false;
-		}
-		String forbiddenOwner = forbidden.substring(0, forbiddenMethodSeparator);
-		String forbiddenMethod = forbidden.substring(forbiddenMethodSeparator);
-		String targetMethod = target.substring(targetMethodSeparator);
-		if (forbiddenMethod.startsWith(".<init>") //$NON-NLS-1$
-				|| !matchesForbiddenMethod(forbiddenOwner + targetMethod, forbidden)) {
-			return false;
-		}
-		JavaClass targetOwner = access.getTargetOwner();
-		if (forbiddenOwner.equals(targetOwner.getFullName())) {
-			return true;
-		}
-		Set<JavaClass> assignableTypes;
-		try {
-			assignableTypes = targetOwner.getAllClassesSelfIsAssignableTo();
-		} catch (RuntimeException incompleteHierarchy) {
-			throw new SecurityException(Messages.localized("security.architecture.wala.inherited.target.unclassifiable",
-					targetOwner.getFullName()), incompleteHierarchy);
-		}
-		if (assignableTypes.stream().map(JavaClass::getFullName).anyMatch(forbiddenOwner::equals)) {
-			return true;
-		}
-		if (targetOwner.isFullyImported() && assignableTypes.stream().allMatch(JavaClass::isFullyImported)) {
-			return false;
-		}
-		return matchesUsingWalaHierarchy(targetOwner.getFullName(), forbiddenOwner, classHierarchy);
+		return classHierarchy == null ? ForbiddenMethodMatcher.matchesInheritedTarget(access, forbidden)
+				: ForbiddenMethodMatcher.matchesInheritedTarget(access, forbidden, (targetOwner,
+						forbiddenOwner) -> matchesUsingWalaHierarchy(targetOwner, forbiddenOwner, classHierarchy));
 	}
 
 	/**
-	 * Decides inheritance with the runtime classes, and with WALA's class hierarchy
-	 * where the runtime does not know the target.
+	 * Decides inheritance with WALA's class hierarchy, for a target the runtime
+	 * does not know.
 	 *
 	 * @param targetOwner    the class the access targets
 	 * @param forbiddenOwner the class of the forbidden method
-	 * @param classHierarchy WALA's class hierarchy, or {@code null} if there is
-	 *                       none
+	 * @param classHierarchy WALA's class hierarchy
 	 * @return {@code true} if the target class inherits from the forbidden one
-	 * @throws SecurityException if neither hierarchy can classify the target
+	 * @throws SecurityException if the hierarchy cannot classify the target
 	 */
 	private static boolean matchesUsingWalaHierarchy(String targetOwner, String forbiddenOwner,
 			IClassHierarchy classHierarchy) {
-		Optional<Boolean> runtimeMatch = matchesUsingRuntimeHierarchy(targetOwner, forbiddenOwner);
-		if (runtimeMatch.isPresent()) {
-			return runtimeMatch.get();
-		}
-		if (classHierarchy == null) {
-			throw new SecurityException(Messages.localized(
-					"security.architecture.wala.inherited.target.hierarchy.incomplete", targetOwner, forbiddenOwner));
-		}
 		try {
 			IClass targetClass = lookupClass(classHierarchy, targetOwner);
 			IClass forbiddenClass = lookupClass(classHierarchy, forbiddenOwner);
-			if (targetClass == null) {
+			if (targetClass == null || lacksASuperclass(targetClass)) {
 				throw new SecurityException(
 						Messages.localized("security.architecture.wala.inherited.target.hierarchy.incomplete",
 								targetOwner, forbiddenOwner));
@@ -258,54 +298,24 @@ public class WalaRule {
 		}
 	}
 
-	private static Optional<Boolean> matchesUsingRuntimeHierarchy(String targetOwner, String forbiddenOwner) {
-		Optional<Class<?>> targetClass = loadRuntimeClass(targetOwner);
-		if (targetClass.isEmpty()) {
-			return Optional.empty();
-		}
-		Optional<Class<?>> forbiddenClass = loadRuntimeClass(forbiddenOwner);
-		if (forbiddenClass.isPresent()) {
-			return Optional.of(forbiddenClass.get().isAssignableFrom(targetClass.get()));
-		}
-		return Optional.of(hasNamedSupertype(targetClass.get(), forbiddenOwner));
-	}
-
 	/**
-	 * Loads a class through the system class loader without initialising it.
+	 * Tells whether WALA replaced a superclass it does not know by {@code Object},
+	 * for the class or for one of its superclasses. Such a hierarchy cannot prove
+	 * that the class does not inherit a forbidden method. {@code Object} itself has
+	 * no superclass, and asking WALA for its name fails, so the search ends there.
 	 *
-	 * @param className the binary class name
-	 * @return the class, or empty if the runtime does not know it
-	 * @throws SecurityException if the class exists but cannot be linked
+	 * @param target the class to look at
+	 * @return whether a superclass named in a class file is missing
 	 */
-	private static Optional<Class<?>> loadRuntimeClass(String className) {
-		try {
-			return Optional.of(Class.forName(className, false, ClassLoader.getSystemClassLoader()));
-		} catch (ClassNotFoundException unavailableToRuntime) {
-			return Optional.empty();
-		} catch (LinkageError invalidRuntimeType) {
-			throw new SecurityException(
-					Messages.localized("security.architecture.wala.inherited.target.runtime.type.invalid", className),
-					invalidRuntimeType);
-		}
-	}
-
-	private static boolean hasNamedSupertype(Class<?> targetClass, String forbiddenOwner) {
-		Deque<Class<?>> pending = new ArrayDeque<>();
-		Set<Class<?>> visited = new HashSet<>();
-		pending.add(targetClass);
-		while (!pending.isEmpty()) {
-			Class<?> current = pending.removeFirst();
-			if (!visited.add(current)) {
-				continue;
-			}
-			if (forbiddenOwner.equals(current.getName())) {
+	private static boolean lacksASuperclass(IClass target) {
+		IClass current = target;
+		while (current instanceof BytecodeClass<?> written
+				&& !TypeReference.JavaLangObject.getName().equals(current.getName())) {
+			IClass superclass = current.getSuperclass();
+			if (superclass == null || !written.getSuperName().equals(superclass.getName())) {
 				return true;
 			}
-			Class<?> superclass = current.getSuperclass();
-			if (superclass != null) {
-				pending.addLast(superclass);
-			}
-			pending.addAll(List.of(current.getInterfaces()));
+			current = superclass;
 		}
 		return false;
 	}
@@ -544,7 +554,8 @@ public class WalaRule {
 		if (!entryReachable.contains(student)) {
 			return;
 		}
-		if (suffix.size() > 1 && interruptsOnlyTheCurrentThread(cg, student, suffix.get(1))) {
+		if (suffix.size() > 1 && (interruptsOnlyTheCurrentThread(cg, student, suffix.get(1))
+				|| setsOnlyHarmlessCloseOperations(cg, student, suffix.get(1)))) {
 			return;
 		}
 		List<CGNode> prefix = prefixToEntry(cg, student, allowedClasses);
@@ -585,6 +596,47 @@ public class WalaRule {
 			}
 		}
 		return interrupts;
+	}
+
+	/**
+	 * Tells whether a call only tells a window to do nothing, to hide or to close
+	 * itself: every call that leads from the caller to the window's method passes
+	 * one of the three constants for that.
+	 *
+	 * @param cg     the call graph
+	 * @param caller the node that makes the call
+	 * @param callee the called node
+	 * @return {@code true} if closing the window cannot end the program
+	 */
+	private static boolean setsOnlyHarmlessCloseOperations(CallGraph cg, CGNode caller, CGNode callee) {
+		if (!CLOSE_OPERATION_METHOD.equals(ForbiddenMethodMatcher.canonicalise(callee.getMethod().getSignature()))
+				|| caller.getIR() == null) {
+			return false;
+		}
+		Iterator<CallSiteReference> sites = cg.getPossibleSites(caller, callee);
+		boolean setsOne = false;
+		while (sites.hasNext()) {
+			for (SSAAbstractInvokeInstruction call : caller.getIR().getCalls(sites.next())) {
+				setsOne = true;
+				if (!isHarmlessCloseOperation(caller.getIR().getSymbolTable(), call.getUse(1))) {
+					return false;
+				}
+			}
+		}
+		return setsOne;
+	}
+
+	/**
+	 * Tells whether a value is a constant close operation that cannot end the
+	 * program.
+	 *
+	 * @param values the values of the calling method
+	 * @param value  the number of the value passed
+	 * @return {@code true} for the constants 0, 1 and 2
+	 */
+	private static boolean isHarmlessCloseOperation(SymbolTable values, int value) {
+		return values.isIntegerConstant(value) && values.getIntValue(value) >= 0
+				&& values.getIntValue(value) <= LARGEST_HARMLESS_CLOSE_OPERATION;
 	}
 
 	/**

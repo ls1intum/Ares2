@@ -2614,12 +2614,13 @@ class GeneratedAllHooksTest {
 				"com.example.fixtures.Nesting.Inner", "com.example.fixtures.Methods#listed",
 				"com.example.fixtures.Shown", "com.example.fixtures.Inherits#glides",
 				"com.example.fixtures.MixedFixture#secret", "com.example.fixtures.DivingBase#dives",
-				"com.example.fixtures.SourcedFixture", "com.example.fixtures.CrossingFactoryFixture",
-				"com.example.fixtures.ContradictingFixture", "com.example.fixtures.ContradictingTemplateFixture",
-				"com.example.fixtures.OverloadFixture", "com.example.fixtures.WrongElementFactoryFixture",
-				"com.example.fixtures.CrossingSetupFixture", "com.example.fixtures.SharedSetupFixture",
-				"com.example.fixtures.SharedInstanceFixture", "com.example.fixtures.PartlySharedFixture#secret",
-				"com.example.fixtures.NestedBase", "com.example.fixtures.MixedInheritedFixture#secret",
+				"com.example.fixtures.SourcedFixture", "com.example.fixtures.SourcedClassFixture",
+				"com.example.fixtures.CrossingFactoryFixture", "com.example.fixtures.ContradictingFixture",
+				"com.example.fixtures.ContradictingTemplateFixture", "com.example.fixtures.OverloadFixture",
+				"com.example.fixtures.WrongElementFactoryFixture", "com.example.fixtures.CrossingSetupFixture",
+				"com.example.fixtures.SharedSetupFixture", "com.example.fixtures.SharedInstanceFixture",
+				"com.example.fixtures.PartlySharedFixture#secret", "com.example.fixtures.NestedBase",
+				"com.example.fixtures.MixedInheritedFixture#secret",
 				"com.example.fixtures.DisabledPublicFixture#secret", "com.example.fixtures.ReleasingTemplateFixture",
 				"com.example.fixtures.ClosingWindowFixture", "com.example.fixtures.AllDisabledFixture",
 				"com.example.fixtures.SecretOuter#secret", "com.example.fixtures.DisabledDependentFixture#secret",
@@ -2851,18 +2852,43 @@ class GeneratedAllHooksTest {
 
 		/**
 		 * After the deadline a listed parameterised test runs, its argument source
-		 * included. The source runs before the extension can watch it, so its output
-		 * and failure text reach the report, as the manual states.
+		 * included. What the source prints stays hidden. JUnit hands its failure to no
+		 * extension, so that text reaches the report, as the manual states.
 		 *
 		 * @throws Exception if the run cannot be set up
 		 */
 		@Test
 		void aHiddenTemplatesArgumentSourceRunsAfterTheDeadline() throws Exception {
-			Captured captured = captured(() -> run(past, "SourcedFixture", Locale.ENGLISH));
+			Captured captured = captured(() -> {
+				EngineExecutionResults results = run(past, "SourcedFixture", Locale.ENGLISH);
+				System.out.print("visible again");
+				return results;
+			});
 			assertThat(skipReasons(captured.results())).isEmpty();
 			assertThat(captured.results().containerEvents().failed().count()).isEqualTo(1);
 			assertThat(failureMessages(captured.results())).containsExactly("SECRET_GENERATED_SOURCE");
-			assertThat(captured.output()).contains("SECRET_GENERATED_SOURCE");
+			assertThat(captured.output()).contains("visible again").doesNotContain("SECRET_GENERATED_SOURCE");
+		}
+
+		/**
+		 * The argument source of a parameterised class whose tests are all hidden does
+		 * not run before the deadline, and what it prints after the deadline stays
+		 * hidden.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void aHiddenParameterisedClassKeepsItsArgumentSourceBack() throws Exception {
+			Captured early = captured(() -> run(future, "SourcedClassFixture", Locale.ENGLISH));
+			assertThat(skipReasons(early.results())).containsExactly(beforeDeadline(Locale.ENGLISH));
+			assertThat(early.output()).doesNotContain("SECRET_GENERATED_SOURCE");
+			Captured late = captured(() -> {
+				EngineExecutionResults results = run(past, "SourcedClassFixture", Locale.ENGLISH);
+				System.out.print("visible again");
+				return results;
+			});
+			assertThat(late.results().testEvents().succeeded().count()).isEqualTo(1);
+			assertThat(late.output()).contains("visible again").doesNotContain("SECRET_GENERATED_SOURCE");
 		}
 
 		/**
@@ -3892,6 +3918,25 @@ class GeneratedAllHooksTest {
 					"static java.util.stream.Stream<Integer> values() { System.out.print(\"SECRET_GENERATED_SOURCE\");"
 							+ " throw new IllegalStateException(\"SECRET_GENERATED_SOURCE\"); }",
 					"@org.junit.jupiter.params.ParameterizedTest @org.junit.jupiter.params.provider.MethodSource(\"values\") void each(int value) { }");
+			Files.writeString(folder.resolve("SourcedClassFixture.java"), """
+					package com.example.fixtures;
+
+					@org.junit.jupiter.params.ParameterizedClass
+					@org.junit.jupiter.params.provider.MethodSource("values")
+					class SourcedClassFixture {
+						SourcedClassFixture(int value) {
+						}
+
+						static java.util.stream.Stream<Integer> values() {
+							System.out.print("SECRET_GENERATED_SOURCE");
+							return java.util.stream.Stream.of(1);
+						}
+
+						@org.junit.jupiter.api.Test
+						void passes() {
+						}
+					}
+					""");
 			fixture(folder, "FactoryFixture", "",
 					"@TestFactory java.util.List<DynamicTest> cases() { return java.util.List.of(DynamicTest.dynamicTest(\"case\", () -> { "
 							+ secret + " })); }");

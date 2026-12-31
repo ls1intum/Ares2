@@ -53,6 +53,10 @@ class PlainTestsOfTheRunTest {
 		}
 	}
 
+	/** The same class with the mark a build plugin adds. */
+	static class MarkedPlain extends Plain implements AresInjectedTest {
+	}
+
 	/** A class with a plain and an Ares test. */
 	static class Mixed {
 
@@ -320,9 +324,9 @@ class PlainTestsOfTheRunTest {
 	/** Under a build plugin Ares guards every test, so nothing is plain. */
 	@Test
 	void aPluginSupervisingTheRunKeepsAPlainClassChecked() throws ReflectiveOperationException {
-		start(Plain.class, "PlainTestsOfTheRunTest$Plain", underAPlugin(true));
+		start(MarkedPlain.class, "PlainTestsOfTheRunTest$MarkedPlain", underAPlugin(true));
 		assertEquals(false, lifted());
-		start(Plain.class, "plain()", underAPlugin(true));
+		start(MarkedPlain.class, "plain()", underAPlugin(true));
 		assertEquals(false, lifted());
 	}
 
@@ -331,7 +335,7 @@ class PlainTestsOfTheRunTest {
 	void unreadablePluginSettingsKeepAPlainClassChecked() throws ReflectiveOperationException {
 		Map<String, String> unreadable = underAPlugin(true);
 		unreadable.put(AresAutoInjectionSettings.PROJECT_DIR, "relative/project");
-		start(Plain.class, "PlainTestsOfTheRunTest$Plain", unreadable);
+		start(MarkedPlain.class, "PlainTestsOfTheRunTest$MarkedPlain", unreadable);
 		assertEquals(false, lifted());
 	}
 

@@ -70,7 +70,8 @@ part of what a figure suggests, the right-hand column says so.
 | --- | --- |
 | A worksheet, which a pupil can be allowed to read, change, make, use or throw away | A file. Read, overwrite, create, execute and delete are five separate permissions in `regardingFileSystemInteractions`. |
 | A pile of worksheets | A directory and every path below it, as `onThisPathAndAllPathsBelow` covers it. |
-| The telephone: the number, the line, dialling, talking and listening | A network connection: host and port, and separately connecting, sending and receiving, in `regardingNetworkConnections`. |
+| The telephone: the number, the line, dialling, talking and listening | A network connection: host and port, and separately connecting, sending and receiving, in `regardingNetworkConnections`. From policy version 2 on, one entry allows all three. |
+| Waiting beside the telephone for a call | Waiting on a port for others to connect, in `regardingNetworkListeners` of policy version 2. |
 | A friend outside the room who helps, and the exact words the pupil is allowed to say to them | A command the code starts, with exactly the arguments it is allowed to pass, in `regardingCommandExecutions`. |
 | Side jobs a pupil starts during the examination, and how many they can start | Threads, by class and by the number that can be created in total, in `regardingThreadCreations`. The limit counts threads created, not threads running at the same time. |
 | The permitted aids | Packages the student code is allowed to depend on, in `regardingPackageImports`. With a policy, Ares always permits a few of them, such as `java.lang`, `java.io` and the student code's own packages; without one, it permits every `java.*` package. |

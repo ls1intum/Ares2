@@ -74,8 +74,9 @@ JUnit applies an extension that a method annotation brings to that method alone.
 tests carry only `@PublicTest` or `@HiddenTest`, Ares therefore never sees the class's `@BeforeAll`,
 `@AfterAll` or a constructor shared under `@TestInstance(PER_CLASS)`. They run before the deadline,
 their console output and failure text are shown, and Ares checks the policy's lists for each test
-rather than once for the class. Put `@Public` or `@Hidden` on every class that has hidden tests and
-such shared phases.
+rather than once for the class. The same holds for the method that supplies the arguments of a
+`@ParameterizedClass`. Put `@Public` or `@Hidden` on every class that has hidden tests and
+such shared phases or arguments.
 :::
 
 ## Deadlines
@@ -105,7 +106,8 @@ public class PenguinTest {
 ```
 
 Like most Ares 2 annotations, `@Deadline` can be placed on the test method too (and on
-nested classes). When several are present, the one closest to the test method wins.
+nested classes). When several are present, the one closest to the test method wins. An annotation on
+an outer class covers its nested classes.
 
 The security policy can set one deadline for the whole exercise instead, under
 [`regardingTheVisibilityAndScheduleOfTheTestCases`](/contributor/subsystems/policy/security-policy-manual#774-visibility-and-schedule). A `@Deadline` on a class or method still wins over it.
@@ -126,7 +128,8 @@ After the deadline, a failing hidden test shows only `Hidden test failed.` and n
 output its own phases print. This holds for every failure that passes through Ares. A JUnit
 extension of your own, added with `@ExtendWith`, is not one of them. If it fails before a hidden
 test, its own failure text stays visible, so let it fail without any detail the students must not
-see. Ares replaces `System.out` and `System.err` while each of these phases
+see. The same applies to a method that supplies the arguments of a parameterised test. Ares hides
+what it prints, but not the text of its failure. Ares replaces `System.out` and `System.err` while each of these phases
 runs. Code that kept the stream from earlier, for example in a static field set during a public
 test, or a thread that keeps running after the phase, can still print to the build log.
 

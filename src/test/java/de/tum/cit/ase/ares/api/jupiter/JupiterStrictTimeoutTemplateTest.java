@@ -99,7 +99,6 @@ class JupiterStrictTimeoutTemplateTest {
 	 */
 	private void runWithAres(String enabled) {
 		Map<String, String> parameters = AutoInjectionRun.activeParameters(temporaryFolder.toString());
-		parameters.put(AutoInjectionRun.AUTODETECTION, "false");
 		parameters.put(AresAutoInjectionSettings.ENABLED, enabled);
 		AutoInjectionRun.run(parameters, selectClass(TemplateFixture.class)).testEvents()
 				.assertStatistics(statistics -> statistics.failed(0).succeeded(1));

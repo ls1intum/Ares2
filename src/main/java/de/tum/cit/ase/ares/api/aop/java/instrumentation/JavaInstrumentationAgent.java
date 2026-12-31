@@ -61,8 +61,8 @@ public final class JavaInstrumentationAgent {
 	private static volatile Factory classInjectorFactory;
 	/** Packages whose application call sites are rewritten. */
 	private static final Set<String> INSTRUMENTED_CALL_SITE_PACKAGES = ConcurrentHashMap.newKeySet();
-	/** Serialises package registration before supervised classes load. */
-	private static final Object CALL_SITE_PACKAGE_REGISTRATION_LOCK = new Object();
+	/** Rewrites the calls of application classes from the start of the JVM on. */
+	private static volatile CallSiteTransformer callSiteTransformer;
 	private static final AtomicReference<TransformationFailure> TRANSFORMATION_FAILURE = new AtomicReference<>();
 	/**
 	 * The classes the pointcut transformers have rewritten, each as its name and
@@ -159,7 +159,8 @@ public final class JavaInstrumentationAgent {
 	 * Initialises Ares before supervised code. If an instrumentation policy is
 	 * compiled in, as Precompile does, it also installs instrumentation and
 	 * registers the compiled student package whose calls are rewritten. Unreadable
-	 * settings fail start-up.
+	 * settings fail start-up. A JVM that cannot change loaded classes can still run
+	 * AspectJ policies, so only instrumentation is refused there.
 	 *
 	 * @param agentArgs The agent arguments.
 	 * @param inst      The instrumentation instance.
@@ -182,10 +183,24 @@ public final class JavaInstrumentationAgent {
 		preloadPlatformClass("sun.nio.fs.UnixException");
 		preloadPlatformClass("sun.nio.fs.WindowsException");
 		installAspectJCallRewriter(inst);
+		installCallSiteTransformer(inst, unsafeFactory);
 
 		if (isPolicyCompiledIn()) {
 			installTransformersOnce();
 			registerCompiledRestrictedPackage();
+		}
+	}
+
+	/**
+	 * Installs the rewriting of application calls, if the JVM can change loaded
+	 * classes. Otherwise activating instrumentation fails later on its own.
+	 *
+	 * @param inst          The instrumentation instance.
+	 * @param unsafeFactory Factory for unsafe class injection.
+	 */
+	private static void installCallSiteTransformer(Instrumentation inst, Factory unsafeFactory) {
+		if (inst.isRetransformClassesSupported()) {
+			installThreadCallSiteBuilder(inst, unsafeFactory);
 		}
 	}
 
@@ -229,11 +244,11 @@ public final class JavaInstrumentationAgent {
 	}
 
 	/**
-	 * Installs the pointcut transformers and application call-site transformer
-	 * exactly once. A failed attempt, or a class it could not transform, is kept
-	 * and rethrown by every later one. The library-load weave record is open only
-	 * during this attempt and sealed after it, whatever its outcome. Only a
-	 * successful attempt marks the agent as activated, and only after that seal.
+	 * Installs the pointcut transformers exactly once. A failed attempt, or a class
+	 * it could not transform, is kept and rethrown by every later one. The
+	 * library-load weave record is open only during this attempt and sealed after
+	 * it, whatever its outcome. Only a successful attempt marks the agent as
+	 * activated, and only after that seal.
 	 *
 	 * @throws SecurityException if the agent is not attached or installing failed
 	 */
@@ -254,7 +269,6 @@ public final class JavaInstrumentationAgent {
 				loadNestHosts(currentInstrumentation);
 				callWeaveRecord(bootWeaveRecord(), "open");
 				installAgentBuilder(currentInstrumentation, currentFactory, guardedPointcuts());
-				installThreadCallSiteBuilder(currentInstrumentation, currentFactory);
 				throwIfPermanentFailure();
 				installed = true;
 			} catch (SecurityException failure) {
@@ -598,8 +612,16 @@ public final class JavaInstrumentationAgent {
 						JavaInstrumentationBindingDefinitions::createInspectPathMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_CREATE_THREADS,
 						JavaInstrumentationBindingDefinitions::createCreateThreadMethodBinding),
+				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_START_WORKERS,
+						JavaInstrumentationBindingDefinitions::createStartWorkerMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_EXECUTE_COMMANDS,
 						JavaInstrumentationBindingDefinitions::createExecuteCommandMethodBinding),
+				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_ACCEPT_CONNECTIONS,
+						JavaInstrumentationBindingDefinitions::createAcceptNetworkMethodBinding),
+				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_ACCEPT_CONNECTIONS,
+						JavaInstrumentationBindingDefinitions::createAcceptNetworkConstructorBinding),
+				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CHOOSE_PROXIES,
+						JavaInstrumentationBindingDefinitions::createChooseProxyMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_CONNECT_TO_NETWORK,
 						JavaInstrumentationBindingDefinitions::createConnectNetworkMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_SEND_TO_NETWORK,
@@ -737,32 +759,55 @@ public final class JavaInstrumentationAgent {
 	}
 
 	/**
-	 * Rewrites thread, monitor and archive calls in the package the current policy
-	 * governs. Their call sites are rewritten before a student receiver override
-	 * can run; limiting this to the governed package leaves framework classes
-	 * untouched. Register the package before supervised classes are first used, so
-	 * they pass this transformer without a second retransformation.
+	 * Names the package the current policy governs, so the thread, monitor and
+	 * archive calls of its classes are rewritten even if they come from a JAR. A
+	 * class that Java loaded before, without rewriting it, cannot be changed any
+	 * more, so it is refused.
 	 *
 	 * @param restrictedPackage package prefix governed by the current policy
+	 * @throws SecurityException if such a class is loaded already
 	 */
 	public static void registerThreadMonitorRestrictedPackage(String restrictedPackage) {
 		Instrumentation currentInstrumentation = instrumentation;
-		Factory currentFactory = classInjectorFactory;
-		if (currentInstrumentation == null || currentFactory == null || restrictedPackage == null
+		CallSiteTransformer currentTransformer = callSiteTransformer;
+		if (currentInstrumentation == null || currentTransformer == null || restrictedPackage == null
 				|| restrictedPackage.isBlank()) {
 			return;
 		}
-		synchronized (CALL_SITE_PACKAGE_REGISTRATION_LOCK) {
-			if (!INSTRUMENTED_CALL_SITE_PACKAGES.add(restrictedPackage)) {
-				return;
-			}
-			// The already-installed transformer observes this concurrent set for every
-			// subsequently defined restricted class. Deliberately avoid manually
-			// retransformation here: all other Ares retransformation-capable REBASE
-			// transformers would be invoked again as well, and HotSpot rejects that
-			// repeated structural rebase with "class redefinition failed: invalid class".
-			// Security setup runs before the supervised operation, so its application
-			// classes are transformed when first defined.
+		INSTRUMENTED_CALL_SITE_PACKAGES.add(restrictedPackage);
+		currentTransformer.firstUnprepared(currentInstrumentation.getAllLoadedClasses(), restrictedPackage)
+				.ifPresent(JavaInstrumentationAgent::refuseLoadedClass);
+	}
+
+	/**
+	 * Refuses a student class that was loaded before its calls could be rewritten.
+	 *
+	 * @param className the class
+	 */
+	private static void refuseLoadedClass(String className) {
+		throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
+				.localize("security.instrumentation.agent.class.loaded.early", className));
+	}
+
+	/** The class of the thread marks, which the settings class needs beside it. */
+	private static final String PHASE_MARK_CLASS_NAME = SETTINGS_CLASS_NAME + "$PhaseMark";
+
+	/**
+	 * Loads the class of the thread marks beside the settings class of Ares itself.
+	 * This has to happen before the boot copies exist. Otherwise that settings
+	 * class would find the boot copy of the marks, which it cannot use.
+	 *
+	 * @return the class
+	 * @throws SecurityException if it is missing
+	 */
+	private static Class<?> phaseMarkClass() {
+		try {
+			return Class.forName(PHASE_MARK_CLASS_NAME, false, JavaAOPTestCaseSettings.class.getClassLoader());
+		} catch (ClassNotFoundException missing) {
+			throw new SecurityException(
+					JavaInstrumentationAdviceAbstractToolbox.localize(
+							"security.instrumentation.agent.toolbox.installation.failed", PHASE_MARK_CLASS_NAME),
+					missing);
 		}
 	}
 
@@ -787,6 +832,7 @@ public final class JavaInstrumentationAgent {
 					Map.entry(IgnoreValues.class.getName(), ClassFileLocator.ForClassLoader.read(IgnoreValues.class)),
 					Map.entry(JavaAOPTestCaseSettings.class.getName(),
 							ClassFileLocator.ForClassLoader.read(JavaAOPTestCaseSettings.class)),
+					Map.entry(PHASE_MARK_CLASS_NAME, ClassFileLocator.ForClassLoader.read(phaseMarkClass())),
 					Map.entry(AresSecurityViolation.class.getName(),
 							ClassFileLocator.ForClassLoader.read(AresSecurityViolation.class))));
 
@@ -960,7 +1006,9 @@ public final class JavaInstrumentationAgent {
 
 	/**
 	 * Rewrites application-side thread, monitor and archive calls. Archive wrappers
-	 * check a receiver before virtual dispatch can enter a student override.
+	 * check a receiver before virtual dispatch can enter a student override. This
+	 * happens at start-up, because Java may load student classes with the test
+	 * class, before a policy is read. Without a policy the wrappers check nothing.
 	 */
 	private static void installThreadCallSiteBuilder(Instrumentation inst,
 			ClassInjector.UsingUnsafe.Factory unsafeFactory) {
@@ -980,16 +1028,11 @@ public final class JavaInstrumentationAgent {
 			Method jarStreamMethod = JavaInstrumentationArchiveCallSite.class.getMethod("getInputStream", JarFile.class,
 					ZipEntry.class);
 
-			new AgentBuilder.Default()
-					.ignore(ElementMatchers.nameStartsWith("net.bytebuddy.")
-							.or(ElementMatchers.nameStartsWith("de.tum.cit.ase.ares.api.")))
-					.with(TRANSFORMATION_FAILURE_LISTENER).with(AgentBuilder.TypeStrategy.Default.REBASE)
+			AgentBuilder rewriting = new AgentBuilder.Default().ignore(ElementMatchers.none())
+					.with(AgentBuilder.TypeStrategy.Default.REBASE)
 					.with(AgentBuilder.RedefinitionStrategy.RETRANSFORMATION)
 					.with(new AgentBuilder.InjectionStrategy.UsingUnsafe.OfFactory(unsafeFactory))
-					.disableClassFormatChanges()
-					.type(typeDescription -> !typeDescription.isInterface() && INSTRUMENTED_CALL_SITE_PACKAGES.stream()
-							.anyMatch(prefix -> typeDescription.getName().startsWith(prefix)),
-							ElementMatchers.not(ElementMatchers.isBootstrapClassLoader()))
+					.disableClassFormatChanges().type(ElementMatchers.any())
 					.transform((builder, typeDescription, classLoader, javaModule, protectionDomain) -> builder
 							.visit(threadStartSubstitution(startMethod))
 							.visit(monitorSubstitution("notify", 0, notifyMethod))
@@ -1000,8 +1043,11 @@ public final class JavaInstrumentationAgent {
 							.visit(archiveSubstitution(ZipFile.class, "entries", 0, zipEntriesMethod))
 							.visit(archiveSubstitution(JarFile.class, "entries", 0, jarEntriesMethod))
 							.visit(archiveSubstitution(ZipFile.class, "getInputStream", 1, zipStreamMethod))
-							.visit(archiveSubstitution(JarFile.class, "getInputStream", 1, jarStreamMethod)))
-					.installOn(inst);
+							.visit(archiveSubstitution(JarFile.class, "getInputStream", 1, jarStreamMethod)));
+			callSiteTransformer = new CallSiteTransformer(rewriting,
+					name -> INSTRUMENTED_CALL_SITE_PACKAGES.stream().anyMatch(name::startsWith),
+					(name, cause) -> recordFailure(new TransformationFailure(name, cause)));
+			inst.addTransformer(callSiteTransformer, true);
 		} catch (ReflectiveOperationException e) {
 			throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
 					.localize("security.instrumentation.agent.installation.error", "Object monitor call sites"), e);
