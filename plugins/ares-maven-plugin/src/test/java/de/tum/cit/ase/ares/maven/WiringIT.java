@@ -112,6 +112,75 @@ class WiringIT {
 	}
 
 	/**
+	 * Student code using a Java command newer than the chosen release is refused,
+	 * as plain Maven refuses it, although the JDK that builds has the command.
+	 * {@code String.isBlank} came with Java 11.
+	 */
+	@Test
+	void refusesACommandNewerThanTheRelease() {
+		MavenFixture.Run run = new MavenFixture(folder).property("maven.compiler.release", "10")
+				.write("src/main/java/org/example/Newer.java", """
+						package org.example;
+
+						class Newer {
+						    static boolean blank(String text) {
+						        return text.isBlank();
+						    }
+						}
+						""").run("compile");
+		assertFalse(run.succeeded(), run.output());
+		assertTrue(run.output().contains("Newer.java:[5,") && run.output().contains("isBlank"), run.output());
+	}
+
+	/**
+	 * With the agent off, the aspects block a read inside a switch over an enum,
+	 * for which javac writes a class of its own, also in a second build that finds
+	 * the classes already woven. A {@code maven.main.skip} left over from a manual
+	 * setup does not keep the student code from being compiled.
+	 */
+	@Test
+	void weavesWhatJavacCompiledInEveryBuild() {
+		MavenFixture fixture = new MavenFixture(folder).policy("JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ")
+				.property(AGENT, "false").property("maven.main.skip", "true")
+				.write("src/main/java/org/example/Wanted.java",
+						"package org.example;\n\nenum Wanted {\n    ALLOWED, SECRET\n}\n")
+				.write("src/main/java/org/example/Student.java", """
+						package org.example;
+
+						import java.io.IOException;
+						import java.nio.file.Files;
+						import java.nio.file.Path;
+
+						public final class Student {
+						    public static String readAllowed() throws IOException {
+						        return read(Wanted.ALLOWED);
+						    }
+
+						    public static String readForbidden() throws IOException {
+						        return read(Wanted.SECRET);
+						    }
+
+						    private static String read(Wanted wanted) throws IOException {
+						        switch (wanted) {
+						            case ALLOWED:
+						                return Files.readString(Path.of("allowed.txt")).trim();
+						            default:
+						                return Files.readString(Path.of("secret.txt")).trim();
+						        }
+						    }
+						}
+						""");
+		for (int build = 1; build <= 2; build++) {
+			MavenFixture.Run run = fixture.run("test");
+			String report = fixture.report(MavenFixture.TEST_CLASS);
+			assertTrue(blocked(report, "readsForbidden"), run.output());
+			assertTrue(MavenFixture.testCase(report, "readsForbidden").contains("secret.txt"), report);
+			assertTrue(passed(report, "readsAllowed"), report);
+		}
+		assertTrue(fixture.exists("target/classes/org/example/Student$1.class"));
+	}
+
+	/**
 	 * Without a policy, Ares's most restrictive built-in policy still blocks the
 	 * read.
 	 */

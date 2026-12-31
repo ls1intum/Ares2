@@ -469,20 +469,25 @@ class ProjectWiringTest {
 	}
 
 	/**
-	 * The weaver is added with Ares as aspect library, and javac stops compiling
-	 * the student code.
+	 * The weaver is added with Ares as aspect library. It weaves the finished
+	 * classes and compiles no source, and javac compiles the student code even if
+	 * the project still switches it off.
 	 */
 	@Test
 	void addsTheWeaver() {
 		MavenProject project = project();
 		project.getProperties().setProperty("maven.compiler.release", "21");
+		project.getProperties().setProperty("maven.main.skip", "true");
 		ProjectWiring.addDependencies(project, VERSIONS, true);
 		ProjectWiring.addWeaver(project, VERSIONS);
 		Xpp3Dom configuration = weaving(project, "ares-weave-main-classes");
 		assertEquals("21", configuration.getChild("complianceLevel").getValue());
 		assertEquals(ProjectWiring.ARES_ARTIFACT,
 				configuration.getChild("aspectLibraries").getChild("aspectLibrary").getChild("artifactId").getValue());
-		assertEquals("true", project.getProperties().getProperty("maven.main.skip"));
+		assertEquals(0, configuration.getChild("sources").getChildCount());
+		assertEquals(project.getBuild().getOutputDirectory(),
+				configuration.getChild("weaveDirectories").getChild("weaveDirectory").getValue());
+		assertEquals("false", project.getProperties().getProperty("maven.main.skip"));
 		assertEquals("provided", project.getDependencies().get(0).getScope());
 		assertEquals(2, project.getDependencies().size());
 	}

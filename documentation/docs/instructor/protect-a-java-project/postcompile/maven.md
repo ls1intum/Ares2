@@ -53,7 +53,7 @@ The plugin's version is the Ares version it sets up. `<extensions>true</extensio
 The plugin changes the build in memory while Maven reads it, never the `pom.xml` on disk.
 
 - **Ares on the class path**, in `provided` scope. The build declares no Ares dependency of its own.
-- **Weaving**, while the weaver is on. The plugin adds the `aspectj-maven-plugin`, which compiles the main classes, the code students write, and weaves the Ares aspects into them. `ajc` still needs at least one source file and otherwise fails with `no sources specified`. If your template starts without a class, keep a `package-info.java` in the supervised package.
+- **Weaving**, while the weaver is on. The plugin adds the `aspectj-maven-plugin`, which weaves the Ares aspects into the main classes, the code students write, once the Java compiler has compiled them. The plugin sets `maven.main.skip` to `false`, so a value left over from a manual setup does not stop the compiler.
 - **The mark on every test class**, even while the weaver is off. The `aspectj-maven-plugin` adds it to the compiled test classes before the tests run. It tells JUnit to start Ares, and it is not enforcement ([Auto-Injection](../auto-injection.md#how-ares-joins-a-test)). An aspect in the student's code never reaches your tests this way.
 - **The agent and the Java Virtual Machine (JVM) arguments** Ares needs, added to the `argLine` of `maven-surefire-plugin` after the arguments the build sets itself, so a JaCoCo agent keeps working. While the agent is off, the plugin leaves out `-javaagent`.
 - **Supervision of every test.** Surefire hands JUnit the settings, and every marked JUnit Jupiter test runs under Ares ([Auto-Injection](../auto-injection.md)).
@@ -105,7 +105,7 @@ The plugin fails the build, with a message saying what to change, when:
 
 Ares reads the class folders from `pom.xml`. If the POM moves them with `<directory>`, `<outputDirectory>` or `<testOutputDirectory>`, write each as a path, using no Maven property except `${project.basedir}` and `${project.build.directory}`. Ares refuses any other property, because it cannot tell which folder that property names.
 
-Ares weaves with the Java version your build sets, either in the `maven.compiler.*` properties or directly on the `maven-compiler-plugin`. Without either, it uses Java 17.
+The Java compiler compiles the student's code as it does without Ares, so code that needs a newer Java version than your `release` setting allows does not compile. Ares weaves with the Java version your build sets, either in the `maven.compiler.*` properties or directly on the `maven-compiler-plugin`. Without either, it uses Java 17.
 
 ### Switching Ares off
 

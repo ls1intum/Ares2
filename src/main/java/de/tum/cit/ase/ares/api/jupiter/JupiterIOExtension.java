@@ -13,8 +13,8 @@ import de.tum.cit.ase.ares.api.io.PermanentConsoleStreams;
  * message, a test that asks for a checker its manager cannot give.
  */
 @API(status = Status.INTERNAL)
-public class JupiterIOExtension
-		implements BeforeEachCallback, AfterEachCallback, ParameterResolver, TestExecutionExceptionHandler {
+public class JupiterIOExtension implements BeforeAllCallback, BeforeEachCallback, AfterEachCallback, ParameterResolver,
+		TestExecutionExceptionHandler {
 
 	/** The I/O manager of the running test, or null while no test runs. */
 	private IOExtensionUtils ioTesterManager;
@@ -24,6 +24,13 @@ public class JupiterIOExtension
 	 * out of the wrapper JUnit puts around it.
 	 */
 	private SecurityException lastRefusal;
+
+	/**
+	 * Whether a field of the test was seen to hold this object. It stays true once
+	 * it is, since JUnit keeps the object even if the test later puts another one
+	 * into the field.
+	 */
+	private boolean heldInAField;
 
 	/**
 	 * Creates the extension and sets up the permanent console streams. JUnit
@@ -80,8 +87,30 @@ public class JupiterIOExtension
 	 */
 	private boolean onlyMarked(ExtensionContext context) {
 		return AresAutoInjectionSettings.of(context).active()
-				&& !OwnAresRegistrations.askForTheConsole(getClass(), context)
-				&& !OwnAresRegistrations.holdInAField(this, context);
+				&& !OwnAresRegistrations.askForTheConsole(getClass(), context) && !registeredByAField(context);
+	}
+
+	/**
+	 * Whether a field of the test registered this object, now or when it was last
+	 * asked.
+	 *
+	 * @param context the context of the test or its class
+	 * @return whether one did
+	 */
+	private boolean registeredByAField(ExtensionContext context) {
+		heldInAField = heldInAField || OwnAresRegistrations.holdInAField(this, context);
+		return heldInAField;
+	}
+
+	/**
+	 * Notes whether a field registered this object, before a set-up method of the
+	 * test class can put another one into it.
+	 *
+	 * @param context the context of the class
+	 */
+	@Override
+	public void beforeAll(ExtensionContext context) {
+		registeredByAField(context);
 	}
 
 	/**
@@ -138,6 +167,7 @@ public class JupiterIOExtension
 	@Override
 	public void beforeEach(ExtensionContext context) {
 		lastRefusal = null;
+		registeredByAField(context);
 		if (AresAutoInjectionSettings.of(context).switchedOff() && onlyMarked(context)) {
 			return;
 		}

@@ -400,18 +400,21 @@ final class ProjectWiring {
 	}
 
 	/**
-	 * Adds an execution that compiles the student code and weaves the Ares checks
-	 * into it, and keeps the Java compiler from compiling the same code first,
-	 * which would leave classes behind the weaver never rebuilds.
+	 * Adds an execution that weaves the Ares checks into the finished classes of
+	 * the student code. The Java compiler compiles them first, so it refuses what
+	 * the chosen release does not have. A {@code maven.main.skip} left over from a
+	 * manual setup would keep it from doing so and is switched off.
 	 *
 	 * @param project  the project
 	 * @param versions the versions this plugin sets up
 	 */
 	static void addWeaver(MavenProject project, AresVersions versions) {
 		Xpp3Dom configuration = weaverConfiguration(javaLevel(project, "default-compile", LEVELS), null);
+		configuration.addChild(new Xpp3Dom("sources"));
+		set(child(configuration, "weaveDirectories"), "weaveDirectory", project.getBuild().getOutputDirectory());
 		aspectjPlugin(project, versions)
 				.addExecution(execution("ares-weave-main-classes", "compile", "compile", configuration));
-		project.getProperties().setProperty("maven.main.skip", "true");
+		project.getProperties().setProperty("maven.main.skip", "false");
 	}
 
 	/**
