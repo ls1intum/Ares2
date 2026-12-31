@@ -141,8 +141,8 @@ final class OwnAresRegistrations {
 	}
 
 	/**
-	 * Whether a {@link RegisterExtension} field of the test, or of the objects
-	 * around it, holds exactly this extension object.
+	 * Whether a {@link RegisterExtension} field of the test, or of the classes and
+	 * objects around it, holds exactly this extension object.
 	 *
 	 * @param extension the extension object
 	 * @param context   the context of the test
@@ -150,7 +150,8 @@ final class OwnAresRegistrations {
 	 */
 	static boolean holdInAField(Extension extension, ExtensionContext context) {
 		return Stream
-				.concat(context.getTestClass().stream().flatMap(type -> registeredBy(type, null)),
+				.concat(context.getTestClass().stream().flatMap(OwnAresRegistrations::withEnclosing)
+						.flatMap(type -> registeredBy(type, null)),
 						context.getTestInstances().map(TestInstances::getAllInstances).orElse(List.of()).stream()
 								.flatMap(instance -> registeredBy(instance.getClass(), instance)))
 				.anyMatch(value -> value == extension);

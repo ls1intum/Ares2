@@ -460,6 +460,51 @@ class AresInjectedMarkTest {
 		}
 	}
 
+	/** A class whose static field holds the checker for the class inside too. */
+	static class HeldAroundFixture {
+		/** The console checker. */
+		@RegisterExtension
+		static JupiterIOExtension io = new JupiterIOExtension();
+
+		/** The class inside. */
+		@Nested
+		@Policy(activated = false)
+		class Inner implements AresInjectedTest {
+			/**
+			 * A test that needs the checker.
+			 *
+			 * @param tester the console tester
+			 */
+			@Test
+			void test(IOTester tester) {
+				assertNotNull(tester);
+			}
+		}
+	}
+
+	/** A marked class whose constructor names the checker on its parameter. */
+	@Policy(activated = false)
+	static class NamedOnAConstructorParameterFixture implements AresInjectedTest {
+		/**
+		 * Only registers the checker.
+		 *
+		 * @param info facts about the test
+		 */
+		NamedOnAConstructorParameterFixture(@ExtendWith(JupiterIOExtension.class) TestInfo info) {
+			assertNotNull(info);
+		}
+
+		/**
+		 * A test that needs the checker.
+		 *
+		 * @param tester the console tester
+		 */
+		@Test
+		void test(IOTester tester) {
+			assertNotNull(tester);
+		}
+	}
+
 	/** A marked class whose hidden test factory fails while JUnit reads it. */
 	@Policy(activated = false)
 	static class FailingFactoryFixture implements AresInjectedTest {
@@ -587,8 +632,8 @@ class AresInjectedMarkTest {
 	 */
 	@ParameterizedTest
 	@ValueSource(classes = { StaticConsoleFixture.class, InstanceConsoleFixture.class, UnmarkedConsoleFixture.class,
-			NamedOnAFieldFixture.class, NamedOnTheTestParameterFixture.class, NamedOnASetUpParameterFixture.class,
-			NamedAroundFixture.class })
+			HeldAroundFixture.class, NamedOnAFieldFixture.class, NamedOnTheTestParameterFixture.class,
+			NamedOnASetUpParameterFixture.class, NamedOnAConstructorParameterFixture.class, NamedAroundFixture.class })
 	void switchedOffKeepsACheckerRegisteredAnywhere(Class<?> fixture) {
 		assertPassed(runSwitchedOff(fixture));
 	}
@@ -600,7 +645,7 @@ class AresInjectedMarkTest {
 	 */
 	@ParameterizedTest
 	@ValueSource(classes = { NamedOnAFieldFixture.class, NamedOnTheTestParameterFixture.class,
-			NamedOnASetUpParameterFixture.class, NamedAroundFixture.class })
+			NamedOnASetUpParameterFixture.class, NamedOnAConstructorParameterFixture.class, NamedAroundFixture.class })
 	void aCheckerNamedOnAFieldOrParameterIsGiven(Class<?> fixture) {
 		assertPassed(run(fixture));
 	}
