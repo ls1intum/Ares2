@@ -361,9 +361,11 @@ jobs:
           set -- de/tum/cit/ase/ares/api/Impostor.class de/tum/cit/ase/ares/generated/Impostor.class \
             org/junit/jupiter/api/Impostor.class worker/org/gradle/Impostor.class Javax/Impostor.class
           # Ant leaves folders such as CVS out of a scan unless told otherwise, while
-          # Maven compiles a package there. Gradle compiles no sources in such a folder,
-          # so only the Maven diagnostic must name it.
+          # Maven compiles a class there once other code uses it. Gradle does not find
+          # such a class at all, so only the Maven exercise uses it and must name it.
           if [ "${TOOL}" = "maven" ]; then
+            printf 'package org.example;\n\nclass UsesImpostor {\n    org.junit.CVS.Impostor impostor;\n}\n' \
+              > "${classes}/src/main/java/org/example/UsesImpostor.java"
             set -- "$@" org/junit/CVS/Impostor.class
           fi
           expect_rejection "${classes}" "$@" || exit 1
