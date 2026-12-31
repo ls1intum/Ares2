@@ -47,6 +47,7 @@ import de.tum.cit.ase.ares.integration.testuser.HiddenCallbackFailureUser;
 import de.tum.cit.ase.ares.integration.testuser.HiddenFeedbackUser;
 import de.tum.cit.ase.ares.integration.testuser.HiddenLifecycleOutputUser;
 import de.tum.cit.ase.ares.integration.testuser.HiddenSecurityCallbackFailureUser;
+import de.tum.cit.ase.ares.integration.testuser.HiddenSourceUsers;
 import de.tum.cit.ase.ares.integration.testuser.InheritedMixedVisibilityOutputUser;
 import de.tum.cit.ase.ares.integration.testuser.InstructorCallbackHiddenUser;
 import de.tum.cit.ase.ares.integration.testuser.MixedLifecycleRegressionUser;
@@ -326,6 +327,96 @@ class HiddenFeedbackContractTest {
 		assertThat(events.failed().count()).isEqualTo(1);
 		assertSchedulingFailure(events);
 		assertThat(FutureHiddenSetupUser.PHASES).isEmpty();
+	}
+
+	/**
+	 * Before the deadline, a hidden template test or template class fails once with
+	 * the scheduling message, and JUnit never reads its argument source.
+	 */
+	@Test
+	void aFutureHiddenTemplateReadsNoArguments() {
+		for (Class<?> fixture : List.of(HiddenSourceUsers.FutureSource.class, HiddenSourceUsers.FutureRepeated.class,
+				HiddenSourceUsers.FutureClassSource.class)) {
+			HiddenSourceUsers.sourceRan = false;
+			ConsoleRun run = runOnCapturedConsole(fixture);
+			assertThat(run.events().failed().count()).as(fixture.getSimpleName()).isEqualTo(1);
+			assertSchedulingFailure(run.events());
+			assertThat(HiddenSourceUsers.sourceRan).as(fixture.getSimpleName()).isFalse();
+			assertThat(run.console()).doesNotContain("SECRET");
+		}
+	}
+
+	/**
+	 * After the deadline, a hidden template's argument source runs without showing
+	 * its output, while public tests and sources keep theirs.
+	 */
+	@Test
+	void aHiddenTemplatesArgumentSourcePrintsNothing() {
+		ConsoleRun hidden = runOnCapturedConsole(HiddenSourceUsers.PastSource.class);
+		assertThat(hidden.events().failed().count()).isZero();
+		assertThat(hidden.console()).doesNotContain("SECRET");
+		assertThat(runOnCapturedConsole(HiddenSourceUsers.PublicSource.class).console()).contains("VISIBLE_SOURCE");
+		ConsoleRun mixed = runOnCapturedConsole(HiddenSourceUsers.MixedClassSource.class);
+		assertThat(mixed.events().failed().count()).isZero();
+		assertThat(mixed.console()).contains("VISIBLE_BODY").doesNotContain("SECRET");
+		ConsoleRun nested = runOnCapturedConsole(HiddenSourceUsers.NestedClassSource.class);
+		assertThat(nested.events().failed().count()).isZero();
+		assertThat(nested.console()).contains("VISIBLE_SETUP").doesNotContain("SECRET");
+	}
+
+	/**
+	 * A hidden factory that fails while JUnit reads its tests shows only the fixed
+	 * text, and a public one keeps its own.
+	 */
+	@Test
+	void aLateFactoryFailureIsHidden() {
+		List<Throwable> hidden = failures(runOnCapturedConsole(HiddenSourceUsers.LateHiddenFactories.class).events());
+		assertThat(hidden).hasSize(3).allSatisfy(HiddenFeedbackContractTest::assertNoThrowableDetails);
+		assertThat(failures(runOnCapturedConsole(HiddenSourceUsers.LatePublicFactory.class).events())).singleElement()
+				.satisfies(failure -> assertThat(failure).hasMessageContaining("VISIBLE_LATE"));
+	}
+
+	/**
+	 * The result of a run and what it printed.
+	 *
+	 * @param events  all events of the run.
+	 * @param console what reached the console.
+	 */
+	private record ConsoleRun(Events events, String console) {
+	}
+
+	/**
+	 * Runs a fixture class while recording the console.
+	 *
+	 * @param fixture the fixture class.
+	 * @return the events and the console text
+	 */
+	private static ConsoleRun runOnCapturedConsole(Class<?> fixture) {
+		PrintStream previousOut = System.out;
+		PrintStream previousErr = System.err;
+		ByteArrayOutputStream output = new ByteArrayOutputStream();
+		PrintStream capture = new PrintStream(output, true, StandardCharsets.UTF_8);
+		try {
+			System.setOut(capture);
+			System.setErr(capture);
+			Events events = EngineTestKit.engine("junit-jupiter").selectors(selectClass(fixture)).execute().allEvents();
+			return new ConsoleRun(events, output.toString(StandardCharsets.UTF_8));
+		} finally {
+			System.setOut(previousOut);
+			System.setErr(previousErr);
+			capture.close();
+		}
+	}
+
+	/**
+	 * Lists the failures of a run.
+	 *
+	 * @param events the events of the run.
+	 * @return the failures
+	 */
+	private static List<Throwable> failures(Events events) {
+		return events.failed().stream().map(event -> event.getRequiredPayload(TestExecutionResult.class))
+				.map(result -> result.getThrowable().orElseThrow()).toList();
 	}
 
 	/** Inside the early-run window a hidden test's own phases all run. */

@@ -690,6 +690,47 @@ class SecurityPolicyMergerTest {
 				.isEqualTo(new OutputConfiguration(null, null, InputOutputManagerKind.NONE, null));
 	}
 
+	/**
+	 * An output limit or mirroring in a file is refused when its parent chooses no
+	 * I/O manager, as it would do nothing, with the message of a single file.
+	 */
+	@Test
+	void anOutputSettingBelowAParentWithoutAnIOManagerIsRefused() {
+		SecurityPolicy parent = outputLayer(null, null, InputOutputManagerKind.NONE);
+
+		assertThatThrownBy(() -> merge(parent, outputLayer(null, 50_000L, null))).isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("policy.behavior.io.manager.none.output",
+						"theMaximumNumberOfOutputCharactersIs"));
+		assertThatThrownBy(() -> merge(parent, outputLayer(true, null, null))).isInstanceOf(SecurityException.class)
+				.hasMessage(Messages.localized("policy.behavior.io.manager.none.output", "theOutputIsMirrored"));
+	}
+
+	/**
+	 * A file that names an I/O manager itself keeps its output limit, whatever its
+	 * parent chooses.
+	 */
+	@Test
+	void anOutputLimitBesideAnOwnIOManagerIsKept() {
+		SecurityPolicy parent = outputLayer(null, null, InputOutputManagerKind.NONE);
+		SecurityPolicy file = outputLayer(null, 50_000L, InputOutputManagerKind.IO_TESTER);
+
+		assertThat(behaviorOf(merge(parent, file)).regardingTheOutputOfTheTestCases())
+				.isEqualTo(new OutputConfiguration(null, 50_000L, InputOutputManagerKind.IO_TESTER, null));
+	}
+
+	/**
+	 * A layer that sets only the output category.
+	 *
+	 * @param mirrored whether output is echoed, or null
+	 * @param limit    the output limit, or null
+	 * @param manager  the I/O manager, or null
+	 * @return the layer
+	 */
+	private static SecurityPolicy outputLayer(Boolean mirrored, Long limit, InputOutputManagerKind manager) {
+		return behaviorLayer(new TestBehaviorConfiguration(null,
+				new OutputConfiguration(mirrored, limit, manager, null), null, null));
+	}
+
 	/** The supervised code comes from the file with the parent filling gaps. */
 	@Test
 	void theSupervisedCodeComesFromTheFileWithTheParentFillingGaps() {

@@ -2,15 +2,20 @@ package de.tum.cit.ase.ares.api.securitytest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.List;
 import java.util.Set;
+import java.util.jar.JarEntry;
+import java.util.jar.JarOutputStream;
 
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -162,6 +167,84 @@ class TrustedTestClassResolverTest {
 		List<String> names = TrustedTestClassResolver.testClassNamesIn(List.of(buildFolder.resolve("test-classes")));
 		assertFalse(names.contains("org.example.SortingTestHelper"));
 		assertTrue(names.contains("org.example.SortingTest"));
+	}
+
+	/**
+	 * A student's class named like a test class, or as if declared inside one,
+	 * refuses the run in both languages wherever it lies on the class path, since
+	 * the exemption goes by name. Before or after the tests makes no difference.
+	 *
+	 * @param copy the student's class file
+	 * @throws IOException if the fixture cannot be written
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "org/example/SortingTest.class", "org/example/SortingTest$Evil.class" })
+	void aCopyOutsideTheTestOutputIsRefusedInBothLanguages(String copy) throws IOException {
+		classFile("test-classes", "org/example/SortingTest.class");
+		Path tests = buildFolder.resolve("test-classes");
+		Path file = classFile("resources", copy);
+		Path resources = buildFolder.resolve("resources");
+		String name = copy.replace(".class", "").replace('/', '.');
+		for (List<Path> classPath : List.of(List.of(resources, tests), List.of(tests, resources))) {
+			try (URLClassLoader loader = loaderOf(classPath)) {
+				LocalizedRefusal.assertInBothLanguages(SecurityException.class,
+						() -> TrustedTestClassResolver.testClassNamesOnlyIn(List.of(tests), loader),
+						"security.autoinjection.test.class.copied", name, file);
+			}
+		}
+	}
+
+	/** A copy of a test class in a JAR refuses the run too. */
+	@Test
+	void aCopyInAJarIsRefused() throws IOException {
+		Path original = classFile("test-classes", "org/example/SortingTest.class");
+		Path jar = buildFolder.resolve("library.jar");
+		try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar))) {
+			out.putNextEntry(new JarEntry("org/example/SortingTest.class"));
+			out.write(Files.readAllBytes(original));
+			out.closeEntry();
+		}
+		Path tests = buildFolder.resolve("test-classes");
+		try (URLClassLoader loader = loaderOf(List.of(tests, jar))) {
+			assertThrows(SecurityException.class,
+					() -> TrustedTestClassResolver.testClassNamesOnlyIn(List.of(tests), loader));
+		}
+	}
+
+	/**
+	 * Other student classes in the same package are accepted, also one whose name
+	 * only starts like a test class, and so is a class that two trusted folders
+	 * hold.
+	 */
+	@Test
+	void otherStudentClassesInTheSamePackageAreAccepted() throws IOException {
+		classFile("test-classes", "org/example/SortingTest.class");
+		classFile("test-classes", "TestWithoutPackage.class");
+		classFile("more-tests", "org/example/SortingTest.class");
+		classFile("classes", "org/example/SortingTestHelper.class");
+		classFile("classes", "StudentWithoutPackage.class");
+		List<Path> trusted = List.of(buildFolder.resolve("test-classes"), buildFolder.resolve("more-tests"),
+				buildFolder.resolve("absent"));
+		try (URLClassLoader loader = loaderOf(
+				List.of(trusted.get(0), trusted.get(1), buildFolder.resolve("classes")))) {
+			assertEquals(List.of("TestWithoutPackage", "org.example.SortingTest"),
+					TrustedTestClassResolver.testClassNamesOnlyIn(trusted, loader));
+		}
+	}
+
+	/**
+	 * Builds a class loader that sees only the given folders and JARs.
+	 *
+	 * @param classPath the folders and JARs, in order
+	 * @return the loader
+	 * @throws IOException if a path has no URL
+	 */
+	private static URLClassLoader loaderOf(List<Path> classPath) throws IOException {
+		URL[] urls = new URL[classPath.size()];
+		for (int index = 0; index < urls.length; index++) {
+			urls[index] = classPath.get(index).toUri().toURL();
+		}
+		return new URLClassLoader(urls, null);
 	}
 
 	/** Missing folder adds nothing. */

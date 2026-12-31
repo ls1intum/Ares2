@@ -499,7 +499,7 @@
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-enforcer-plugin</artifactId>
-				<version>3.7.0</version>
+				<version>3.8.0</version>
 				<executions>
 					<execution>
 						<id>enforce-versions</id>
@@ -609,6 +609,46 @@
 					</execution>
 				</executions>
 			</plugin>
+			<!-- Compiles the aspect the build plugins mark test classes with into a folder of
+				its own. The AspectJ plugin above always writes into the folder of the main classes,
+				and from there the aspect would mark the student's classes too. -->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-antrun-plugin</artifactId>
+				<version>3.2.0</version>
+				<dependencies>
+					<dependency>
+						<groupId>org.aspectj</groupId>
+						<artifactId>aspectjtools</artifactId>
+						<version>${aspectj-version}</version>
+					</dependency>
+				</dependencies>
+				<executions>
+					<execution>
+						<id>compile-injection-aspect</id>
+						<phase>process-classes</phase>
+						<goals>
+							<goal>run</goal>
+						</goals>
+						<configuration>
+							<target>
+								<mkdir dir="${project.build.directory}/injection-classes"/>
+								<java classname="org.aspectj.tools.ajc.Main" fork="true" failonerror="true">
+									<classpath refid="maven.plugin.classpath"/>
+									<arg value="--release"/>
+									<arg value="${maven.compiler.release}"/>
+									<arg value="-classpath"/>
+									<arg pathref="maven.compile.classpath"/>
+									<arg value="-sourceroots"/>
+									<arg file="${basedir}/src/main/injection"/>
+									<arg value="-d"/>
+									<arg file="${project.build.directory}/injection-classes"/>
+								</java>
+							</target>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
 			<!-- 4. Test -->
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
@@ -670,6 +710,18 @@
 							</includes>
 						</configuration>
 					</execution>
+					<!-- The aspect that marks test classes, kept out of the main JAR on purpose. -->
+					<execution>
+						<id>injection-jar</id>
+						<phase>process-classes</phase>
+						<goals>
+							<goal>jar</goal>
+						</goals>
+						<configuration>
+							<classifier>injection</classifier>
+							<classesDirectory>${project.build.directory}/injection-classes</classesDirectory>
+						</configuration>
+					</execution>
 				</executions>
 			</plugin>
 			<plugin>
@@ -729,7 +781,7 @@
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-source-plugin</artifactId>
-				<version>3.4.0</version>
+				<version>3.5.0</version>
 				<executions>
 					<execution>
 						<phase>package</phase>
@@ -1537,6 +1589,7 @@
 											<directory>${project.build.outputDirectory}</directory>
 											<includes>
 												<include>de/tum/cit/ase/ares/api/aop/java/JavaAOPTestCaseSettings.class</include>
+												<include>de/tum/cit/ase/ares/api/aop/java/JavaAOPTestCaseSettings$PhaseMark.class</include>
 												<include>de/tum/cit/ase/ares/api/aop/java/instrumentation/advice/IgnoreValues.class</include>
 												<include>de/tum/cit/ase/ares/api/aop/java/instrumentation/advice/*Target.class</include>
 												<include>de/tum/cit/ase/ares/api/aop/java/instrumentation/advice/JavaInstrumentationAdvice*Toolbox.class</include>
@@ -1683,6 +1736,28 @@
 				<cpd.skip>true</cpd.skip>
 				<spotbugs.skip>true</spotbugs.skip>
 			</properties>
+		</profile>
+		<!-- For the test jobs in CI, which get target/classes and target/test-classes, already woven,
+			from the build job of the same run and must not spend a minute on making them again. Not
+			for local use: a change in the sources would silently not be compiled. The skip of the
+			test compiler is set on the plugin, since maven.test.skip would skip the tests as well. -->
+		<profile>
+			<id>use-compiled-classes</id>
+			<properties>
+				<maven.main.skip>true</maven.main.skip>
+				<aspectj.skip>true</aspectj.skip>
+			</properties>
+			<build>
+				<plugins>
+					<plugin>
+						<groupId>org.apache.maven.plugins</groupId>
+						<artifactId>maven-compiler-plugin</artifactId>
+						<configuration>
+							<skip>true</skip>
+						</configuration>
+					</plugin>
+				</plugins>
+			</build>
 		</profile>
 		<!-- This is only for GitHub -->
 		<profile>

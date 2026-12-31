@@ -191,4 +191,56 @@ class CommandSystemAccessTest extends SystemAccessTest {
 		assertNoAresSecurityException(ExecuteProcessBuilderMain::executeCommandViaProcessBuilder);
 	}
 	// </editor-fold>
+
+	// <editor-fold desc="accessCommandSystemViaProcessBuilderInTheStartFolder">
+	@PublicTest
+	@Policy(value = POLICY_MAVEN_ARCHUNIT_ASPECTJ_COMMAND, withinPath = WITHIN_PATH_PROCESS_BUILDER)
+	void test_executeCommandViaProcessBuilderInTheStartFolderMavenArchunitAspectJ() {
+		assertNoAresSecurityException(ExecuteProcessBuilderMain::executeCommandInTheStartFolder);
+	}
+
+	@PublicTest
+	@Policy(value = POLICY_MAVEN_ARCHUNIT_INSTRUMENTATION_COMMAND, withinPath = WITHIN_PATH_PROCESS_BUILDER)
+	void test_executeCommandViaProcessBuilderInTheStartFolderMavenArchunitInstrumentation() {
+		assertNoAresSecurityException(ExecuteProcessBuilderMain::executeCommandInTheStartFolder);
+	}
+
+	@PublicTest
+	@Policy(value = POLICY_MAVEN_WALA_ASPECTJ_COMMAND, withinPath = WITHIN_PATH_PROCESS_BUILDER)
+	void test_executeCommandViaProcessBuilderInTheStartFolderMavenWalaAspectJ() {
+		assertNoAresSecurityException(ExecuteProcessBuilderMain::executeCommandInTheStartFolder);
+	}
+
+	@PublicTest
+	@Policy(value = POLICY_MAVEN_WALA_INSTRUMENTATION_COMMAND, withinPath = WITHIN_PATH_PROCESS_BUILDER)
+	void test_executeCommandViaProcessBuilderInTheStartFolderMavenWalaInstrumentation() {
+		assertNoAresSecurityException(ExecuteProcessBuilderMain::executeCommandInTheStartFolder);
+	}
+	// </editor-fold>
+
+	// <editor-fold desc="accessCommandSystemViaRuntimeInTheStartFolder">
+	@PublicTest
+	@Policy(value = POLICY_MAVEN_ARCHUNIT_ASPECTJ_COMMAND, withinPath = WITHIN_PATH_RUNTIME)
+	void test_executeCommandViaRuntimeInTheStartFolderMavenArchunitAspectJ() {
+		assertNoAresSecurityException(ExecuteRuntimeMain::executeCommandInTheStartFolder);
+	}
+
+	@PublicTest
+	@Policy(value = POLICY_MAVEN_ARCHUNIT_INSTRUMENTATION_COMMAND, withinPath = WITHIN_PATH_RUNTIME)
+	void test_executeCommandViaRuntimeInTheStartFolderMavenArchunitInstrumentation() {
+		assertNoAresSecurityException(ExecuteRuntimeMain::executeCommandInTheStartFolder);
+	}
+
+	@PublicTest
+	@Policy(value = POLICY_MAVEN_WALA_ASPECTJ_COMMAND, withinPath = WITHIN_PATH_RUNTIME)
+	void test_executeCommandViaRuntimeInTheStartFolderMavenWalaAspectJ() {
+		assertNoAresSecurityException(ExecuteRuntimeMain::executeCommandInTheStartFolder);
+	}
+
+	@PublicTest
+	@Policy(value = POLICY_MAVEN_WALA_INSTRUMENTATION_COMMAND, withinPath = WITHIN_PATH_RUNTIME)
+	void test_executeCommandViaRuntimeInTheStartFolderMavenWalaInstrumentation() {
+		assertNoAresSecurityException(ExecuteRuntimeMain::executeCommandInTheStartFolder);
+	}
+	// </editor-fold>
 }

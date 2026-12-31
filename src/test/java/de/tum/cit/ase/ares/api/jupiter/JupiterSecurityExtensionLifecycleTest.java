@@ -22,6 +22,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -70,6 +71,27 @@ import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.JavaInstrumentationAgent;
 
 class JupiterSecurityExtensionLifecycleTest {
+	/** What each built context keeps, since no JUnit closes such a context. */
+	private final List<Map<Object, Object>> storesToClose = new ArrayList<>();
+
+	/**
+	 * Closes what the built contexts still keep, as JUnit does when a context ends,
+	 * so this thread stops collecting refusals for them. The newest goes first.
+	 *
+	 * @throws Exception if an entry cannot be closed
+	 */
+	@AfterEach
+	void closeWhatTheContextsKeep() throws Exception {
+		Collections.reverse(storesToClose);
+		for (Map<Object, Object> values : storesToClose) {
+			for (Object value : List.copyOf(values.values())) {
+				if (value instanceof AutoCloseable closeable) {
+					closeable.close();
+				}
+			}
+		}
+	}
+
 	/** The binary name of the settings class. */
 	private static final String SETTINGS = "de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings";
 
@@ -1033,6 +1055,7 @@ class JupiterSecurityExtensionLifecycleTest {
 	private ExtensionContext contextWithStore(ExtensionContext.Store parent) {
 		ExtensionContext context = mock(ExtensionContext.class);
 		Map<Object, Object> values = new HashMap<>();
+		storesToClose.add(values);
 		ExtensionContext.Store store = new ExtensionContext.Store() {
 			/** Reads an own entry, or else the parent's entry for the key. */
 			@Override
@@ -1082,6 +1105,7 @@ class JupiterSecurityExtensionLifecycleTest {
 				return requiredType.cast(values.remove(key));
 			}
 		};
+		when(context.getRoot()).thenReturn(context);
 		when(context.getStore(org.mockito.ArgumentMatchers.any())).thenReturn(store);
 		return context;
 	}

@@ -73,4 +73,17 @@ public class JavaCommandSystemExtractorTest {
 		List<List<String>> actualArguments = extractor.getPermittedArguments();
 		Assertions.assertEquals(expectedArguments, actualArguments);
 	}
+
+	/**
+	 * An argument with quotation marks or a backslash is written as one text in
+	 * Java source, so it cannot end the text early.
+	 */
+	@Test
+	void argumentsWithSpecialCharactersStayOneText() {
+		List<CommandPermission> configs = List.of(CommandPermission.builder().executeTheCommand("cmd")
+				.withTheseArguments(List.of("say \"hi\"", "C:\\temp", "x\",\"y")).build());
+
+		Assertions.assertEquals(List.of("new String[] {\"say \\\"hi\\\"\",\"C:\\\\temp\",\"x\\\",\\\"y\"}"),
+				JavaCommandSystemExtractor.extractArguments(configs));
+	}
 }

@@ -15,6 +15,7 @@ import static org.mockito.Mockito.when;
 import java.nio.file.Path;
 import java.util.List;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.InOrder;
@@ -83,6 +84,22 @@ class JavaTestCaseFactoryAndBuilderWeavingTest {
 		order.verify(creator).requireWovenSupervisedClasses(aopMode);
 		order.verify(executer).executeTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(),
 				anyList(), anyList());
+	}
+
+	/**
+	 * The classes to load early are chosen before arming, since armed settings can
+	 * refuse Ares' own look at class files, and are loaded after it.
+	 */
+	@Test
+	void theClassesToLoadAreChosenBeforeArmingAndLoadedAfterIt() {
+		JavaTestCaseFactoryAndBuilder factory = factoryFor(AOPMode.INSTRUMENTATION);
+		when(creator.supervisedClassesToLoad(AOPMode.INSTRUMENTATION)).thenReturn(List.of("example.Student"));
+		factory.executeTestCases();
+		InOrder order = inOrder(creator, executer);
+		order.verify(creator).supervisedClassesToLoad(AOPMode.INSTRUMENTATION);
+		order.verify(executer).executeTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(),
+				anyList(), anyList());
+		order.verify(creator).loadSupervisedClasses(List.of("example.Student"));
 	}
 
 	/**

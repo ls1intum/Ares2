@@ -1,0 +1,498 @@
+package de.tum.cit.ase.ares.api.jupiter;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
+
+import java.io.PrintStream;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.RepeatedTest;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
+import org.junit.jupiter.api.TestInfo;
+import org.junit.jupiter.api.extension.BeforeEachCallback;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.extension.Extension;
+import org.junit.jupiter.api.extension.ExtensionContext;
+import org.junit.jupiter.api.extension.ParameterContext;
+import org.junit.jupiter.api.extension.ParameterResolver;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.platform.engine.TestExecutionResult;
+import org.junit.platform.testkit.engine.EngineExecutionResults;
+
+import de.tum.cit.ase.ares.api.Deadline;
+import de.tum.cit.ase.ares.api.Policy;
+import de.tum.cit.ase.ares.api.StrictTimeout;
+import de.tum.cit.ase.ares.api.WithIOManager;
+import de.tum.cit.ase.ares.api.io.IOTester;
+import de.tum.cit.ase.ares.api.localization.Messages;
+import de.tum.cit.ase.ares.testutilities.AutoInjectionRun;
+import de.tum.cit.ase.ares.testutilities.AutoInjectionRun.NoisyIOManager;
+
+/**
+ * Tests how JUnit runs a class that carries the mark a build plugin adds: when
+ * Ares starts, that each part of it runs once, and what it leaves alone. The
+ * fixtures carry the mark by hand.
+ */
+class AresInjectedMarkTest {
+
+	/** A policy file that does not exist, so nothing Ares guards may run. */
+	private static final String MISSING_POLICY = "does/not/exist/Policy.yaml";
+
+	/** What the fixtures and their extensions noted, in order. */
+	private static final List<String> NOTED = new CopyOnWriteArrayList<>();
+
+	/** A folder of the test's own. */
+	@TempDir
+	Path temporaryFolder;
+
+	/** Notes how many I/O managers Ares had built before this extension ran. */
+	static class OrderRecorder implements BeforeEachCallback {
+		/**
+		 * Notes the number.
+		 *
+		 * @param context the context of the test
+		 */
+		@Override
+		public void beforeEach(ExtensionContext context) {
+			NOTED.add("managers before: " + NoisyIOManager.BUILT.get());
+		}
+	}
+
+	/** Gives the text {@code other} for every parameter of type Object. */
+	static class ObjectResolver implements ParameterResolver {
+		/**
+		 * Claims the type Object only.
+		 *
+		 * @param parameterContext the parameter
+		 * @param extensionContext the context of the test
+		 * @return whether it is an Object
+		 */
+		@Override
+		public boolean supportsParameter(ParameterContext parameterContext, ExtensionContext extensionContext) {
+			return parameterContext.getParameter().getType() == Object.class;
+		}
+
+		/**
+		 * Gives the text.
+		 *
+		 * @param parameterContext the parameter
+		 * @param extensionContext the context of the test
+		 * @return the text
+		 */
+		@Override
+		public Object resolveParameter(ParameterContext parameterContext, ExtensionContext extensionContext) {
+			return "other";
+		}
+	}
+
+	/** A marked class with an extension of its own. */
+	@ExtendWith(OrderRecorder.class)
+	@WithIOManager(NoisyIOManager.class)
+	@Policy(activated = false)
+	static class OwnExtensionFixture implements AresInjectedTest {
+		/** A plain test. */
+		@Test
+		void test() {
+		}
+	}
+
+	/** A base class without the mark, as one from a JAR, with an extension. */
+	@ExtendWith(OrderRecorder.class)
+	static class UnmarkedBase {
+	}
+
+	/** A marked class that inherits an extension from an unmarked class. */
+	@WithIOManager(NoisyIOManager.class)
+	@Policy(activated = false)
+	static class InheritedExtensionFixture extends UnmarkedBase implements AresInjectedTest {
+		/** A plain test. */
+		@Test
+		void test() {
+		}
+	}
+
+	/** A marked class with a hidden test, which registers Ares itself too. */
+	@WithIOManager(NoisyIOManager.class)
+	@Policy(activated = false)
+	static class HiddenFixture implements AresInjectedTest {
+		/** A hidden test past its deadline. */
+		@HiddenTest
+		@Deadline("2000-01-01 00:00")
+		void hidden() {
+		}
+	}
+
+	/** A marked class with one plain test and an I/O manager. */
+	@WithIOManager(NoisyIOManager.class)
+	@Policy(activated = false)
+	static class OnlyMarkedFixture implements AresInjectedTest {
+		/** A plain test. */
+		@Test
+		void test() {
+		}
+	}
+
+	/** A marked class that asks for the console part of Ares itself. */
+	@ExtendWith(JupiterIOExtension.class)
+	@WithIOManager(NoisyIOManager.class)
+	@Policy(activated = false)
+	static class AskingFixture implements AresInjectedTest {
+		/** A plain test. */
+		@Test
+		void test() {
+		}
+	}
+
+	/** One test of every Jupiter kind, none carrying an Ares test annotation. */
+	@Policy(MISSING_POLICY)
+	static class EveryKindFixture implements AresInjectedTest {
+		/** A plain test. */
+		@Test
+		void plain() {
+			NOTED.add("plain");
+		}
+
+		/**
+		 * A parameterised test.
+		 *
+		 * @param value the argument
+		 */
+		@ParameterizedTest
+		@ValueSource(ints = 1)
+		void parameterised(int value) {
+			NOTED.add("parameterised");
+		}
+
+		/** A repeated test. */
+		@RepeatedTest(1)
+		void repeated() {
+			NOTED.add("repeated");
+		}
+
+		/**
+		 * A test factory.
+		 *
+		 * @return one dynamic test
+		 */
+		@TestFactory
+		Stream<DynamicTest> factory() {
+			return Stream.of(DynamicTest.dynamicTest("dynamic", () -> NOTED.add("dynamic")));
+		}
+
+		/** A nested class. */
+		@Nested
+		class Inner {
+			/** A plain test in the nested class. */
+			@Test
+			void nested() {
+				NOTED.add("nested");
+			}
+		}
+	}
+
+	/** A class with an Ares annotation around a static nested class. */
+	@Public
+	static class AnnotatedOuterFixture {
+		/** A static nested class, to which JUnit does not apply the annotation. */
+		@Policy(MISSING_POLICY)
+		static class StaticInner implements AresInjectedTest {
+			/** A plain test. */
+			@Test
+			void test() {
+				NOTED.add("static nested");
+			}
+		}
+	}
+
+	/** A marked class whose parameters come from other resolvers and Ares. */
+	@ExtendWith(ObjectResolver.class)
+	@Policy(activated = false)
+	static class ParameterFixture implements AresInjectedTest {
+		/**
+		 * Creates the test with JUnit's test information.
+		 *
+		 * @param info the test information
+		 */
+		ParameterFixture(TestInfo info) {
+			assertNotNull(info.getDisplayName());
+		}
+
+		/**
+		 * A test with a parameter another resolver gives and one Ares gives.
+		 *
+		 * @param other  the other resolver's value
+		 * @param tester the console tester
+		 */
+		@Test
+		void test(Object other, IOTester tester) {
+			assertEquals("other", other);
+			assertNotNull(tester);
+		}
+	}
+
+	/** A marked class that keeps the console from before each test. */
+	@Policy(activated = false)
+	static class EarlyConsoleFixture implements AresInjectedTest {
+		/** The console when the test object was built. */
+		private final PrintStream kept = System.out;
+
+		/**
+		 * Checks that the console tester sees what the kept console prints.
+		 *
+		 * @param tester the console tester
+		 */
+		@Test
+		void test(IOTester tester) {
+			kept.println("kept line");
+			assertEquals(List.of("kept line"), tester.out().getLinesAsString());
+		}
+	}
+
+	/** A marked class whose method after each test runs past its time limit. */
+	@StrictTimeout(1)
+	@Policy(activated = false)
+	static class SlowAfterEachFixture implements AresInjectedTest {
+		/** A plain test. */
+		@Test
+		void test() {
+		}
+
+		/**
+		 * Sleeps past the limit.
+		 *
+		 * @throws InterruptedException if interrupted
+		 */
+		@AfterEach
+		void tidyUp() throws InterruptedException {
+			Thread.sleep(3000);
+		}
+	}
+
+	/** A marked class whose method after all tests runs past its time limit. */
+	@StrictTimeout(1)
+	@Policy(activated = false)
+	static class SlowAfterAllFixture implements AresInjectedTest {
+		/** A plain test. */
+		@Test
+		void test() {
+		}
+
+		/**
+		 * Sleeps past the limit.
+		 *
+		 * @throws InterruptedException if interrupted
+		 */
+		@AfterAll
+		static void tidyUpAll() throws InterruptedException {
+			Thread.sleep(3000);
+		}
+	}
+
+	/** An Ares extension in a static field whose type does not show it. */
+	@Policy(activated = false)
+	static class HiddenStaticFieldFixture implements AresInjectedTest {
+		/** The doubled extension. */
+		@RegisterExtension
+		static Extension io = new JupiterIOExtension();
+
+		/** A plain test. */
+		@Test
+		void test() {
+			NOTED.add("ran");
+		}
+	}
+
+	/** An Ares extension in an instance field whose type does not show it. */
+	@Policy(activated = false)
+	static class HiddenInstanceFieldFixture implements AresInjectedTest {
+		/** The doubled extension. */
+		@RegisterExtension
+		Extension io = new JupiterIOExtension();
+
+		/** A plain test. */
+		@Test
+		void test() {
+			NOTED.add("ran");
+		}
+	}
+
+	/** Forgets what an earlier test noted. */
+	@BeforeEach
+	void clear() {
+		NOTED.clear();
+		NoisyIOManager.BUILT.set(0);
+	}
+
+	/**
+	 * Runs a fixture as a build plugin with Ares switched on does.
+	 *
+	 * @param fixture the fixture
+	 * @return the results
+	 */
+	private EngineExecutionResults run(Class<?> fixture) {
+		return AutoInjectionRun.run(AutoInjectionRun.activeParameters(temporaryFolder.toString()),
+				selectClass(fixture));
+	}
+
+	/**
+	 * Runs a fixture as a build plugin with Ares switched off does.
+	 *
+	 * @param fixture the fixture
+	 * @return the results
+	 */
+	private EngineExecutionResults runSwitchedOff(Class<?> fixture) {
+		Map<String, String> parameters = AutoInjectionRun.activeParameters(temporaryFolder.toString());
+		parameters.put(AresAutoInjectionSettings.ENABLED, "false");
+		return AutoInjectionRun.run(parameters, selectClass(fixture));
+	}
+
+	/**
+	 * Asserts that the fixture's only test ran and passed.
+	 *
+	 * @param results the results
+	 */
+	private static void assertPassed(EngineExecutionResults results) {
+		results.testEvents().assertStatistics(statistics -> statistics.started(1).succeeded(1));
+		results.containerEvents().assertStatistics(statistics -> statistics.failed(0));
+	}
+
+	/**
+	 * The messages of everything that failed.
+	 *
+	 * @param results the results
+	 * @return the messages
+	 */
+	private static List<String> failures(EngineExecutionResults results) {
+		return results.allEvents().failed().stream()
+				.map(failed -> failed.getRequiredPayload(TestExecutionResult.class).getThrowable().orElseThrow())
+				.map(Throwable::getMessage).toList();
+	}
+
+	/** Ares starts before an extension the test class names itself. */
+	@Test
+	void aresStartsBeforeTheClassesOwnExtensions() {
+		assertPassed(run(OwnExtensionFixture.class));
+		assertEquals(List.of("managers before: 1"), NOTED);
+	}
+
+	/**
+	 * An extension inherited from a class without the mark starts before Ares, a
+	 * limit the documentation names.
+	 */
+	@Test
+	void anExtensionInheritedFromAnUnmarkedClassStartsBeforeAres() {
+		assertPassed(run(InheritedExtensionFixture.class));
+		assertEquals(List.of("managers before: 0"), NOTED);
+	}
+
+	/**
+	 * Ares runs once for a test that names it too, by an Ares annotation or an
+	 * {@code @ExtendWith}.
+	 *
+	 * @param fixture the fixture
+	 */
+	@ParameterizedTest
+	@ValueSource(classes = { HiddenFixture.class, AskingFixture.class })
+	void aresRunsOnceForATestThatNamesItToo(Class<?> fixture) {
+		assertPassed(run(fixture));
+		assertEquals(1, NoisyIOManager.BUILT.get());
+	}
+
+	/** With Ares off, a test that only carries the mark has no console captured. */
+	@Test
+	void switchedOffCapturesNothingForATestThatOnlyCarriesTheMark() {
+		assertPassed(runSwitchedOff(OnlyMarkedFixture.class));
+		assertEquals(0, NoisyIOManager.BUILT.get());
+	}
+
+	/**
+	 * With Ares off, a test that asks for the console part itself keeps it.
+	 *
+	 * @param fixture the fixture
+	 */
+	@ParameterizedTest
+	@ValueSource(classes = { HiddenFixture.class, AskingFixture.class })
+	void switchedOffKeepsTheConsoleOfATestThatAsksForIt(Class<?> fixture) {
+		assertPassed(runSwitchedOff(fixture));
+		assertEquals(1, NoisyIOManager.BUILT.get());
+	}
+
+	/** No kind of test runs its body when its policy cannot be read. */
+	@Test
+	void everyKindOfTestIsGuarded() {
+		run(EveryKindFixture.class).testEvents().assertStatistics(statistics -> statistics.succeeded(0));
+		assertEquals(List.of(), NOTED);
+	}
+
+	/** With Ares off, every kind of test runs although its policy is missing. */
+	@Test
+	void switchedOffGuardsNoKindOfTest() {
+		runSwitchedOff(EveryKindFixture.class).testEvents()
+				.assertStatistics(statistics -> statistics.succeeded(5).failed(0));
+		assertEquals(Set.of("plain", "parameterised", "repeated", "dynamic", "nested"), Set.copyOf(NOTED));
+	}
+
+	/** A static nested class is guarded by its own mark. */
+	@Test
+	void aStaticNestedClassIsGuarded() {
+		run(AnnotatedOuterFixture.StaticInner.class).testEvents()
+				.assertStatistics(statistics -> statistics.started(1).failed(1));
+		assertEquals(List.of(), NOTED);
+	}
+
+	/**
+	 * Ares leaves constructor parameters and the type Object to other resolvers.
+	 */
+	@Test
+	void aresLeavesOtherParametersAlone() {
+		assertPassed(run(ParameterFixture.class));
+	}
+
+	/** Ares's console is in place before the test object is built. */
+	@Test
+	void theConsoleIsInPlaceBeforeTheTestObject() {
+		assertPassed(run(EarlyConsoleFixture.class));
+	}
+
+	/**
+	 * The time limit also stops the methods that tidy up.
+	 *
+	 * @param fixture the fixture
+	 */
+	@ParameterizedTest
+	@ValueSource(classes = { SlowAfterEachFixture.class, SlowAfterAllFixture.class })
+	void theTimeLimitCoversTidyingUp(Class<?> fixture) {
+		assertEquals(List.of(Messages.localized("timeout.failure_message", "1 s")), failures(run(fixture)));
+	}
+
+	/**
+	 * An Ares extension whose field's declared type hides it is refused once its
+	 * value is known, before the test runs.
+	 *
+	 * @param fixture the fixture
+	 */
+	@ParameterizedTest
+	@ValueSource(classes = { HiddenStaticFieldFixture.class, HiddenInstanceFieldFixture.class })
+	void aHiddenDoubledExtensionIsRefusedWhenItRuns(Class<?> fixture) {
+		List<String> failures = failures(run(fixture));
+		assertTrue(failures.contains(Messages.localized("security.autoinjection.registration.twice",
+				fixture.getName() + ".io", JupiterIOExtension.class.getSimpleName())), failures.toString());
+		assertEquals(List.of(), NOTED);
+	}
+}

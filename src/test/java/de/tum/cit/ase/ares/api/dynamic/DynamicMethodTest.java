@@ -100,6 +100,20 @@ class DynamicMethodTest {
 				.hasMessage(localized("dynamics.method.return", method, "java.lang.Integer"));
 	}
 
+	/**
+	 * A method with another return type is refused every time it is asked for, not
+	 * only the first time.
+	 */
+	@Test
+	void otherReturnTypeIsRefusedEveryTime() {
+		var method = greet(Integer.class);
+		assertThat(method.exists()).isFalse();
+		assertThat(method.exists()).isFalse();
+		assertThatThrownBy(method::toMethod).isInstanceOf(AssertionFailedError.class);
+		assertThatThrownBy(method::toMethod).isInstanceOf(AssertionFailedError.class);
+		assertThat(method.exists()).isFalse();
+	}
+
 	/** A method that is not declared does not exist and is reported on lookup. */
 	@Test
 	void missingMethodIsRefused() {

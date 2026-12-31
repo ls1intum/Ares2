@@ -53,7 +53,7 @@ test class by its fully qualified name, with `$` before a nested class, as in
 | Category | Policy field | What you grant, and how narrowly |
 | --- | --- | --- |
 | File system | `regardingFileSystemInteractions` | Named paths, and per path any of read, overwrite, create, execute and delete as five separate permissions |
-| Network | `regardingNetworkConnections` | A named host and port, and separately whether the code may connect, send and receive |
+| Network | `regardingNetworkConnections` | A named host and port, and in policy version 1 separately whether the code may connect, send and receive; from version 2 on, `regardingNetworkListeners` names the ports to wait on |
 | Command execution | `regardingCommandExecutions` | Named executables together with the exact arguments they may be given |
 | Thread creation | `regardingThreadCreations` | Which class of worker may be started, and how many at most |
 | Package imports | `regardingPackageImports` | Which packages the submission may import. An entry naming a package covers the packages beneath it, but never a reserved namespace it does not name. Only `*` permits every package |
@@ -78,15 +78,15 @@ These have no policy field. There is no syntax for permitting them, narrowly or 
 
 | Category | What it covers |
 | --- | --- |
-| Reflection | `java.lang.reflect.*`, `java.lang.invoke.*`, `java.lang.constant.*`, `Method.invoke`, `Field.set`, `Proxy`, `setAccessible` |
+| Reflection | `java.lang.reflect.*`, `java.lang.invoke.*`, `java.lang.constant.*`, `Method.invoke`, `Field.set`, `Proxy`, `setAccessible`. Creating an array with `Array.newInstance` is allowed, because a generic collection needs it |
 | Native code | `System.loadLibrary`, `System.load`, `sun.misc.Unsafe`, and the foreign function entry points `Linker.nativeLinker`, `Linker.downcallHandle`, `Linker.upcallStub` and `SymbolLookup.libraryLookup`, and the raw memory access of `MemorySegment.reinterpret` and `AddressLayout.withTargetLayout` |
-| Class loading | `Class.forName` and dynamic loading through `ClassLoader` and its subclasses |
-| Java Virtual Machine (JVM) termination | `System.exit`, `Runtime.exit`, `Runtime.halt` |
+| Class loading | `Class.forName` and dynamic loading through `ClassLoader` and its subclasses, and what loads a class by its name for the caller: `ResourceBundle.getBundle`, `ServiceLoader`, `ScriptEngineManager` and `DriverManager` |
+| Java Virtual Machine (JVM) termination | `System.exit`, `Runtime.exit`, `Runtime.halt`, and `JFrame.setDefaultCloseOperation`, unless the call names `DO_NOTHING_ON_CLOSE`, `HIDE_ON_CLOSE` or `DISPOSE_ON_CLOSE` directly |
 | Agent attach | `Instrumentation` access, class redefinition, `VirtualMachine.attach` |
 | Module system | `implAddOpens`, `implAddExports`, `privateLookupIn` |
 | Serialisation | `ObjectInputStream` and `ObjectOutputStream` |
 | JNDI | Lookups through `InitialContext` and `InitialDirContext` |
-| Environment access | `System.getenv`, `System.getProperty` and `setProperty`, `ProcessHandle` metadata, `java.lang.management.*` |
+| Environment access | `System.getenv`, `System.getProperty` and `setProperty`, `System.setOut`, `setErr` and `setIn`, `ProcessBuilder.environment`, `ProcessHandle` metadata, `java.lang.management.*`. For a line break, `System.lineSeparator()` is allowed |
 
 ### Why these are not grantable
 

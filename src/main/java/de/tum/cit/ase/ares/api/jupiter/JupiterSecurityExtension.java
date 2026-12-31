@@ -2,6 +2,7 @@ package de.tum.cit.ase.ares.api.jupiter;
 
 import static de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceFileSystemToolbox.localize;
 
+import java.io.PrintStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Executable;
 import java.lang.reflect.InvocationTargetException;
@@ -113,6 +114,12 @@ public class JupiterSecurityExtension
 	private static final String SETTINGS_CLASS_NAME = "de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings";
 	/** JUnit setting that lets tests run in several threads at once. */
 	private static final String PARALLEL_EXECUTION_ENABLED_KEY = "junit.jupiter.execution.parallel.enabled";
+	/**
+	 * The console in place when JUnit created this extension, behind the stream
+	 * Ares puts in front of it, so capturing a hidden test's output cannot swallow
+	 * the readiness line printed there.
+	 */
+	private final PrintStream console = PermanentConsoleStreams.behind(System.out);
 	/** Marks the last suspension of the checks, a new object for each one. */
 	private static volatile Object lastSuspension;
 
@@ -176,7 +183,20 @@ public class JupiterSecurityExtension
 	 */
 	@Override
 	public ExtensionContextScope getTestInstantiationExtensionContextScope(ExtensionContext rootContext) {
+		keepConsoleIfSupervising(rootContext);
 		return ExtensionContextScope.TEST_METHOD;
+	}
+
+	/**
+	 * Keeps this extension's console for the readiness line of a run a build plugin
+	 * supervises, before a test could replace {@code System.out}.
+	 *
+	 * @param extensionContext any context of the run
+	 */
+	private void keepConsoleIfSupervising(ExtensionContext extensionContext) {
+		if (AresAutoInjectionSettings.of(extensionContext).supervising()) {
+			ReadinessConsole.keepConsole(extensionContext, console);
+		}
 	}
 
 	/**
@@ -211,6 +231,7 @@ public class JupiterSecurityExtension
 	 */
 	@Override
 	public ConditionEvaluationResult evaluateExecutionCondition(ExtensionContext extensionContext) {
+		keepConsoleIfSupervising(extensionContext);
 		DefaultLocales former = keepDefaultLocales(extensionContext);
 		AbandonedRun.watchThisJvm();
 		if (AbandonedRun.isThisJvmAbandoned()) {
@@ -275,6 +296,7 @@ public class JupiterSecurityExtension
 	 * @param extensionContext the context of the template test or class
 	 */
 	private void guardTemplate(ExtensionContext extensionContext) {
+		keepConsoleIfSupervising(extensionContext);
 		inItsLanguage(extensionContext, DefaultLocales.now(), () -> {
 			AbandonedRun.refuseLaterTestsInThisJvm();
 			try {
@@ -614,6 +636,9 @@ public class JupiterSecurityExtension
 			}
 			store.put(stateKey, LifecycleState.PREPARING);
 		}
+		if (isFactory(extensionContext) || !isContainer(extensionContext)) {
+			JupiterTestGuard.collectRefusals(extensionContext);
+		}
 		try {
 			exemptThisThread(extensionContext, stateKey);
 			prepareSecurity(extensionContext);
@@ -654,9 +679,10 @@ public class JupiterSecurityExtension
 
 	/**
 	 * Reads and arms the {@code @Policy} that applies, a build plugin's standard
-	 * policy, or the restrictive default. A deactivated policy suspends every
-	 * check, while a phase without a policy keeps supervision ended. A plugin that
-	 * switched Ares off makes this do nothing.
+	 * policy, or the restrictive default. A policy reader from another place than
+	 * this extension is refused. A deactivated policy lifts the checks for all but
+	 * left-over threads. A class phase without a policy only keeps supervision
+	 * ended. A plugin that switched Ares off makes this do nothing.
 	 *
 	 * @param extensionContext the context of the class or test.
 	 * @throws SecurityException if the policy, its reader or the code folder is
@@ -667,9 +693,7 @@ public class JupiterSecurityExtension
 		if (settings.switchedOff() || AbandonedRun.isThisJvmAbandoned()) {
 			return;
 		}
-		if (settings.supervising()) {
-			ReadinessConsole.keepConsole(extensionContext, PermanentConsoleStreams.behind(System.out));
-		}
+		keepConsoleIfSupervising(extensionContext);
 		if (armsAPolicy(extensionContext)) {
 			requireSameOrigin(JupiterSecurityExtension.class, policyDirectorType());
 			JupiterContext testContext = JupiterContext.of(extensionContext);
@@ -783,7 +807,8 @@ public class JupiterSecurityExtension
 		SecurityPolicyReaderAndDirector director = recordingFailure(extensionContext,
 				ReadinessConsole.FailureCode.POLICY_UNREADABLE,
 				() -> createdMatchingTheCompiledCode(directorFor(extensionContext, policy, settings,
-						TrustedTestClassResolver.testClassNamesIn(settings.testClassesDirectories()))));
+						TrustedTestClassResolver.testClassNamesOnlyIn(settings.testClassesDirectories(),
+								extensionContext.getTestClass().map(Class::getClassLoader).orElse(null)))));
 		TestCaseAbstractFactoryAndBuilder factory = director.factoryAndBuilder();
 		recordingFailure(extensionContext, ReadinessConsole.FailureCode.BACKEND_UNAVAILABLE, () -> {
 			AresInitializationVerifier.verify(factory.aopMode(), settings);
@@ -926,13 +951,10 @@ public class JupiterSecurityExtension
 	}
 
 	/**
-	 * Ends or pauses the guard once for the given context and key. While the test
-	 * is still ahead, threads keep the allowances until the next arming, or until
-	 * the context closes without one. A phase that armed no policy leaves none, but
-	 * its threads stay unchecked until then. Inside an armed container, the
-	 * container's guard is then armed again for what JUnit runs next. If that is
-	 * the policy that held until now, other threads keep its allowances meanwhile.
-	 * It also reports a failed class transformation of the instrumentation agent.
+	 * Ends or pauses the guard once. While the test is ahead, threads keep the
+	 * allowances until the next arming or the end of the context. Then an armed
+	 * container around it is armed again. Also reports a failed class
+	 * transformation of the agent.
 	 *
 	 * @param extensionContext the context of the class or test
 	 * @param stateKey         the store key of its guard state
@@ -1179,7 +1201,7 @@ public class JupiterSecurityExtension
 	}
 
 	/**
-	 * Lifts every check in both copies of the settings, see
+	 * Lifts the checks in both copies of the settings, see
 	 * {@code JavaAOPTestCaseSettings.suspendSupervision}.
 	 *
 	 * @return what names this suspension for {@link #liftSuspension}

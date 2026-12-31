@@ -1,5 +1,7 @@
 package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
 
+import java.nio.file.Path;
+
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
@@ -9,7 +11,8 @@ import javax.annotation.Nullable;
  * Description: Pairs a nullable command name with an argument array. Used
  * throughout the aspect as the canonical representation of a command
  * invocation, regardless of whether it originated from a {@code String}, a
- * {@code String[]}, or a {@code List<String>}.
+ * {@code String[]}, or a {@code List<String>}. The folder is the one the
+ * command runs in, or {@code null} for the one the JVM was started in.
  * <p>
  * Design Rationale: Kept as its own top-level type (rather than a record nested
  * inside {@link JavaAspectJCommandSystemAdviceDefinitions}) to mirror the
@@ -23,7 +26,18 @@ import javax.annotation.Nullable;
  * @since 2.0.0
  * @author Markus Paulsen
  */
-record CommandTarget(@Nullable String command, @Nonnull String[] arguments) {
+record CommandTarget(@Nullable String command, @Nonnull String[] arguments, @Nullable Path folder) {
+
+	/**
+	 * Creates the target of a command that runs in the folder the JVM was started
+	 * in.
+	 *
+	 * @param command   the command
+	 * @param arguments its arguments
+	 */
+	CommandTarget(@Nullable String command, @Nonnull String[] arguments) {
+		this(command, arguments, null);
+	}
 
 	/**
 	 * Returns a human-readable string representation of this command target.

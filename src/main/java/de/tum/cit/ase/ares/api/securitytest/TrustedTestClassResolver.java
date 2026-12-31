@@ -2,15 +2,21 @@ package de.tum.cit.ase.ares.api.securitytest;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.URISyntaxException;
+import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
+import java.util.Optional;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
+import javax.annotation.Nullable;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
@@ -26,7 +32,8 @@ import de.tum.cit.ase.ares.api.localization.Messages;
  * plugin names, so a test class missing from
  * {@code theFollowingClassesAreTestClasses} is still exempted like a listed
  * one. Only the folder decides, never a package or a name, and the main output
- * folder is never one of them.
+ * folder is never one of them. As the exemption goes by name, a second copy
+ * elsewhere on the class path refuses the run.
  */
 @API(status = Status.INTERNAL)
 public final class TrustedTestClassResolver {
@@ -50,6 +57,102 @@ public final class TrustedTestClassResolver {
 			names.addAll(classNamesIn(directory));
 		}
 		return List.copyOf(names);
+	}
+
+	/**
+	 * Returns the same names as {@link #testClassNamesIn}, after making sure that
+	 * the test JVM can load these classes from the given folders only.
+	 *
+	 * @param testClassesDirectories the test output folders
+	 * @param classLoader            the loader of the tests, or null for the system
+	 *                               one
+	 * @return the names, sorted
+	 * @throws SecurityException if the class path holds a class of such a name, or
+	 *                           one named as if declared inside it, elsewhere
+	 */
+	@Nonnull
+	public static List<String> testClassNamesOnlyIn(@Nonnull Collection<Path> testClassesDirectories,
+			@Nullable ClassLoader classLoader) {
+		List<String> names = testClassNamesIn(testClassesDirectories);
+		ClassLoader loader = classLoader == null ? ClassLoader.getSystemClassLoader() : classLoader;
+		try {
+			List<Path> trusted = new ArrayList<>();
+			for (Path directory : testClassesDirectories) {
+				if (Files.isDirectory(directory)) {
+					trusted.add(directory.toRealPath());
+				}
+			}
+			for (String name : names) {
+				refuseCopiesOf(name, loader, trusted);
+			}
+			for (String folder : names.stream().map(TrustedTestClassResolver::packageFolderOf).distinct().toList()) {
+				refuseCopiesIn(folder, names, loader, trusted);
+			}
+			return names;
+		} catch (IOException | UncheckedIOException | URISyntaxException exception) {
+			throw new SecurityException(
+					Messages.localized("security.autoinjection.test.classes.unreadable", testClassesDirectories),
+					exception);
+		}
+	}
+
+	/**
+	 * Refuses a copy of one test class outside the trusted folders, in a folder or
+	 * a JAR.
+	 */
+	private static void refuseCopiesOf(String name, ClassLoader loader, List<Path> trusted)
+			throws IOException, URISyntaxException {
+		for (URL copy : Collections.list(loader.getResources(name.replace('.', '/') + CLASS_SUFFIX))) {
+			if (!"file".equals(copy.getProtocol())) {
+				throw copied(name, copy);
+			}
+			Path file = Path.of(copy.toURI());
+			if (!liesIn(trusted, file)) {
+				throw copied(name, file);
+			}
+		}
+	}
+
+	/**
+	 * Refuses a class outside the trusted folders that is named like a test class
+	 * or as if declared inside one, since both would be exempted. It looks at the
+	 * folders the class path holds for one package, not into JARs.
+	 */
+	private static void refuseCopiesIn(String packageFolder, List<String> names, ClassLoader loader, List<Path> trusted)
+			throws IOException, URISyntaxException {
+		String prefix = packageFolder.replace('/', '.');
+		Predicate<String> exempted = name -> names.stream()
+				.anyMatch(testClass -> name.equals(testClass) || name.startsWith(testClass + "$"));
+		for (URL url : Collections.list(loader.getResources(packageFolder))) {
+			if (!"file".equals(url.getProtocol()) || liesIn(trusted, Path.of(url.toURI()))) {
+				continue;
+			}
+			Path folder = Path.of(url.toURI());
+			try (Stream<Path> files = Files.list(folder)) {
+				Optional<String> copy = files.map(file -> folder.relativize(file).toString())
+						.filter(file -> file.endsWith(CLASS_SUFFIX))
+						.filter(file -> exempted.test(prefix + binaryNameOf(file))).sorted().findFirst();
+				if (copy.isPresent()) {
+					throw copied(prefix + binaryNameOf(copy.get()), folder.resolve(copy.get()));
+				}
+			}
+		}
+	}
+
+	/** The folder of a class's package, ending in a slash, empty for none. */
+	private static String packageFolderOf(String name) {
+		return name.substring(0, name.lastIndexOf('.') + 1).replace('.', '/');
+	}
+
+	/** Whether a file or folder really lies in one of the trusted folders. */
+	private static boolean liesIn(List<Path> trusted, Path path) throws IOException {
+		Path real = path.toRealPath();
+		return trusted.stream().anyMatch(real::startsWith);
+	}
+
+	/** Builds the refusal that names the class and where its copy lies. */
+	private static SecurityException copied(String name, Object copy) {
+		return new SecurityException(Messages.localized("security.autoinjection.test.class.copied", name, copy));
 	}
 
 	/**

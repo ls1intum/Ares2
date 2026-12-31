@@ -149,6 +149,7 @@ This package contains **internal infrastructure classes** not intended for publi
 | `TimeoutUtils` | Timeout computation and strict-timeout enforcement |
 | `IOExtensionUtils` | I/O extension helper logic |
 | `ReportingUtils` | Test reporting helper logic |
+| `RefusalSink` | Collects the actions Ares refuses while one test runs |
 | `PrivilegedException` | Wrapper for exceptions thrown during privileged execution |
 
 The `sanitization/` sub-package (18 classes) cleanses `Throwable` instances to prevent security-relevant information from leaking through stack traces and error messages. A chain of type-specific sanitisers (`SpecificThrowableSanitizer` implementations) handles `AssertionFailedError`, `MultipleFailuresError`, `ExceptionInInitializerError`, and others.
@@ -159,15 +160,16 @@ The `sanitization/` sub-package (18 classes) cleanses `Throwable` instances to p
 
 ## `io`: Console I/O Testing
 
-This package enables testing of **console input and output** (`System.in` / `System.out` / `System.err`). The central `IOTester` class replaces `System.in` with a test stream and captures the output, so that expected inputs can be fed to the programme and produced outputs can be asserted against.
+This package enables testing of **console input and output** (`System.in` / `System.out` / `System.err`). The central `IOTester` class provides `System.in` with the lines of a test and captures the output, so that expected inputs can be fed to the programme and produced outputs can be asserted against.
 
-At the first Ares call, `PermanentConsoleStreams` sets one permanent stream as `System.out` and one as `System.err`. A test's capture only switches where these write to: the console between tests, the capture of the running test during one. A reference to `System.out` that code kept from that point on therefore writes into the capture and output limit of the test running when the code uses it. Software outside Ares, such as JUnit's own output capture, can set `System.out` to something else in between. While a test runs, Ares sets the permanent stream back and uses that stream as the console. Text that such a console writes back into the permanent stream at once, on the same thread, goes to the console Ares found first. When a test ends, Ares sets that stream back as well, so the other software can take it away again. A reference kept before the first Ares call still points at the console.
+At the first Ares call, `PermanentConsoleStreams` sets one permanent stream each as `System.in`, `System.out` and `System.err`. A test only switches where these read from and write to: the console between tests, the provided lines and the capture of the running test during one. A reference to `System.out` that code kept from that point on therefore writes into the capture and output limit of the test running when the code uses it. In the same way, a scanner in a static field reads the lines of that test. Such a scanner still holds text it had already read ahead in an earlier test, and once the code closes the scanner itself, it stays closed. `System.in.available()` and `BufferedReader.ready()` report the next provided line. Only a reader of Java itself that asks while it reads gets 0 after each line, so it takes one line at a time and leaves the rest to the next reader. Software outside Ares, such as JUnit's own output capture, can set `System.out` to something else in between. While a test runs, Ares sets the permanent stream back and uses that stream as the console. Text that such a console writes back into the permanent stream at once, on the same thread, goes to the console Ares found first. In the same way, a `System.in` set by other software that reads from the permanent stream gets the input of that first console between tests. When a test ends, Ares sets that stream back as well, so the other software can take it away again. A reference kept before the first Ares call still points at the console.
 
 | Class | Purpose |
 |---|---|
 | `IOTester` | Installs/uninstalls test streams; thread-safe |
-| `PermanentConsoleStreams` | Sets and keeps the permanent `System.out` and `System.err` |
-| `SwitchablePrintStream` | The permanent stream, which writes to the console or the current capture |
+| `PermanentConsoleStreams` | Sets and keeps the permanent `System.in`, `System.out` and `System.err` |
+| `SwitchableInputStream` | The permanent input stream, which reads from the console or the lines of the current test |
+| `SwitchablePrintStream` | A permanent output stream, which writes to the console or the current capture |
 | `IOManager<T>` | Strategy interface for I/O test lifecycle |
 | `IOTesterManager` | Default `IOManager` implementation backed by `IOTester` |
 | `InputTester` / `OutputTester` | Management of expected inputs and output assertions |

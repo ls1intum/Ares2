@@ -1460,6 +1460,43 @@ class WalaRuleTest {
 	}
 
 	/**
+	 * A class only the import knows is judged by its supertypes: the running Java
+	 * answers for one that was not imported fully, whichever listed class is asked
+	 * about.
+	 */
+	@Test
+	void answersForASupertypeTheRuntimeKnows() {
+		JavaClass owner = ownerClass("p.Worker", true);
+		JavaClass worker = ownerClass("java.util.concurrent.ForkJoinWorkerThread", false);
+		when(owner.getAllClassesSelfIsAssignableTo()).thenReturn(Set.of(owner, worker));
+		JavaAccess<?> access = inheritedAccess("p.Worker.start()", owner);
+
+		assertThat(WalaRule.matchesInheritedTarget(access, "java.lang.Thread.start()")).isTrue();
+		assertThat(WalaRule.matchesInheritedTarget(access, "com.sun.media.sound.SoftAudioPusher.start()")).isFalse();
+	}
+
+	/**
+	 * A supertype nobody knows leaves the answer open, unless another supertype
+	 * inherits from the forbidden class. The order of the supertypes plays no part.
+	 *
+	 * @param unknownFirst whether the unknown supertype comes first
+	 */
+	@ParameterizedTest
+	@ValueSource(booleans = { true, false })
+	void anUnknownSupertypeCountsWhateverTheOrder(boolean unknownFirst) {
+		JavaClass owner = ownerClass("p.Worker", true);
+		JavaClass unknown = ownerClass("p.Unknown", false);
+		JavaClass worker = ownerClass("java.util.concurrent.ForkJoinWorkerThread", false);
+		when(owner.getAllClassesSelfIsAssignableTo()).thenReturn(new java.util.LinkedHashSet<>(
+				unknownFirst ? List.of(owner, unknown, worker) : List.of(owner, worker, unknown)));
+		JavaAccess<?> access = inheritedAccess("p.Worker.start()", owner);
+
+		assertThat(WalaRule.matchesInheritedTarget(access, "java.lang.Thread.start()")).isTrue();
+		assertThatThrownBy(() -> WalaRule.matchesInheritedTarget(access, "com.sun.media.sound.SoftAudioPusher.start()"))
+				.isInstanceOf(SecurityException.class);
+	}
+
+	/**
 	 * An entry point listed twice, and a missing one, change nothing: the
 	 * non-allowed caller of the allowed helper is still the one reported.
 	 */

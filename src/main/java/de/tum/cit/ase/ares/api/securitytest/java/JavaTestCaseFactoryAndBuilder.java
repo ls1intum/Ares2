@@ -9,12 +9,14 @@ import java.util.Objects;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
+import de.tum.cit.ase.ares.api.AresConstants;
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.architecture.ArchitectureMode;
 import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase;
 import de.tum.cit.ase.ares.api.architecture.java.wala.JavaWalaTestCase;
 import de.tum.cit.ase.ares.api.buildtoolconfiguration.BuildMode;
+import de.tum.cit.ase.ares.api.internal.RefusalSink;
 import de.tum.cit.ase.ares.api.io.IOTester;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.phobos.JavaPhobosTestCase;
@@ -116,7 +118,8 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 	 * <p>
 	 * A derived supervised package is refused before anything is written, since
 	 * nothing verifies it before the generated runtime checks use it. A plain
-	 * {@link JavaWriter} also gets the policy's file name, when one was recorded.
+	 * {@link JavaWriter} also gets the policy's file name, when one was recorded,
+	 * and its version.
 	 *
 	 * @param testFolderPath the directory to write into
 	 * @return the generated files
@@ -135,10 +138,12 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 				.toList();
 		List<JavaPhobosTestCase> phobos = this.phobosTestCases.stream()
 				.map(phobosTestCase -> (JavaPhobosTestCase) phobosTestCase).toList();
-		if (writer.getClass() == JavaWriter.class && policyFileName().isPresent()) {
+		if (writer.getClass() == JavaWriter.class
+				&& (policyFileName().isPresent() || policyVersion() > AresConstants.MINIMUM_POLICY_VERSION)) {
 			return ((JavaWriter) writer).writeTestCases(buildMode, architectureMode, aopMode, essentialPackages,
 					essentialClasses, javaCreator.exemptedClassNames(), packageName, mainClassInPackageName,
-					architecture, aop, phobos, testBehaviorConfiguration(), policyFileName(), testFolderPath);
+					architecture, aop, phobos, testBehaviorConfiguration(), policyFileName(), policyVersion(),
+					testFolderPath);
 		}
 		return writer.writeTestCases(buildMode, architectureMode, aopMode, essentialPackages, essentialClasses,
 				javaCreator.exemptedClassNames(), packageName, mainClassInPackageName, architecture, aop, phobos,
@@ -158,12 +163,16 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 	 * A derived scope is verified here rather than where it was derived, because
 	 * derivation also runs while test cases are being written, before anything is
 	 * compiled. This is the last point at which nothing is armed yet and the
-	 * compiled output already says what will run.
+	 * compiled output already says what will run. The supervised classes to load
+	 * early are therefore chosen here, as armed settings can refuse Ares' own look
+	 * at class files. They are loaded once armed, before any test's time limit.
 	 */
 	@Override
 	public void executeTestCases() {
+		List<String> classesToLoad = javaCreator.supervisedClassesToLoad(aopMode);
 		executeTestCases(this.architectureTestCases.stream()
 				.map(architectureTestCase -> (JavaArchitectureTestCase) architectureTestCase).toList());
+		javaCreator.loadSupervisedClasses(classesToLoad);
 	}
 
 	/**
@@ -238,14 +247,14 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 
 	/**
 	 * Runs every check that precedes arming, then analyses the given architecture
-	 * cases and arms the settings.
+	 * cases, unless the submission is known to be empty, and arms the settings.
 	 *
 	 * @param architectureChecks the architecture cases to analyse, possibly none
 	 */
 	private void executeTestCases(@Nonnull List<JavaArchitectureTestCase> architectureChecks) {
 		requireCompiledCodeToMatchThePolicy();
 		requireEnforcementInPlace();
-		publishSettings(architectureChecks);
+		publishSettings(javaCreator.submissionIsKnownToBeEmpty() ? List.of() : architectureChecks);
 		executed = true;
 	}
 
@@ -278,6 +287,8 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 		JavaAOPTestCase.setJavaAdviceSettingValue("aresOutputStreamClasses", IOTester.outputStreamClasses(),
 				architectureMode.toString(), aopMode.toString());
 		JavaAOPTestCase.setJavaAdviceSettingValue("consoleStreamsFoundFirst", IOTester.consoleStreamsFoundFirst(),
+				architectureMode.toString(), aopMode.toString());
+		JavaAOPTestCase.setJavaAdviceSettingValue("refusalSinks", RefusalSink.ofTheThread(),
 				architectureMode.toString(), aopMode.toString());
 		executer.executeTestCases(buildMode, architectureMode, aopMode, essentialPackages, essentialClasses,
 				javaCreator.exemptedClassNames(), packageName, mainClassInPackageName, architectureChecks,

@@ -157,6 +157,16 @@ final class CallTargets {
 	}
 
 	/**
+	 * The methods of the checked files a call may reach.
+	 *
+	 * @param call the call
+	 * @return their declarations, empty if only library methods fit
+	 */
+	List<ResolvedMethodDeclaration> checkedMethods(MethodCallExpr call) {
+		return sourceMethods.declarations(of(call));
+	}
+
+	/**
 	 * The method a call resolves to or, failing that, the checked methods of that
 	 * name that take its arguments, as {@link #byName} picks them.
 	 *

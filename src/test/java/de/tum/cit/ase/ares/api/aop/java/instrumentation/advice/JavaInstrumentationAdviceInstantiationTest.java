@@ -41,7 +41,8 @@ class JavaInstrumentationAdviceInstantiationTest {
 			JavaInstrumentationDeletePathConstructorAdvice.class, JavaInstrumentationExecutePathConstructorAdvice.class,
 			JavaInstrumentationCreateThreadConstructorAdvice.class,
 			JavaInstrumentationExecuteCommandConstructorAdvice.class,
-			JavaInstrumentationConnectNetworkConstructorAdvice.class,
+			JavaInstrumentationAcceptNetworkMethodAdvice.class, JavaInstrumentationChooseProxyMethodAdvice.class,
+			JavaInstrumentationFinishWorkerMethodAdvice.class, JavaInstrumentationConnectNetworkConstructorAdvice.class,
 			JavaInstrumentationSendNetworkConstructorAdvice.class,
 			JavaInstrumentationReceiveNetworkConstructorAdvice.class, JavaInstrumentationThreadSystemCallSite.class,
 			JavaInstrumentationArchiveCallSite.class })

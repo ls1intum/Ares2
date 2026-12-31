@@ -63,7 +63,7 @@ before the run no longer looks at that kind.
 | Preset | What it permits | Kinds it opens |
 | --- | --- | --- |
 | `NO_EXTERNAL_ACCESS` | Imports of `java.util`, `java.time`, `java.text`, `java.math`, `java.nio.charset` | None |
-| `THREAD_BASED_CONCURRENCY` | The same, plus `java.util.concurrent`, four lambda threads, four `parallelStream()` calls (not `Stream.parallel()`), four `Thread.sleep` calls and four common-pool worker threads | Threads |
+| `THREAD_BASED_CONCURRENCY` | The same, plus `java.util.concurrent`, four lambda threads, four `parallelStream()` calls (not `Stream.parallel()`) and four common-pool worker threads | Threads |
 | `SPECIFIC_FILE_READS` | The same as `NO_EXTERNAL_ACCESS`, plus `java.nio.file`. It names no path: add a read-only entry per file in your own policy | None |
 | `CHECKER_FRAMEWORK` | The Checker Framework qualifier packages | None |
 | `JAVAFX` | `javafx`, without a screen | None |
@@ -71,12 +71,32 @@ before the run no longer looks at that kind.
 | `SWING` | `javax.swing`, `java.awt`, without a screen | None |
 | `SPRING` | `org.springframework`, `reactor`, without starting a server | None |
 | `EASYMOCK` | `org.easymock`, and reading `easymock.properties`, the settings file EasyMock looks for on first use | Files |
-| `MOCKITO` | `org.mockito` | None |
+| `MOCKITO` | `org.mockito`. With instrumentation, create a first mock in the test class, as shown below | None |
 | `ACTIVEMQ` | `org.apache.activemq`, `javax.jms`. Add the broker's host and port yourself | None |
 | `JUNIT` | `org.junit.jupiter.api` only; the launcher stays forbidden | None |
 | `GUICE` | `com.google.inject`, `jakarta.inject` | None |
 | `UNIREST` | `kong.unirest`. Add the endpoint yourself | None |
 | `APACHE_COMMONS` | `org.apache.commons.lang3` | None |
+
+A window of the student's program can close itself, but not end the whole program. With `SWING`, tell
+students to write `frame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE)` instead of
+`EXIT_ON_CLOSE`. Ares accepts the call only if it names the constant directly, not through a
+variable.
+
+On its first use in a test run, Mockito writes a temporary file and loads a native library. If
+student code is the first to use it, Ares refuses this with instrumentation, and the test fails
+with that refusal. At the feedback level `HIGH`, the report lists
+`Could not initialize plugin: interface org.mockito.plugins.MockMaker` below it. Let the test class
+use Mockito first:
+
+```java
+@BeforeAll
+static void prepareMockito() {
+    Mockito.mock(Object.class);
+}
+```
+
+This opens nothing for the student code. With AspectJ the method is not needed and does no harm.
 
 A preset can only add permissions. An exercise that permits
 [single classes](/instructor/policy-reference/package-permission#permitting-single-classes) of `java.util`
@@ -109,6 +129,8 @@ From the bottom: the presets, then the parent files (the farthest first), then y
   sets them.
 - **Other single values**, such as the failure message, output mirroring and the I/O manager,
   come from the nearest layer that sets them. The two I/O-manager fields always come together.
+  When a parent chooses the I/O manager `NONE`, your file cannot set an output limit or mirroring
+  unless it names a manager too. Ares refuses the policy, because the setting has no effect.
   Writing the default failure message `Test failed.` counts as not setting it, so it does not
   replace a parent's message. Write your own text to show a different one.
 - **The supervised code** comes from your file. A parent fills in the package and the main
@@ -141,7 +163,7 @@ the entries you need.
   the parent written in the file.
 - A file without presets or a parent behaves exactly as before.
 - With the T. J. Watson Libraries for Analysis (WALA), `ACTIVEMQ`, `APACHE_COMMONS`, `EASYMOCK`, `GUICE` and `SPRING` are not enough yet. WALA
-  follows calls into those libraries and refuses what it finds there, such as reflection or a
-  `ThreadLocal`. With ArchUnit they work as described.
+  follows calls into those libraries and refuses what it finds there, such as reflection.
+  With ArchUnit they work as described.
 - With instrumentation, `EASYMOCK` is not enough when the project ships its own `easymock.properties` among
   its resources. Ares then refuses opening that file as a network connection.

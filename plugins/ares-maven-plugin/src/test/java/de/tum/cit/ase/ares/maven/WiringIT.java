@@ -74,6 +74,29 @@ class WiringIT {
 	}
 
 	/**
+	 * A Java level set only on the compiler plugin also applies to the woven code,
+	 * so Java 21 syntax in the student code and the tests compiles and the read is
+	 * still blocked.
+	 */
+	@Test
+	void weavesWithTheReleaseOfTheCompilerPlugin() {
+		String java21 = "package org.example;\n\nclass %s {\n    static int size(Object value) {\n"
+				+ "        return switch (value) {\n            case String text -> text.length();\n"
+				+ "            default -> 0;\n        };\n    }\n}\n";
+		MavenFixture fixture = new MavenFixture(folder).plugin("""
+				            <plugin>
+				                <artifactId>maven-compiler-plugin</artifactId>
+				                <version>3.13.0</version>
+				                <configuration><release>21</release></configuration>
+				            </plugin>
+				""").write("src/main/java/org/example/Modern.java", java21.formatted("Modern"))
+				.write("src/test/java/org/example/ModernHelper.java", java21.formatted("ModernHelper"));
+		MavenFixture.Run run = fixture.run("test");
+		assertTrue(run.output().contains("(ares-weave-main-classes)"), run.output());
+		assertTrue(blocked(fixture.report(MavenFixture.TEST_CLASS), "readsForbidden"), run.output());
+	}
+
+	/**
 	 * Without a policy, Ares's most restrictive built-in policy still blocks the
 	 * read.
 	 */

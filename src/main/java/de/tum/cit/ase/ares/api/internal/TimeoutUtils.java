@@ -253,17 +253,42 @@ public final class TimeoutUtils {
 				: context.testMethod().map(java.lang.reflect.Method::getName);
 	}
 
+	/**
+	 * Carries a failure of the test that is neither an exception nor an error,
+	 * which a {@link Callable} may not throw, to the waiting thread. It is private,
+	 * so it is never mistaken for a failure of the test itself.
+	 */
+	private static final class PlainThrowableCarrier extends Exception {
+
+		/** The version of the serialised form. */
+		private static final long serialVersionUID = 1L;
+
+		/**
+		 * Wraps the failure.
+		 *
+		 * @param failure the failure
+		 */
+		PlainThrowableCarrier(Throwable failure) {
+			super(failure);
+		}
+	}
+
+	/**
+	 * Runs the execution and lets a failure a {@link Callable} may not throw pass
+	 * inside a {@link PlainThrowableCarrier}.
+	 *
+	 * @param <T>       the type the execution returns.
+	 * @param execution the execution.
+	 * @return whatever the execution returned.
+	 * @throws Exception whatever the execution threw, or the carrier.
+	 */
 	private static <T> T rethrowThrowableSafe(ThrowingSupplier<T> execution) throws Exception { // NOSONAR
 		try {
 			return execution.get();
 		} catch (Exception | Error e) {
 			throw e;
 		} catch (Throwable t) {
-			/*
-			 * Should never happen, as there are no other direct subclasses of Throwable in
-			 * use. But students might still do that, so better be prepared.
-			 */
-			throw new ExecutionException(t);
+			throw new PlainThrowableCarrier(t);
 		}
 	}
 
@@ -324,11 +349,7 @@ public final class TimeoutUtils {
 			return result;
 		} catch (ExecutionException ex) {
 			liftTheLimit.run();
-			// should never happen, but you never know
-			if (ex.getCause() instanceof ExecutionException) {
-				throw ex.getCause().getCause();
-			}
-			throw ex.getCause();
+			throw ex.getCause() instanceof PlainThrowableCarrier carrier ? carrier.getCause() : ex.getCause();
 		} catch (Throwable unfinished) {
 			stop.accept(worker);
 			liftTheLimit.run();

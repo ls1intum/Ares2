@@ -27,11 +27,12 @@ import org.junit.platform.launcher.TestPlan;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCaseSettings;
 
 /**
- * Lets plain JUnit tests run unrestricted after an Ares test in the same JVM: a
- * thread older than the end of an Ares test looks like code it left running, so
- * Ares lifts every check while a test, or a class of tests, without an Ares
- * annotation runs. JUnit loads this listener itself. Under a build plugin every
- * test is supervised, so the listener lifts nothing.
+ * Lets plain JUnit tests run with no restrictions after an Ares test in the
+ * same JVM. The end of an Ares test keeps every older thread checked. So Ares
+ * lifts the checks while a test without an Ares annotation runs, or a class
+ * that holds only such tests, and ends supervision again after it. Only threads
+ * made during a supervised phase stay checked meanwhile. JUnit loads this
+ * listener itself. Under a build plugin nothing is plain, so it lifts nothing.
  */
 @API(status = Status.INTERNAL)
 public final class PlainTestsOfTheRun implements TestExecutionListener {

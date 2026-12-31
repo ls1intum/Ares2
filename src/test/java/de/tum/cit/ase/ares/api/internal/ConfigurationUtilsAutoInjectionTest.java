@@ -27,7 +27,7 @@ import de.tum.cit.ase.ares.api.jupiter.AresAutoInjectionSettings;
 import de.tum.cit.ase.ares.api.jupiter.JupiterContext;
 import de.tum.cit.ase.ares.api.jupiter.ReadinessConsole;
 import de.tum.cit.ase.ares.testutilities.AutoInjectionRun;
-import de.tum.cit.ase.ares.testutilities.MockContexts;
+import de.tum.cit.ase.ares.testutilities.MethodContexts;
 import de.tum.cit.ase.ares.testutilities.MockStores;
 
 /**
@@ -104,8 +104,7 @@ class ConfigurationUtilsAutoInjectionTest {
 	 */
 	private static JupiterContext contextOf(Class<?> testClass, String methodName, Map<String, String> parameters)
 			throws NoSuchMethodException {
-		ExtensionContext context = MockContexts.forMethod(testClass, methodName);
-		when(context.getRoot()).thenReturn(context);
+		ExtensionContext context = MethodContexts.contextFor(testClass, methodName);
 		ExtensionContext.Store store = MockStores.workingStore();
 		when(context.getStore(any())).thenReturn(store);
 		when(context.getConfigurationParameter(anyString()))

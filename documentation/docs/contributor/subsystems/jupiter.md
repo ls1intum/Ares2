@@ -35,10 +35,10 @@ gets a say before, around and after every test.
 | `@PublicTest` / `@HiddenTest` | The same, combined with JUnit's own `@Test` |
 | `JupiterAresTest` | Internal meta-annotation that registers all four extensions at once |
 | `JupiterSecurityExtension` | Reads the `@Policy` configuration and applies the sandbox around each test and around the constructor and setup and teardown methods, resetting it afterwards. A phase that runs before any method policy is known needs a class `@Policy`. Within one test, a later phase arms the test cases of an earlier phase again without analysing them anew. The invocations of a parameterised or repeated test and the dynamic tests of a factory do the same with those of the test method they belong to. Both happen only while their analysis passed and nothing they were made from has changed. Ares keeps the first read of its lists of forbidden methods, so a later phase checks the same lists as a fresh analysis. One window remains in T. J. Watson Libraries for Analysis (WALA) mode. Ares keeps what it imported from a class file outside a JAR that the student code depends on. Other code can change ArchUnit's configuration or its `archunit.*` system properties during that import. The kept import can then hold classes that configuration read. The checks Ares always runs forbid the supervised code to set system properties or to use reflection. It can change ArchUnit's configuration only if the policy permits importing ArchUnit's packages |
-| `JupiterTestGuard` | Applies the deadline check and removes hidden output and failure details |
+| `JupiterTestGuard` | Applies the deadline check, removes hidden output and failure details, and tells of refusals a public test or its tested code caught |
 | `JupiterIOExtension` | Redirects `System.in`, `System.out` and `System.err` |
 | `JupiterStrictTimeoutExtension` | Enforces `@StrictTimeout` |
-| `PlainTestsOfTheRun` | A listener JUnit loads itself. It lifts every check while a test or class without an Ares annotation runs, since the end of an Ares test keeps older threads refused. The test plan decides what is around a test, since a nested class can be inherited |
+| `PlainTestsOfTheRun` | A listener JUnit loads itself. The end of an Ares test keeps older threads refused, so it lifts the checks while a test or class without an Ares annotation runs. Threads left over from a supervised phase stay checked. The test plan decides what is around a test, since a nested class can be inherited |
 | `JupiterLocaleExtension` | Applies `@UseLocale` around a class |
 | `JupiterContext` | Adapts JUnit's `ExtensionContext` to the Ares `TestContext` |
 | `UnifiedInvocationInterceptor` | Collapses JUnit's many `InvocationInterceptor` callbacks into one generic method |
@@ -56,7 +56,7 @@ is written against the framework-agnostic `TestContext` rather than against JUni
 The deadline check runs in the guard **before** the test body executes. Before that deadline,
 Ares skips the body and shows the scheduling message, which names the deadline. The one exception
 is the early run: while the nearest early-run date has not passed yet, the hidden test runs. That
-date is the method's `@ActivateHiddenBefore`, else the class's, else the policy's
+date is the method's `@ActivateHiddenBefore`, else the nearest class's, else the policy's
 `theHiddenTestsAreRunBefore`, so a method date that has passed holds the test back even while a
 later policy date has not. After the
 deadline, a hidden failure keeps its grading status, but Ares replaces its failure with the fixed

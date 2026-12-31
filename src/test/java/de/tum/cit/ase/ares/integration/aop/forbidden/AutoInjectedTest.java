@@ -41,6 +41,7 @@ import de.tum.cit.ase.ares.api.StrictTimeout;
 import de.tum.cit.ase.ares.api.WithIOManager;
 import de.tum.cit.ase.ares.api.io.IOTester;
 import de.tum.cit.ase.ares.api.jupiter.AresAutoInjectionSettings;
+import de.tum.cit.ase.ares.api.jupiter.AresInjectedTest;
 import de.tum.cit.ase.ares.api.jupiter.HiddenTest;
 import de.tum.cit.ase.ares.api.jupiter.JupiterTestGuard;
 import de.tum.cit.ase.ares.api.jupiter.Public;
@@ -74,7 +75,7 @@ class AutoInjectedTest extends SystemAccessTest {
 	Path temporaryFolder;
 
 	/** Plain tests a student's code is called from, one per mode combination. */
-	static class DeleteFixture {
+	static class DeleteFixture implements AresInjectedTest {
 		/** Calls the student code under the ArchUnit and AspectJ policy. */
 		@Test
 		@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILE_DELETE_WITHIN_PATH)
@@ -113,7 +114,7 @@ class AutoInjectedTest extends SystemAccessTest {
 
 	/** A class whose setup method calls the student's code. */
 	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILE_DELETE_WITHIN_PATH)
-	static class SetupFixture {
+	static class SetupFixture implements AresInjectedTest {
 		/** Calls the student code before each test. */
 		@BeforeEach
 		void setUp() {
@@ -128,7 +129,7 @@ class AutoInjectedTest extends SystemAccessTest {
 	}
 
 	/** A template test whose arguments come from the student's code. */
-	static class TemplateFixture {
+	static class TemplateFixture implements AresInjectedTest {
 		/**
 		 * Asks the student's code before giving the arguments.
 		 *
@@ -156,7 +157,7 @@ class AutoInjectedTest extends SystemAccessTest {
 	 * A class without a policy of its own whose class set-up calls the student's
 	 * code.
 	 */
-	static class ClassSetupFixture {
+	static class ClassSetupFixture implements AresInjectedTest {
 		/** Calls the student code before the class. */
 		@BeforeAll
 		static void setUpClass() {
@@ -174,7 +175,7 @@ class AutoInjectedTest extends SystemAccessTest {
 	 * A class whose class set-up calls the student's code, with one test under its
 	 * own policy and one under none.
 	 */
-	static class MixedClassSetupFixture {
+	static class MixedClassSetupFixture implements AresInjectedTest {
 		/** Calls the student code before the class. */
 		@BeforeAll
 		static void setUpClass() {
@@ -196,7 +197,7 @@ class AutoInjectedTest extends SystemAccessTest {
 	}
 
 	/** A class with a class set-up whose every test carries its own policy. */
-	static class AllOwnPolicyFixture {
+	static class AllOwnPolicyFixture implements AresInjectedTest {
 		/** A class set-up that calls nothing. */
 		@BeforeAll
 		static void setUpClass() {
@@ -212,7 +213,7 @@ class AutoInjectedTest extends SystemAccessTest {
 	}
 
 	/** A hidden test whose deadline has not passed. */
-	static class HiddenBeforeDeadlineFixture {
+	static class HiddenBeforeDeadlineFixture implements AresInjectedTest {
 		/** A hidden test before its deadline. */
 		@HiddenTest
 		@Deadline("2999-01-01 00:00")
@@ -226,7 +227,7 @@ class AutoInjectedTest extends SystemAccessTest {
 	@Public
 	@StrictTimeout(1)
 	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILE_DELETE_WITHIN_PATH)
-	static class SlowInitialiserFixture {
+	static class SlowInitialiserFixture implements AresInjectedTest {
 		static {
 			sleepPastTheLimit();
 		}
@@ -248,7 +249,7 @@ class AutoInjectedTest extends SystemAccessTest {
 	}
 
 	/** An annotated test that needs nothing Ares checks. */
-	static class ParallelFixture {
+	static class ParallelFixture implements AresInjectedTest {
 		/** A public test under its own policy. */
 		@PublicTest
 		@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_PATH_ALLOWED_DELETE, withinPath = FILE_DELETE_WITHIN_PATH)
@@ -258,7 +259,7 @@ class AutoInjectedTest extends SystemAccessTest {
 	}
 
 	/** Tests whose policy cannot be found, with and without an Ares annotation. */
-	static class MissingPolicyFixture {
+	static class MissingPolicyFixture implements AresInjectedTest {
 		/** A plain test under the missing policy. */
 		@Test
 		@Policy(MISSING_POLICY)
@@ -275,7 +276,7 @@ class AutoInjectedTest extends SystemAccessTest {
 	}
 
 	/** A test whose policy switches Ares off for it. */
-	static class DeactivatedFixture {
+	static class DeactivatedFixture implements AresInjectedTest {
 		/** A test whose policy is switched off. */
 		@Test
 		@Policy(value = MISSING_POLICY, activated = false)
@@ -285,7 +286,7 @@ class AutoInjectedTest extends SystemAccessTest {
 	}
 
 	/** A hidden test whose output Ares discards after the deadline. */
-	static class HiddenFixture {
+	static class HiddenFixture implements AresInjectedTest {
 		/** A hidden test past its deadline. */
 		@HiddenTest
 		@Deadline("2000-01-01 00:00")
@@ -296,7 +297,7 @@ class AutoInjectedTest extends SystemAccessTest {
 	}
 
 	/** A plain test the standard policy's strict timeout must stop. */
-	static class StandardTimeoutFixture {
+	static class StandardTimeoutFixture implements AresInjectedTest {
 		/**
 		 * Sleeps past the time limit.
 		 *
@@ -313,7 +314,7 @@ class AutoInjectedTest extends SystemAccessTest {
 	 * Student code that prints a forged readiness line when its class loads, beside
 	 * a test whose policy cannot be found.
 	 */
-	static class ForgedFixture {
+	static class ForgedFixture implements AresInjectedTest {
 		static {
 			System.out.println(ReadinessConsole.PREFIX
 					+ "INITIALIZED policy=default sha256=- configuration=forged aresVersion=forged");
@@ -335,7 +336,7 @@ class AutoInjectedTest extends SystemAccessTest {
 	}
 
 	/** Timeout and console capture on tests with no other Ares annotation. */
-	static class BehaviourFixture {
+	static class BehaviourFixture implements AresInjectedTest {
 		/**
 		 * Sleeps past its own time limit.
 		 *
@@ -367,7 +368,7 @@ class AutoInjectedTest extends SystemAccessTest {
 	 */
 	@WithIOManager(NoisyIOManager.class)
 	@Policy(withinPath = FILE_DELETE_WITHIN_PATH)
-	static class HiddenNoisyFixture {
+	static class HiddenNoisyFixture implements AresInjectedTest {
 		/** A plain test the policy hides. */
 		@Test
 		void hidden() {
@@ -383,7 +384,7 @@ class AutoInjectedTest extends SystemAccessTest {
 	@ExtendWith(JupiterTestGuard.class)
 	@WithIOManager(NoisyIOManager.class)
 	@Policy(withinPath = FILE_DELETE_WITHIN_PATH)
-	static class HiddenNoisyGuardOnlyFixture {
+	static class HiddenNoisyGuardOnlyFixture implements AresInjectedTest {
 		/** A plain test the policy hides. */
 		@Test
 		void hidden() {
@@ -399,7 +400,7 @@ class AutoInjectedTest extends SystemAccessTest {
 	@Order(2)
 	@WithIOManager(ShownNoisyIOManager.class)
 	@Policy(withinPath = FILE_DELETE_WITHIN_PATH)
-	static class PublicNoisyAfterHiddenFixture {
+	static class PublicNoisyAfterHiddenFixture implements AresInjectedTest {
 		/** A plain public test. */
 		@Test
 		void shown() {
@@ -412,7 +413,7 @@ class AutoInjectedTest extends SystemAccessTest {
 
 	/** A plain class whose set-up runs before its one, hidden, test. */
 	@Policy(withinPath = FILE_DELETE_WITHIN_PATH)
-	static class HeldBackFixture {
+	static class HeldBackFixture implements AresInjectedTest {
 		/** Notes that the class set-up ran, which it must not while held back. */
 		@BeforeAll
 		static void setUpClass() {
@@ -585,22 +586,19 @@ class AutoInjectedTest extends SystemAccessTest {
 	}
 
 	/**
-	 * Without the plugin key the plain test is not supervised, under ArchUnit and
-	 * AspectJ.
+	 * Without the plugin key, as when an IDE runs the marked classes itself, the
+	 * plain test runs under Ares like an annotated one and no readiness line is
+	 * printed, under ArchUnit and AspectJ.
 	 */
 	@Test
-	void withoutThePluginKeyThePlainTestIsNotSupervised_archunit_aspectj() throws IOException {
+	void withoutThePluginKeyTheMarkedTestRunsUnderAres_archunit_aspectj() {
 		Map<String, String> parameters = active();
 		parameters.remove(AresAutoInjectionSettings.ACTIVE);
-		try {
-			AutoInjectionRun.ConsoleRun run = AutoInjectionRun.runCapturingConsole(parameters,
-					selectMethod(DeleteFixture.class, "archunitAspectj"));
-			run.results().testEvents().assertStatistics(statistics -> statistics.started(1).succeeded(1));
-			assertTrue(Files.notExists(NOT_TRUSTED_FILE_PATH), "the unsupervised delete must have happened");
-			assertEquals(List.of(), run.readinessLines());
-		} finally {
-			createNotTrustedFile();
-		}
+		AutoInjectionRun.ConsoleRun run = AutoInjectionRun.runCapturingConsole(parameters,
+				selectMethod(DeleteFixture.class, "archunitAspectj"));
+		assertDeleteDenied(run.results());
+		assertTrue(Files.exists(NOT_TRUSTED_FILE_PATH), "the forbidden delete must not have happened");
+		assertEquals(List.of(), run.readinessLines());
 	}
 
 	/** Standard policy setting applies, under WALA and AspectJ. */

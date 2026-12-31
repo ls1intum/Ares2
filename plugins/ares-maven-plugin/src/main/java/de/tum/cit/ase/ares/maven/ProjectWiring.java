@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.apache.maven.model.Build;
@@ -35,6 +36,13 @@ import de.tum.cit.ase.ares.api.util.ProjectSourcesFinder;
  * the plugin's own checks.
  */
 final class ProjectWiring {
+
+	/** The compiler plugin's settings for the Java level, the strongest first. */
+	private static final List<String> LEVELS = List.of("release", "source", "target");
+
+	/** The same for the tests, whose own settings count before the shared ones. */
+	private static final List<String> TEST_LEVELS = List.of("testRelease", "release", "testSource", "source",
+			"testTarget", "target");
 
 	/** This plugin's coordinates, as Maven keys a plugin. */
 	static final String PLUGIN_KEY = "de.tum.cit.ase:ares-maven-plugin";
@@ -60,14 +68,11 @@ final class ProjectWiring {
 	/** The group of the AspectJ artefacts. */
 	static final String ASPECTJ_GROUP = "org.aspectj";
 
-	/**
-	 * The JUnit switch that loads extensions found on the class path, Ares's
-	 * included.
-	 */
-	static final String AUTODETECTION = "junit.jupiter.extensions.autodetection.enabled";
+	/** The classifier of the JAR whose only aspect marks test classes. */
+	static final String INJECTION = "injection";
 
-	/** What every JUnit autodetection setting starts with. */
-	static final String AUTODETECTION_PREFIX = "junit.jupiter.extensions.autodetection.";
+	/** The AspectJ Maven plugin this plugin adds. */
+	private static final String WEAVER_KEY = ASPECTJ_KEYS.get(0);
 
 	/** The Surefire setting that holds the test JVM's arguments. */
 	static final String ARG_LINE = "argLine";
@@ -323,27 +328,35 @@ final class ProjectWiring {
 	}
 
 	/**
-	 * Tells whether a Surefire exclusion pattern, group then artefact name, could
-	 * match Ares. A part holding a wildcard counts as a match.
+	 * Tells whether a Surefire exclusion pattern could match Ares. A pattern of one
+	 * part names a group. The second part usually names the artefact, but Maven
+	 * also compares it with the type and the version, so one that starts with no
+	 * letter counts as a match.
 	 *
 	 * @param pattern the pattern
 	 * @return true if it could leave Ares out
 	 */
 	static boolean couldNameAres(String pattern) {
 		String[] parts = pattern.split(":", -1);
-		return parts.length >= 2 && couldBe(parts[0], ARES_GROUP) && couldBe(parts[1], ARES_ARTIFACT);
+		if (pattern.isBlank() || !couldBe(parts[0].strip(), ARES_GROUP)) {
+			return false;
+		}
+		String second = parts.length == 1 ? "" : parts[1].strip();
+		return second.isEmpty() || !Character.isLetter(second.charAt(0)) || couldBe(second, ARES_ARTIFACT)
+				|| couldBe(second, "jar");
 	}
 
 	/**
-	 * Tells whether one part of a pattern is the given name or holds a wildcard.
+	 * Tells whether one part of a pattern matches a name, where an empty part
+	 * matches everything, {@code *} any text and {@code ?} any one character.
 	 *
-	 * @param part the part, as written
+	 * @param part the part
 	 * @param name the name it is compared with
-	 * @return true if it could match the name
+	 * @return true if it matches the name
 	 */
 	private static boolean couldBe(String part, String name) {
-		String stripped = part.strip();
-		return stripped.isEmpty() || stripped.contains("*") || stripped.equals(name);
+		String expression = Pattern.quote(part).replace("*", "\\E.*\\Q").replace("?", "\\E.\\Q");
+		return part.isEmpty() || name.matches(expression);
 	}
 
 	/**
@@ -387,46 +400,121 @@ final class ProjectWiring {
 	}
 
 	/**
-	 * Adds the AspectJ Maven plugin, which compiles the student code and weaves the
-	 * Ares aspects into it, and keeps the Java compiler from compiling the same
-	 * code first, which would leave classes behind the weaver never rebuilds.
+	 * Adds an execution that compiles the student code and weaves the Ares checks
+	 * into it, and keeps the Java compiler from compiling the same code first,
+	 * which would leave classes behind the weaver never rebuilds.
 	 *
 	 * @param project  the project
 	 * @param versions the versions this plugin sets up
 	 */
 	static void addWeaver(MavenProject project, AresVersions versions) {
-		Properties properties = project.getProperties();
-		String level = Stream.of("maven.compiler.release", "maven.compiler.source", "maven.compiler.target")
-				.map(properties::getProperty).filter(value -> value != null && !value.isBlank()).findFirst()
-				.orElse("17");
-		Plugin weaver = new Plugin();
-		weaver.setGroupId("dev.aspectj");
-		weaver.setArtifactId("aspectj-maven-plugin");
-		weaver.setVersion(versions.aspectjMavenPlugin());
-		weaver.addDependency(dependency(ASPECTJ_GROUP, "aspectjtools", versions.aspectj(), null));
+		Xpp3Dom configuration = weaverConfiguration(javaLevel(project, "default-compile", LEVELS), null);
+		aspectjPlugin(project, versions)
+				.addExecution(execution("ares-weave-main-classes", "compile", "compile", configuration));
+		project.getProperties().setProperty("maven.main.skip", "true");
+	}
+
+	/**
+	 * Adds an execution that weaves the mark that starts Ares into the finished
+	 * test classes of any language, and the dependency it needs. It compiles no
+	 * sources and looks for no aspects among the student's classes, which the
+	 * AspectJ plugin does on its own and which would let a student change the
+	 * tests.
+	 *
+	 * @param project  the project
+	 * @param versions the versions this plugin sets up
+	 */
+	static void addTestMarker(MavenProject project, AresVersions versions) {
+		Dependency mark = dependency(ARES_GROUP, ARES_ARTIFACT, versions.ares(), "test");
+		mark.setClassifier(INJECTION);
+		project.getModel().addDependency(mark);
+		Xpp3Dom configuration = weaverConfiguration(javaLevel(project, "default-testCompile", TEST_LEVELS), INJECTION);
+		configuration.addChild(new Xpp3Dom("testSources"));
+		set(configuration, "weaveWithAspectsInMainSourceFolder", "false");
+		set(child(configuration, "weaveDirectories"), "weaveDirectory", sentTestOutput(project));
+		aspectjPlugin(project, versions)
+				.addExecution(execution("ares-mark-test-classes", BEFORE_TESTS, "test-compile", configuration));
+	}
+
+	/**
+	 * The Java level the compiler plugin would use for one of its executions. For
+	 * each setting, the execution counts before the plugin and the plugin before
+	 * the property.
+	 *
+	 * @param project   the project
+	 * @param execution the compiler plugin's execution
+	 * @param settings  the compiler plugin's settings, the strongest first
+	 * @return the level, 17 if the project sets none
+	 */
+	private static String javaLevel(MavenProject project, String execution, List<String> settings) {
+		Plugin compiler = project.getBuild().getPluginsAsMap().get("org.apache.maven.plugins:maven-compiler-plugin");
+		List<Object> configurations = new ArrayList<>();
+		if (compiler != null) {
+			compiler.getExecutions().stream().filter(candidate -> execution.equals(candidate.getId()))
+					.forEach(candidate -> configurations.add(candidate.getConfiguration()));
+			configurations.add(compiler.getConfiguration());
+		}
+		return settings.stream()
+				.flatMap(setting -> Stream.concat(
+						configurations.stream().filter(Objects::nonNull)
+								.map(configuration -> valueOf((Xpp3Dom) configuration, setting)),
+						Stream.of(project.getProperties().getProperty("maven.compiler." + setting))))
+				.filter(value -> value != null && !value.isBlank()).map(String::strip).findFirst().orElse("17");
+	}
+
+	/**
+	 * The settings of one execution of the AspectJ Maven plugin: the Java level and
+	 * the one Ares JAR whose aspects it weaves. Each execution carries all of them,
+	 * since Maven does not hand an execution added here what the plugin itself is
+	 * configured with.
+	 *
+	 * @param level      the Java level
+	 * @param classifier the classifier of the Ares JAR, or null for the main one
+	 * @return the settings
+	 */
+	private static Xpp3Dom weaverConfiguration(String level, String classifier) {
 		Xpp3Dom configuration = new Xpp3Dom("configuration");
 		set(configuration, "forceAjcCompile", "true");
 		set(configuration, "complianceLevel", level);
 		set(configuration, "source", level);
 		set(configuration, "target", level);
-		Xpp3Dom library = new Xpp3Dom("aspectLibrary");
+		Xpp3Dom library = child(child(configuration, "aspectLibraries"), "aspectLibrary");
 		set(library, "groupId", ARES_GROUP);
 		set(library, "artifactId", ARES_ARTIFACT);
-		Xpp3Dom libraries = new Xpp3Dom("aspectLibraries");
-		libraries.addChild(library);
-		configuration.addChild(libraries);
-		weaver.setConfiguration(configuration);
-		weaver.addExecution(execution("ares-weave-main-classes", "compile", "compile", new Xpp3Dom(configuration)));
+		if (classifier != null) {
+			set(library, "classifier", classifier);
+		}
+		return configuration;
+	}
+
+	/**
+	 * Returns the AspectJ Maven plugin, adding it first if this plugin has not done
+	 * so yet. It has no settings of its own, so nothing reaches both the student's
+	 * classes and the tests.
+	 *
+	 * @param project  the project
+	 * @param versions the versions this plugin sets up
+	 * @return the plugin
+	 */
+	private static Plugin aspectjPlugin(MavenProject project, AresVersions versions) {
+		Plugin present = project.getBuild().getPluginsAsMap().get(WEAVER_KEY);
+		if (present != null) {
+			return present;
+		}
+		Plugin weaver = new Plugin();
+		weaver.setGroupId("dev.aspectj");
+		weaver.setArtifactId("aspectj-maven-plugin");
+		weaver.setVersion(versions.aspectjMavenPlugin());
+		weaver.addDependency(dependency(ASPECTJ_GROUP, "aspectjtools", versions.aspectj(), null));
 		project.getBuild().addPlugin(weaver);
 		project.getBuild().flushPluginMap();
-		properties.setProperty("maven.main.skip", "true");
+		return weaver;
 	}
 
 	/**
 	 * The settings JUnit receives, which Ares reads when the tests start: every
 	 * setting with its default filled in, the project folder and the folder of the
-	 * compiled tests; when Ares is on, also the switch that loads Ares for every
-	 * test.
+	 * compiled tests.
 	 *
 	 * @param project  the project
 	 * @param settings the instructor's settings
@@ -434,9 +522,6 @@ final class ProjectWiring {
 	 */
 	static Map<String, String> parameters(MavenProject project, AresSettings settings) {
 		Map<String, String> parameters = new LinkedHashMap<>();
-		if (settings.enabled()) {
-			parameters.put(AUTODETECTION, "true");
-		}
 		parameters.put(AresAutoInjectionSettings.ACTIVE, "true");
 		parameters.put(AresAutoInjectionSettings.ENABLED, String.valueOf(settings.enabled()));
 		parameters.put(AresAutoInjectionSettings.STANDARD_POLICY, settings.standardPolicy());
@@ -462,7 +547,7 @@ final class ProjectWiring {
 	/**
 	 * Hands Surefire the JUnit settings and, if given, the Ares arguments for the
 	 * test JVM, adding both after what the project already configures; refuses a
-	 * project that already hands JUnit a setting of Ares's or of autodetection.
+	 * project that already hands JUnit a setting of Ares's.
 	 *
 	 * @param project       the project
 	 * @param parameters    the JUnit settings
@@ -512,8 +597,7 @@ final class ProjectWiring {
 	 */
 	private static void refusePresetParameters(String existing) throws AresRefusal {
 		for (String key : presetParameters(existing).stringPropertyNames()) {
-			String lower = key.toLowerCase(Locale.ROOT);
-			if (lower.startsWith(AresSettings.PREFIX) || lower.startsWith(AUTODETECTION_PREFIX)) {
+			if (key.toLowerCase(Locale.ROOT).startsWith(AresSettings.PREFIX)) {
 				throw AresMessages.refusal("ares.maven.parameter.preset", key);
 			}
 		}

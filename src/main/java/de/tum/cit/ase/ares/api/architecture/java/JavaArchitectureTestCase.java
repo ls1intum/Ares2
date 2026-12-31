@@ -526,7 +526,7 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 			target = targetMatcher.group(1);
 		}
 		List<String> names = angleBracketedNames(detailLine);
-		if (names.size() > 2 && names.get(1).contains(WOVEN_METHOD_INFIX)) {
+		if (names.size() > 2 && detailLine.contains(TRANSITIVE_ACCESS)) {
 			target = names.get(2);
 		}
 
@@ -571,6 +571,13 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 		throw AresSecurityViolation.create("architecture", ruleKeyOrName(ruleName), targetResolved, Messages
 				.localized("security.archunit.violation.error", callerResolved, action, targetResolved, parentCaller));
 	}
+
+	/**
+	 * What {@code TransitivelyAccessesMethodsCondition} writes before the forbidden
+	 * API that a call reaches through other methods. The line then names the
+	 * caller, the called method and the API. WALA's own report never contains it.
+	 */
+	private static final String TRANSITIVE_ACCESS = "transitively accesses <";
 
 	/** Part of the name of each method AspectJ makes for an around advice. */
 	private static final String WOVEN_METHOD_INFIX = "_aroundBody";

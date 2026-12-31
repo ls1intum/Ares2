@@ -107,7 +107,8 @@ public abstract class ConstructorTestProvider extends StructuralTestProvider {
 
 			for (Constructor<?> observedConstructor : observedClass.getDeclaredConstructors()) {
 				var observedParameters = sourceParametersOf(observedConstructor);
-				var observedModifiers = Modifier.toString(observedConstructor.getModifiers()).split(" "); //$NON-NLS-1$
+				var observedModifiers = Modifier
+						.toString(observedConstructor.getModifiers() & Modifier.constructorModifiers()).split(" "); //$NON-NLS-1$
 				var observedAnnotations = observedConstructor.getAnnotations();
 
 				parametersAreRight = checkParameters(observedParameters, expectedParameters, strictParameterOrder);

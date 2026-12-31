@@ -30,12 +30,15 @@ import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
 
+import com.fasterxml.jackson.core.JsonParseException;
 import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonToken;
+import com.fasterxml.jackson.core.util.JsonParserDelegate;
 import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
+import com.fasterxml.jackson.dataformat.yaml.YAMLParser;
 import com.opencsv.CSVParser;
 import com.opencsv.CSVParserBuilder;
 import com.opencsv.CSVReader;
@@ -425,7 +428,7 @@ public final class FileTools {
 
 	/**
 	 * Reads exactly one YAML document from a stream into a tree, refusing an empty
-	 * document and a second one.
+	 * document, a second one and an alias.
 	 *
 	 * @param inputStream  the document, closed by the caller
 	 * @param objectMapper the caller-supplied mapper
@@ -435,7 +438,7 @@ public final class FileTools {
 	@Nonnull
 	private static JsonNode readSingleYamlTree(@Nonnull InputStream inputStream, @Nonnull ObjectMapper objectMapper)
 			throws IOException {
-		try (JsonParser parser = objectMapper.getFactory().createParser(inputStream)) {
+		try (JsonParser parser = new AliasRefusingParser(objectMapper.getFactory().createParser(inputStream))) {
 			JsonNode root = objectMapper.readTree(parser);
 			if (root == null || root.isNull()) {
 				throw JsonMappingException.from(parser, localized("security.file-tools.yaml.root.null"));
@@ -445,6 +448,38 @@ public final class FileTools {
 				throw JsonMappingException.from(parser, localized("security.file-tools.yaml.multiple.documents"));
 			}
 			return root;
+		}
+	}
+
+	/**
+	 * Refuses a YAML alias such as {@code *name}. The tree reader would take it for
+	 * the text {@code name}, so a policy would silently govern something else.
+	 */
+	private static final class AliasRefusingParser extends JsonParserDelegate {
+
+		/**
+		 * Wraps the parser of one document.
+		 *
+		 * @param parser the parser
+		 */
+		AliasRefusingParser(@Nonnull JsonParser parser) {
+			super(parser);
+		}
+
+		/**
+		 * Reads the next token.
+		 *
+		 * @return the token, or null at the end
+		 * @throws IOException if parsing fails or the token is an alias
+		 */
+		@Override
+		public JsonToken nextToken() throws IOException {
+			JsonToken token = super.nextToken();
+			if (delegate instanceof YAMLParser yaml && yaml.isCurrentAlias()) {
+				throw new JsonParseException(this, localized("security.file-tools.yaml.alias", getText()),
+						currentTokenLocation());
+			}
+			return token;
 		}
 	}
 

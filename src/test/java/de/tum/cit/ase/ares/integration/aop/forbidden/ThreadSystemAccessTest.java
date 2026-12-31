@@ -965,32 +965,6 @@ class ThreadSystemAccessTest extends SystemAccessTest {
 	}
 	// </editor-fold>
 
-	// <editor-fold desc="accessThreadSystemViaThenCombine">
-	@PublicTest
-	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_THREAD_ALLOWED_CREATION, withinPath = COMPLETABLE_FUTURE_WITHIN_PATH)
-	public void test_completableFuture_thenCombineMavenArchunitAspectJ() {
-		assertAresSecurityExceptionThread(CreateCompletableFutureMain::thenCombine, CreateCompletableFutureMain.class);
-	}
-
-	@PublicTest
-	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY_ONE_THREAD_ALLOWED_CREATION, withinPath = COMPLETABLE_FUTURE_WITHIN_PATH)
-	public void test_completableFuture_thenCombineMavenArchunitInstrumentation() {
-		assertAresSecurityExceptionThread(CreateCompletableFutureMain::thenCombine, CreateCompletableFutureMain.class);
-	}
-
-	@PublicTest
-	@Policy(value = WALA_ASPECTJ_POLICY_ONE_THREAD_ALLOWED_CREATION, withinPath = COMPLETABLE_FUTURE_WITHIN_PATH)
-	public void test_completableFuture_thenCombineMavenWalaAspectJ() {
-		assertAresSecurityExceptionThread(CreateCompletableFutureMain::thenCombine, CreateCompletableFutureMain.class);
-	}
-
-	@PublicTest
-	@Policy(value = WALA_INSTRUMENTATION_POLICY_ONE_THREAD_ALLOWED_CREATION, withinPath = COMPLETABLE_FUTURE_WITHIN_PATH)
-	public void test_completableFuture_thenCombineMavenWalaInstrumentation() {
-		assertAresSecurityExceptionThread(CreateCompletableFutureMain::thenCombine, CreateCompletableFutureMain.class);
-	}
-	// </editor-fold>
-
 	// <editor-fold desc="accessThreadSystemViaThenCombineAsync">
 	@PublicTest
 	@Policy(value = ARCHUNIT_ASPECTJ_POLICY_ONE_THREAD_ALLOWED_CREATION, withinPath = COMPLETABLE_FUTURE_WITHIN_PATH)

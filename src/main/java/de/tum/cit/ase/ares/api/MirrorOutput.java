@@ -35,7 +35,11 @@ import de.tum.cit.ase.ares.api.io.*;
 @Target({ TYPE, METHOD, ANNOTATION_TYPE })
 public @interface MirrorOutput {
 
-	long DEFAULT_MAX_STD_OUT = 100_000_000L;
+	/**
+	 * How many characters a test may print to each stream without a limit of its
+	 * own. Even that many empty lines fit into a JVM with 512 MB of memory.
+	 */
+	long DEFAULT_MAX_STD_OUT = 5_000_000L;
 
 	/**
 	 * If the output should be mirrored and printed to the original standard output
@@ -47,7 +51,7 @@ public @interface MirrorOutput {
 	 * This is used to restrict the number of characters that are stored and printed
 	 * to the original standard output.
 	 * <p>
-	 * Default value is <code>100_000_000</code>
+	 * Default value is <code>5_000_000</code>
 	 */
 	long maxCharCount() default DEFAULT_MAX_STD_OUT;
 

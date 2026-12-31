@@ -206,6 +206,7 @@ public class PrecompileTest {
 					"captureTrustedStartupValues();");
 			assertDoesNotContain(generated.resolve("aop/java/instrumentation/JavaInstrumentationAgent.java"),
 					"JavaAspectJFileSystemAdviceDefinitions");
+			assertContains(generated.resolve("aop/java/instrumentation/CallSiteTransformer.java"), "callsToLookAt");
 			assertContains(generated.resolve("aop/java/instrumentation/RecordMethodsPassThrough.java"),
 					"java/lang/runtime/ObjectMethods");
 			assertDoesNotContain(

@@ -244,8 +244,8 @@ class JavaAOPTestCaseSettingsPinningTest {
 	}
 
 	/**
-	 * Loads the generated settings class itself, everything else from the test's
-	 * loader.
+	 * Loads the generated settings class and its nested classes itself, everything
+	 * else from the test's loader.
 	 */
 	private static final class GeneratedSettingsLoader extends URLClassLoader {
 
@@ -260,7 +260,8 @@ class JavaAOPTestCaseSettingsPinningTest {
 		}
 
 		/**
-		 * Loads the settings class from the generated folder first.
+		 * Loads the settings class and its nested classes from the generated folder
+		 * first.
 		 *
 		 * @param name    the class name
 		 * @param resolve whether to link it
@@ -269,7 +270,8 @@ class JavaAOPTestCaseSettingsPinningTest {
 		 */
 		@Override
 		protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
-			if (!JavaAOPTestCaseSettings.class.getName().equals(name)) {
+			String settings = JavaAOPTestCaseSettings.class.getName();
+			if (!settings.equals(name) && !name.startsWith(settings + "$")) {
 				return super.loadClass(name, resolve);
 			}
 			synchronized (getClassLoadingLock(name)) {

@@ -1,19 +1,29 @@
 package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
 
 //<editor-fold desc="imports">
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.Writer;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Array;
+import java.lang.reflect.Field;
 import java.lang.reflect.InaccessibleObjectException;
+import java.lang.reflect.Method;
+import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
+import java.net.URLDecoder;
 import java.nio.channels.Channel;
 import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileSystem;
@@ -39,6 +49,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
@@ -49,10 +60,31 @@ import java.util.jar.JarFile;
 
 import javax.annotation.Nullable;
 import javax.annotation.Nonnull;
+import javax.xml.parsers.DocumentBuilder;
+import javax.xml.parsers.ParserConfigurationException;
+import javax.xml.parsers.SAXParser;
+import javax.xml.parsers.SAXParserFactory;
 
 import org.aspectj.lang.JoinPoint;
 import org.aspectj.lang.reflect.CodeSignature;
 import org.aspectj.lang.reflect.MethodSignature;
+import org.xml.sax.ContentHandler;
+import org.xml.sax.DTDHandler;
+import org.xml.sax.DocumentHandler;
+import org.xml.sax.EntityResolver;
+import org.xml.sax.ErrorHandler;
+import org.xml.sax.HandlerBase;
+import org.xml.sax.InputSource;
+import org.xml.sax.Parser;
+import org.xml.sax.SAXException;
+import org.xml.sax.SAXNotRecognizedException;
+import org.xml.sax.SAXNotSupportedException;
+import org.xml.sax.XMLReader;
+import org.xml.sax.ext.EntityResolver2;
+import org.xml.sax.helpers.DefaultHandler;
+import org.xml.sax.helpers.ParserAdapter;
+import org.xml.sax.helpers.XMLFilterImpl;
+import org.xml.sax.helpers.XMLReaderAdapter;
 //</editor-fold>
 
 @SuppressWarnings("AopLanguageInspection")
@@ -183,17 +215,22 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			Map.entry("java.nio.file.Files.getFileAttributeView", IgnoreValues.allExcept(0)),
 			Map.entry("java.nio.file.spi.FileSystemProvider.readAttributes", IgnoreValues.allExcept(0)),
 			Map.entry("java.nio.file.spi.FileSystemProvider.readAttributesIfExists", IgnoreValues.allExcept(0)),
-			Map.entry("java.nio.file.spi.FileSystemProvider.getFileAttributeView", IgnoreValues.allExcept(0)));
+			Map.entry("java.nio.file.spi.FileSystemProvider.getFileAttributeView", IgnoreValues.allExcept(0)),
+			// parse(InputStream, String) and parse(InputStream, handler, String): the last
+			// text is the address other files are looked up from, not a file to open
+			Map.entry("javax.xml.parsers.DocumentBuilder.parse", IgnoreValues.allExcept(0)),
+			Map.entry("javax.xml.parsers.SAXParser.parse", IgnoreValues.allExcept(0)));
 
 	/**
 	 * The JDK classes whose subclasses share their argument rules. A call on a
 	 * subclass of one, a student's own included, that has no rule of its own is
-	 * read with the rule of the method it inherits, so an attribute or child name
-	 * is never taken for a path.
+	 * read with the rule of the method it inherits, so an attribute, child name
+	 * or comment is never taken for a path.
 	 */
 	@Nonnull
 	private static final List<String> CLASSES_SHARING_ARGUMENT_RULES = List.of("javax.swing.filechooser.FileSystemView",
-			"java.nio.file.spi.FileSystemProvider");
+			"java.nio.file.spi.FileSystemProvider", "java.util.Properties", "javax.xml.parsers.DocumentBuilder",
+			"javax.xml.parsers.SAXParser");
 
 	/**
 	 * The DataOutput methods whose only argument is text written into the output,
@@ -225,6 +262,15 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		IgnoreValues exact = FILE_SYSTEM_IGNORE_PARAMETERS_EXCEPT.get(methodKey);
 		if (exact != null) {
 			return exact;
+		}
+		if (isTempFolderCreation(methodKey)) {
+			return parameters != null && parameters.length == 2 ? IgnoreValues.ALL : IgnoreValues.allExcept(0);
+		}
+		@Nullable
+		IgnoreValues attributeRule = parameters == null ? null
+				: jdkAttributeIgnoreValues(methodKey, methodName, parameters, instance);
+		if (attributeRule != null) {
+			return attributeRule;
 		}
 		if (DATA_OUTPUT_PAYLOAD_METHODS.contains(methodName) && implementsByName(instance, "java.io.DataOutput")) {
 			return IgnoreValues.ALL;
@@ -896,7 +942,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static Path variableToGivenPath(@Nullable Object variableValue) {
 		try {
 			return givenPathOf(variableValue);
-		} catch (InvalidPathException | URISyntaxException ignored) {
+		} catch (IllegalArgumentException | URISyntaxException ignored) {
 			return null;
 		}
 	}
@@ -911,9 +957,81 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	private static Path variableToCheckedGivenPath(@Nullable Object variableValue) {
 		try {
 			return givenPathOf(variableValue);
-		} catch (InvalidPathException | URISyntaxException invalid) {
-			throw new SecurityException(localize("security.instrumentation.invalid.path", variableValue), invalid);
+		} catch (IllegalArgumentException | URISyntaxException invalid) {
+			throw new SecurityException(localize("security.instrumentation.invalid.path", shownText(variableValue)), invalid);
 		}
+	}
+
+	/**
+	 * Finds the file the JDK opens for a {@code file:} URL. Some JDK classes open
+	 * the URL itself and others the text it gives, so both have to name the same
+	 * file, and the handler that writes the text has to be the JDK's own.
+	 *
+	 * @param address the URL
+	 * @return the file
+	 * @throws IllegalArgumentException if it names none, or not surely one
+	 */
+	@Nonnull
+	private static Path fileOpenedAt(@Nonnull URL address) {
+		if (!hasTheFileHandlerOfTheJdk(address)) {
+			throw new IllegalArgumentException(address.getPath());
+		}
+		Path file = fileNamedByThePartsOf(address);
+		try {
+			if (file.equals(fileNamedByThePartsOf(new URL(address.toExternalForm())))) {
+				return file;
+			}
+		} catch (MalformedURLException unreadable) {
+			throw new IllegalArgumentException(address.getPath(), unreadable);
+		}
+		throw new IllegalArgumentException(address.getPath());
+	}
+
+	/**
+	 * Tells whether the JDK's own handler for files serves a URL. A handler made by
+	 * the code under test could give another address at every question. One Ares
+	 * cannot read counts as such.
+	 *
+	 * @param address the URL
+	 * @return {@code true} if it is the JDK's own
+	 */
+	private static boolean hasTheFileHandlerOfTheJdk(@Nonnull URL address) {
+		try {
+			Field field = URL.class.getDeclaredField("handler");
+			field.setAccessible(true);
+			Object handler = field.get(address);
+			return handler != null && handler.getClass().getClassLoader() == null
+					&& "sun.net.www.protocol.file.Handler".equals(handler.getClass().getName());
+		} catch (NoSuchFieldException | IllegalAccessException | InaccessibleObjectException unreadable) {
+			return false;
+		}
+	}
+
+	/**
+	 * Builds the file name from the parts of a {@code file:} URL as the JDK does. It
+	 * takes them less strictly than those of a URI: a space may stand for itself,
+	 * the name may be relative, and the host may be this machine. Windows keeps what
+	 * follows a question mark, and takes another host for a network share.
+	 *
+	 * @param address the URL
+	 * @return the file
+	 * @throws IllegalArgumentException if it names none
+	 */
+	@Nonnull
+	private static Path fileNamedByThePartsOf(@Nonnull URL address) {
+		boolean onWindows = File.separatorChar == '\\';
+		String host = address.getHost();
+		boolean onThisMachine = host == null || host.isEmpty() || "~".equals(host)
+				|| "localhost".equalsIgnoreCase(host);
+		if (!onThisMachine && !onWindows) {
+			throw new IllegalArgumentException(host);
+		}
+		String name = URLDecoder.decode((onWindows ? address.getFile() : address.getPath()).replace("+", "%2B"),
+				StandardCharsets.UTF_8);
+		if (onWindows) {
+			name = (onThisMachine ? "" : "\\\\" + host) + name.replace('|', ':');
+		}
+		return new File(name).toPath();
 	}
 
 	/**
@@ -938,7 +1056,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		} else if (variableValue instanceof URI uri) {
 			return "file".equalsIgnoreCase(uri.getScheme()) ? Path.of(uri) : null;
 		} else if (variableValue instanceof URL url) {
-			return "file".equalsIgnoreCase(url.getProtocol()) ? Path.of(url.toURI()) : null;
+			return "file".equalsIgnoreCase(url.getProtocol()) ? fileOpenedAt(url) : null;
 		} else if (variableValue instanceof String) {
 			if (variableValue.equals("")) {
 				throw new SecurityException(localize("security.instrumentation.invalid.path", variableValue));
@@ -1171,7 +1289,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		if (refusedPath != null) {
 			throw new SecurityException(localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
-					localizeAction(action), refusedPath, describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod), localize(reasonKey)));
+					localizeAction(action), shownPath(refusedPath), describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod), localize(reasonKey)));
 		}
 	}
 
@@ -1259,8 +1377,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		} else {
 			touchedPath = parameters == null || parameters.length == 0 ? null
 					: findProtectedPathOf(onEntries, parameters,
-							protectedPathIgnoreValues(declaringTypeName, methodName, parameters, instance,
-									parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature), methodName, parameters, instance)),
+							parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature), methodName,
+									parameters, instance),
 							protectedPaths, foldersAboveCount);
 		}
 		if (touchedPath == null && changeTargets == null && instance != null) {
@@ -1277,7 +1395,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		if (touchedPath != null) {
 			throw AresSecurityViolation.create("protected", action, touchedPath, localize("security.advice.illegal.file.execution", fileSystemMethodToCheck,
-					localizeAction(action), touchedPath, describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
+					localizeAction(action), shownPath(touchedPath), describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
 					localize("security.advice.denial.reason.policy.file.protected")));
 		}
 	}
@@ -1306,35 +1424,37 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * Which arguments the policy-file check reads as paths. It refuses an invalid
-	 * path, so it skips the attribute name and value of {@code setAttribute} on
-	 * {@code Files} or a JDK file system, and the attribute name a JDK user-defined
-	 * attribute view writes, each only for the JDK's own parameter types. Every
-	 * other call, a look-alike of other code included, keeps the rule the
-	 * allow-list uses, given as {@code allowListRule}.
+	 * Which arguments of the JDK's own attribute calls are paths: only the file of
+	 * {@code setAttribute}, and none for a user-defined attribute view. A look-alike
+	 * of other code keeps the usual rule.
+	 *
+	 * @param methodKey  the declaring type and name
+	 * @param methodName the name
+	 * @param parameters the arguments
+	 * @param instance   the receiver, or {@code null}
+	 * @return the rule, or {@code null} for any other call
 	 */
-	@Nonnull
-	private static IgnoreValues protectedPathIgnoreValues(@Nonnull String declaringTypeName,
-			@Nonnull String methodName, @Nonnull Object[] parameters, @Nullable Object instance,
-			@Nonnull IgnoreValues allowListRule) {
-		if (isJdkAttributeSetting(declaringTypeName, methodName, parameters, instance)) {
+	@Nullable
+	private static IgnoreValues jdkAttributeIgnoreValues(@Nonnull String methodKey, @Nonnull String methodName,
+			@Nonnull Object[] parameters, @Nullable Object instance) {
+		if (isJdkAttributeSetting(methodKey, methodName, parameters, instance)) {
 			return IgnoreValues.allExcept(0);
 		}
 		if ("write".equals(methodName) && instance instanceof java.nio.file.attribute.UserDefinedFileAttributeView
-				&& instance.getClass().getClassLoader() == null && parameters.length == 2
-				&& parameters[0] instanceof String && parameters[1] instanceof java.nio.ByteBuffer) {
+				&& instance.getClass().getClassLoader() == null && parameters.length > 1
+				&& parameters[0] instanceof String) {
 			return IgnoreValues.ALL;
 		}
-		return allowListRule;
+		return null;
 	}
 
 	/**
 	 * Whether the call is {@code setAttribute(Path, String, Object, LinkOption...)}
 	 * of {@code Files} or of a file system provider of the JDK.
 	 */
-	private static boolean isJdkAttributeSetting(@Nonnull String declaringTypeName, @Nonnull String methodName,
+	private static boolean isJdkAttributeSetting(@Nonnull String methodKey, @Nonnull String methodName,
 			@Nonnull Object[] parameters, @Nullable Object instance) {
-		boolean jdkOwner = "java.nio.file.Files".equals(declaringTypeName)
+		boolean jdkOwner = "java.nio.file.Files.setAttribute".equals(methodKey)
 				|| instance instanceof java.nio.file.spi.FileSystemProvider
 						&& instance.getClass().getClassLoader() == null;
 		return "setAttribute".equals(methodName) && jdkOwner && parameters.length == 4
@@ -1351,8 +1471,6 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	@Nullable
 	private static Object[] changeTargetsOf(@Nonnull String declaringTypeName, @Nonnull String methodName,
 			@Nullable Object[] parameters, @Nullable Object instance) {
-		@Nonnull
-		String methodKey = declaringTypeName + "." + methodName;
 		boolean fileChannel = "java.nio.channels.FileChannel".equals(declaringTypeName)
 				|| instance instanceof FileChannel;
 		if (fileChannel && "transferFrom".equals(methodName)) {
@@ -1361,7 +1479,8 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		if (fileChannel && "transferTo".equals(methodName)) {
 			return isolateParameter(parameters, 2);
 		}
-		if ("java.util.Properties.store".equals(methodKey) || "java.util.Properties.storeToXML".equals(methodKey)) {
+		boolean properties = "java.util.Properties".equals(declaringTypeName) || instance instanceof java.util.Properties;
+		if (properties && ("store".equals(methodName) || "storeToXML".equals(methodName))) {
 			return isolateParameter(parameters, 0);
 		}
 		return null;
@@ -2017,16 +2136,16 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
-	 * The files a log handler can write, for the allow-list: each numbered file it
-	 * keeps and its lock file, with the unique number zero, for each generation the
-	 * folder holding the names a higher unique number gives, as the JDK counts that
-	 * number up while another handler holds the lock, and every link under such a
-	 * name. Any other call keeps its arguments. A handler keeping more than
-	 * {@link #MAX_LOG_FILES_CHECKED} files is refused.
+	 * The files a log handler can create, or those it can overwrite: each file it
+	 * keeps and its lock file with the unique number zero, every existing entry of
+	 * a fitting name, and for new files the folder of the names a higher unique
+	 * number gives, as the JDK counts it up while another handler holds the lock.
+	 * A handler that writes to its files again needs both rules for all of them.
+	 * Any other call keeps its arguments. Too many files are refused.
 	 */
 	@Nullable
-	private static Object[] logFilesToCheck(@Nonnull String declaringTypeName, @Nonnull String methodName,
-			@Nullable Object[] parameters) {
+	private static Object[] logFilesToCheck(@Nonnull String action, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nullable Object[] parameters) {
 		if (!isLogFileHandlerCreation(declaringTypeName, methodName)) {
 			return parameters;
 		}
@@ -2040,49 +2159,59 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		String text = template.toString();
 		@Nonnull
 		List<Object> files = new ArrayList<>();
+		boolean reuses = reusesItsLogFiles(parameters);
+		boolean creates = "create".equals(action);
+		@Nonnull
+		List<Path> named = entriesNamedLikeLogFiles(template.toAbsolutePath(), count);
+		named.add(Path.of(logFileName(text, 0) + LOG_LOCK_SUFFIX));
 		for (int generation = 0; generation < count; generation++) {
-			files.add(Path.of(logFileName(text, generation)));
-			files.add(uniqueNumberFolder(text, generation));
+			named.add(Path.of(logFileName(text, generation)));
+			if (creates || reuses) {
+				files.add(uniqueNumberFolder(text, generation));
+			}
 		}
-		files.add(Path.of(logFileName(text, 0) + LOG_LOCK_SUFFIX));
-		files.addAll(linksNamedLikeLogFiles(template.toAbsolutePath(), count));
+		named.stream().filter(file -> reuses || creates != Files.exists(file)).forEach(files::add);
 		return files.toArray();
 	}
 
 	/**
-	 * The links already standing where a log handler could write: a file or lock
-	 * file under any number it can take, and a folder whose name holds a number.
-	 * Writing through one changes the file it leads to, which a rule for the folder
-	 * holding the link does not cover.
+	 * Whether a log handler may write to a file again that it made itself: it keeps
+	 * several files and renames them, or starts over at a size limit.
+	 */
+	private static boolean reusesItsLogFiles(@Nullable Object[] parameters) {
+		return logFileCount(parameters) > 1 || parameters != null && parameters.length >= 3
+				&& parameters[1] instanceof Number limit && limit.longValue() > 0;
+	}
+
+	/**
+	 * The entries already standing where a log handler could write: a file, lock
+	 * file or link under any number it can take, and a folder whose name holds a
+	 * number. Writing through a link changes the file it leads to, which a rule for
+	 * the folder holding the link does not cover.
 	 *
 	 * @param template the log file name with markers for the numbers, absolute
 	 * @param count    how many files the handler keeps
-	 * @return the links and the folders to check
+	 * @return the entries and the folders to check
 	 */
 	@Nonnull
-	private static List<Path> linksNamedLikeLogFiles(@Nonnull Path template, int count) {
+	private static List<Path> entriesNamedLikeLogFiles(@Nonnull Path template, int count) {
 		@Nonnull
-		List<Path> links = new ArrayList<>();
+		List<Path> entries = new ArrayList<>();
 		@Nullable
 		Path name = template.getFileName();
 		@Nullable
 		Path parent = template.getParent();
 		if (name == null || parent == null) {
-			return links;
+			return entries;
 		}
 		for (@Nonnull
 		Path folder : logFolders(template, count)) {
 			if (holdsLogNumber(parent.toString())) {
-				links.add(folder);
+				entries.add(folder);
 			}
-			for (@Nonnull
-			Path entry : entriesNamedLike(folder, name.toString(), count)) {
-				if (Files.isSymbolicLink(entry)) {
-					links.add(entry);
-				}
-			}
+			entries.addAll(entriesNamedLike(folder, name.toString(), count));
 		}
-		return links;
+		return entries;
 	}
 
 	/**
@@ -2528,15 +2657,16 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 
 	/**
 	 * Returns the actions of opening a file for reading and writing: the write
-	 * action, and a read when the file exists already, since a new file holds
-	 * nothing to read.
+	 * action, and a read when the file exists already, or when its name is
+	 * unreadable, since a new file holds nothing to read.
 	 *
 	 * @param file the file being opened
 	 * @return each action with whether a missing path is checked
 	 */
 	@Nonnull
 	private static List<Map.Entry<String, Boolean>> readWriteOpeningActions(@Nullable Object file) {
-		if ("overwrite".equals(resolveWriteAction(new Object[] { file }, IgnoreValues.NONE))) {
+		if (unreadableName(file, true) != null
+				|| "overwrite".equals(resolveWriteAction(new Object[] { file }, IgnoreValues.NONE))) {
 			return List.of(Map.entry(WRITE_ACTION, true), Map.entry("read", false));
 		}
 		return List.of(Map.entry(WRITE_ACTION, true));
@@ -2973,7 +3103,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		FileTarget target = variableToTarget(instance instanceof File ? instance : parameterAt(parameters, 0), true);
 		String changed = target == null ? methodName : target.path().toString();
 		throw AresSecurityViolation.create("file", action, changed, localize("security.advice.illegal.file.execution", systemMethodToCheck,
-				localizeAction(action), changed, describeDeniedCall(thisJoinPoint, fullMethodSignature)
+				localizeAction(action), shownPath(changed), describeDeniedCall(thisJoinPoint, fullMethodSignature)
 						+ describeCaller(studentCalledMethod),
 						localize("security.advice.denial.reason.target.held")));
 	}
@@ -3387,6 +3517,54 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
+	 * Returns the arguments of an opening with the archive's path in place of a
+	 * {@code jar:} address, so an archive opened by its address is checked like one
+	 * opened by its path. Any other call keeps its arguments, and so does an address
+	 * that names no file or that a provider from outside the JDK reads.
+	 *
+	 * @param methodName the called method
+	 * @param parameters its arguments
+	 * @param instance   the provider, or {@code null}
+	 * @return the arguments to check
+	 */
+	@Nullable
+	private static Object[] withArchiveAsPath(@Nonnull String methodName, @Nullable Object[] parameters,
+			@Nullable Object instance) {
+		if (!"newFileSystem".equals(methodName) || !(parameterAt(parameters, 0) instanceof URI address)
+				|| !"jar".equalsIgnoreCase(address.getScheme()) || instance != null && !isFromTheJdk(instance)) {
+			return parameters;
+		}
+		@Nullable
+		Path archive = archiveAt(address);
+		if (archive == null) {
+			return parameters;
+		}
+		Object[] converted = parameters.clone();
+		converted[0] = archive;
+		return converted;
+	}
+
+	/**
+	 * Reads a {@code jar:} address exactly as the JDK does when it opens the
+	 * archive: up to the first {@code !/}, without decoding it first. Only a
+	 * {@code file:} address inside it names a file.
+	 *
+	 * @param address the address
+	 * @return the archive, or {@code null} if the address names no file
+	 */
+	@Nullable
+	private static Path archiveAt(@Nonnull URI address) {
+		String file = address.getRawSchemeSpecificPart();
+		int entry = file.indexOf("!/");
+		try {
+			URI archive = new URI(entry < 0 ? file : file.substring(0, entry));
+			return "file".equalsIgnoreCase(archive.getScheme()) ? Path.of(archive).toAbsolutePath() : null;
+		} catch (URISyntaxException | IllegalArgumentException unreadable) {
+			return null;
+		}
+	}
+
+	/**
 	 * Notes the archive that an allowed {@code newFileSystem} call is about to open.
 	 * A link, an archive inside another one, and a call that lets a provider, a
 	 * class loader or settings from outside the JDK take part are not noted, so
@@ -3709,7 +3887,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	// <editor-fold desc="Copy/transfer per-parameter role special case (I-114)">
 
 	/**
-	 * Checks a copy, a move or a channel transfer side by side, since each side
+	 * Checks a copy, move, rename or channel transfer side by side, since each side
 	 * needs its own permission: the source is read, and deleted by a move, and the
 	 * target is written. Each firing checks the sides its action stands for, see
 	 * {@link #checkMoveRole} and {@link #checkTransferRole}.
@@ -3726,6 +3904,12 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		if ((filesOrProvider || secureDirectory) && "move".equals(methodName)) {
 			checkMoveRole(action, parameters, secureDirectory ? 2 : 1, secureDirectory, systemMethodToCheck,
 					studentCalledMethod, fullMethodSignature, thisJoinPoint);
+			return true;
+		}
+		if (instance instanceof File && "renameTo".equals(methodName)) {
+			checkMoveRole(action,
+					new Object[] { instance, parameterAt(parameters, 0), StandardCopyOption.REPLACE_EXISTING }, 1, false,
+					systemMethodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
 			return true;
 		}
 		if (filesOrProvider && "copy".equals(methodName)) {
@@ -3910,7 +4094,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				requireTrustedRuntimeType(path);
 				if (!path.isAbsolute()) {
 					throw AresSecurityViolation.create("file", action, path, localize("security.advice.illegal.file.execution",
-							systemMethodToCheck, localizeAction(action), path.toString(),
+							systemMethodToCheck, localizeAction(action), shownPath(path.toString()),
 							describeDeniedCall(thisJoinPoint, fullMethodSignature)
 									+ describeCaller(studentCalledMethod),
 							buildDenialReason("file", action, allowedPaths == null || allowedPaths.length == 0)));
@@ -4015,7 +4199,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			@Nonnull String violation, @Nonnull String systemMethodToCheck, @Nullable String studentCalledMethod,
 			@Nonnull String fullMethodSignature, @Nonnull JoinPoint thisJoinPoint) {
 		throw AresSecurityViolation.create("file", actionLabel, violation, localize("security.advice.illegal.file.execution", systemMethodToCheck,
-				localizeAction(actionLabel), violation, describeDeniedCall(thisJoinPoint, fullMethodSignature)
+				localizeAction(actionLabel), shownPath(violation), describeDeniedCall(thisJoinPoint, fullMethodSignature)
 						+ describeCaller(studentCalledMethod),
 						buildDenialReason("file", actionLabel, noAllowRuleConfigured)));
 	}
@@ -4501,6 +4685,47 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
+	 * Tells whether a call is {@code Files.createTempDirectory}. Its first argument
+	 * is the folder to make it in or, without one, only the start of a name.
+	 *
+	 * @param methodKey the called method as declaring type and name
+	 * @return whether it is that method
+	 */
+	private static boolean isTempFolderCreation(@Nonnull String methodKey) {
+		return "java.nio.file.Files.createTempDirectory".equals(methodKey);
+	}
+
+	/**
+	 * Decides a {@code Files.createTempDirectory} call on the folder the JDK makes
+	 * the new one in, the named or the default one. That folder needs a
+	 * {@code pathsAllowedToBeCreated} entry, also when it is the default.
+	 *
+	 * @return {@code true} if the call was that method and is allowed,
+	 *         {@code false} for any other call
+	 * @throws SecurityException if the call is not allowed or fits no overload
+	 */
+	private boolean checkTempFolderCreationSpecialCase(@Nonnull String action, @Nonnull String declaringTypeName,
+			@Nonnull String methodName, @Nullable Object[] parameters, @Nonnull String systemMethodToCheck,
+			@Nullable String studentCalledMethod, @Nonnull String fullMethodSignature, @Nonnull JoinPoint thisJoinPoint) {
+		if (!isTempFolderCreation(declaringTypeName + "." + methodName)) {
+			return false;
+		}
+		if (!"create".equals(action)) {
+			throw new SecurityException(localize("security.advice.file.system.unknown.action", action));
+		}
+		int count = parameters == null ? -1 : parameters.length;
+		if (count != 2 && !(count == 3 && parameters[0] instanceof Path)) {
+			throw AresSecurityViolation.create(UNINSPECTABLE, "create", fullMethodSignature,
+					localize("security.advice.file.system.malformed.temp.file.creation", systemMethodToCheck,
+							fullMethodSignature));
+		}
+		Object folder = count == 3 ? parameters[0] : resolveDefaultTempDirectory(declaringTypeName);
+		checkSinglePathRole("create", getValueFromSettings("pathsAllowedToBeCreated"), new Object[] { folder }, true,
+				systemMethodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
+		return true;
+	}
+
+	/**
 	 * Tells whether a call is {@code Files.createTempFile} or
 	 * {@code File.createTempFile}.
 	 *
@@ -4659,7 +4884,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		boolean noAllowRuleConfigured = allowedPaths == null || allowedPaths.length == 0;
 		throw AresSecurityViolation.create("file", "create", violation, localize("security.advice.illegal.file.execution", systemMethodToCheck,
-				localizeAction("create"), violation, describeDeniedCall(thisJoinPoint, fullMethodSignature)
+				localizeAction("create"), shownPath(violation), describeDeniedCall(thisJoinPoint, fullMethodSignature)
 						+ describeCaller(studentCalledMethod),
 						buildDenialReason("file", "create", noAllowRuleConfigured)));
 	}
@@ -5122,7 +5347,22 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		// thread, causing unbounded recursion (and ClassCircularityError during class
 		// loading). Skip nested invocations (trusted Ares internals); enforce only the
 		// outermost one.
-		if (isAdviceInProgress() || JavaAspectJRewrittenClasses.handsFilesToSuper(thisJoinPoint.getSignature())) {
+		if (JavaAspectJRewrittenClasses.isConstructorOf(thisJoinPoint.getSignature())) {
+			return;
+		}
+		checkOutermostInteraction(action, thisJoinPoint, parameters);
+	}
+
+	/**
+	 * Checks a file unless a check already runs on this thread.
+	 *
+	 * @param action        the raw action name
+	 * @param thisJoinPoint the join point that led to the file
+	 * @param parameters    the values to check
+	 */
+	private void checkOutermostInteraction(@Nonnull String action, @Nonnull JoinPoint thisJoinPoint,
+			@Nonnull Object[] parameters) {
+		if (isAdviceInProgress()) {
 			return;
 		}
 		initialiseJdkFileTempDirectoryBeforeTheGuard(thisJoinPoint);
@@ -5192,6 +5432,277 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 	}
 
 	/**
+	 * The parsers whose text argument is an address, such as {@code file:/a.xml},
+	 * and not the plain name of a file.
+	 */
+	@Nonnull
+	private static final Set<String> ADDRESS_READERS = Set.of("javax.xml.parsers.DocumentBuilder",
+			"javax.xml.parsers.SAXParser");
+
+	/**
+	 * Returns the arguments of a call with an address in place of the text that
+	 * holds it, where an XML parser is given the address as text. Any other call
+	 * keeps its arguments.
+	 *
+	 * @param methodName the called method's name
+	 * @param parameters the call arguments
+	 * @param instance   the receiver, or {@code null}
+	 * @return the arguments to check
+	 */
+	@Nullable
+	private static Object[] withTextAsAddress(@Nonnull String methodName, @Nullable Object[] parameters,
+			@Nullable Object instance) {
+		if (!"parse".equals(methodName) || instance == null
+				|| !(parameterAt(parameters, 0) instanceof String address)) {
+			return parameters;
+		}
+		@Nullable
+		String parser = classSharingArgumentRules(instance.getClass());
+		if (parser == null || !ADDRESS_READERS.contains(parser)) {
+			return parameters;
+		}
+		Object[] converted = parameters.clone();
+		converted[0] = addressIn(address);
+		return converted;
+	}
+
+	/**
+	 * Reads a text as an XML parser does: a {@code file:} address names that file.
+	 * One Ares cannot read gets a NUL character, which no path can hold, so it stays
+	 * an unreadable name and needs the rule for every path. A network address that is no valid file name
+	 * is no file. Any other text stays as it is.
+	 *
+	 * @param text the text, as given to the parser
+	 * @return the address, or the text, with a NUL character if it is unreadable
+	 */
+	@Nonnull
+	private static Object addressIn(@Nonnull String text) {
+		boolean onTheNetwork = text.matches("(?is)(https?|ftp):.*") && unreadableName(text, true) != null;
+		boolean namesAFile = text.matches("(?is)[\\x00-\\x20]*(url:)?file:.*");
+		if (!onTheNetwork && !namesAFile) {
+			return text;
+		}
+		try {
+			return namesAFile ? fileAddressIn(text) : new URI(text.replace(" ", "%20"));
+		} catch (MalformedURLException | URISyntaxException unreadable) {
+			return text + "\0";
+		}
+	}
+
+	/**
+	 * Reads a {@code file:} address from a text as the JDK does, which skips blanks
+	 * and {@code url:} in front. Whether a blank at the end belongs to the name
+	 * depends on the rest of the text, so Ares does not read such a text.
+	 *
+	 * @param text the text
+	 * @return the address
+	 * @throws MalformedURLException if Ares cannot read it
+	 */
+	@Nonnull
+	private static URL fileAddressIn(@Nonnull String text) throws MalformedURLException {
+		if (text.charAt(text.length() - 1) <= ' ') {
+			throw new MalformedURLException(text);
+		}
+		return new URL(text);
+	}
+
+	/**
+	 * Writes a refused value as text for a message. A URL is written from its parts,
+	 * since its own text comes from its handler, which the code under test may have
+	 * made and which would run unchecked here.
+	 *
+	 * @param value the value
+	 * @return the text
+	 */
+	@Nonnull
+	private static String shownText(@Nullable Object value) {
+		return value instanceof URL url ? url.getProtocol() + ":" + url.getPath() : String.valueOf(value);
+	}
+
+	/**
+	 * Finds a name that Java cannot turn into a path, such as one with a NUL
+	 * character, or on Windows one with a second colon. The system may still open a
+	 * file under it, so it must not count as naming no file.
+	 *
+	 * @param value       the value, or an array or list of values
+	 * @param textIsAName whether a text among them names a file
+	 * @return the first such name, or {@code null} for none
+	 */
+	@Nullable
+	private static String unreadableName(@Nullable Object value, boolean textIsAName) {
+		if (value instanceof Object[] values) {
+			return firstUnreadableName(Arrays.asList(values), textIsAName);
+		}
+		if (value instanceof List<?> values) {
+			requireTrustedRuntimeType(values);
+			return firstUnreadableName(values, textIsAName);
+		}
+		if (value instanceof String text && (!textIsAName || text.isEmpty())) {
+			return null;
+		}
+		try {
+			givenPathOf(value);
+			return null;
+		} catch (IllegalArgumentException | URISyntaxException unreadable) {
+			return shownText(value);
+		}
+	}
+
+	/**
+	 * Finds the first name among several that {@link #unreadableName} finds.
+	 *
+	 * @param values      the values
+	 * @param textIsAName whether a text among them names a file
+	 * @return that name, or {@code null} for none
+	 */
+	@Nullable
+	private static String firstUnreadableName(@Nonnull List<?> values, boolean textIsAName) {
+		for (Object value : values) {
+			@Nullable
+			String name = unreadableName(value, textIsAName);
+			if (name != null) {
+				return name;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Returns the actions a call on an unreadable name needs. Ares cannot tell
+	 * whether the file exists, so a write needs both overwrite and create.
+	 *
+	 * @param effectiveActions the actions derived for the call
+	 * @return the actions, each once
+	 */
+	@Nonnull
+	private static List<String> actionsOnAnUnreadableName(
+			@Nonnull List<Map.Entry<String, Boolean>> effectiveActions) {
+		return effectiveActions.stream().map(Map.Entry::getKey)
+				.flatMap(action -> WRITE_ACTION.equals(action) || "overwrite".equals(action)
+						? java.util.stream.Stream.of("overwrite", "create")
+						: java.util.stream.Stream.of(action))
+				.distinct().toList();
+	}
+
+	/**
+	 * Writes a name for a message on one line, with a code in place of each control
+	 * character and line break.
+	 *
+	 * @param name the name
+	 * @return the name to show
+	 */
+	@Nonnull
+	private static String shownOnOneLine(@Nonnull String name) {
+		StringBuilder shown = new StringBuilder();
+		for (char character : name.toCharArray()) {
+			if (Character.isISOControl(character) || character == '\u2028' || character == '\u2029') {
+				shown.append(String.format("\\u%04x", (int) character));
+			} else {
+				shown.append(character);
+			}
+		}
+		return shown.toString();
+	}
+
+	/**
+	 * The JDK classes whose constructors open the file a text names. AspectJ sees
+	 * only the outermost constructor of a class built on one of them.
+	 */
+	@Nonnull
+	private static final Set<String> CLASSES_OPENING_A_NAMED_FILE = Set.of("java.io.FileInputStream",
+			"java.io.FileOutputStream", "java.io.FileReader", "java.io.FileWriter", "java.io.PrintStream",
+			"java.io.PrintWriter", "java.io.RandomAccessFile", "java.util.Formatter",
+			"java.util.logging.FileHandler", "java.util.zip.ZipFile", "java.util.jar.JarFile",
+			"javax.imageio.stream.FileImageInputStream", "javax.imageio.stream.FileImageOutputStream");
+
+	/**
+	 * Tells whether a text given to a call can name a file. The name of a resource
+	 * and the parts of a temporary file's name are none, nor is a text given to the
+	 * constructor of a class built on a JDK class that opens no file by name.
+	 *
+	 * @param declaringType the method's class
+	 * @param methodName    the method
+	 * @return whether it can
+	 */
+	private static boolean takesTextAsAFileName(@Nonnull Class<?> declaringType, @Nonnull String methodName) {
+		if (!"<init>".equals(methodName)) {
+			return !"getResourceAsStream".equals(methodName)
+					&& !isTempFileCreation(declaringType.getName(), methodName);
+		}
+		Class<?> jdkClass = declaringType;
+		while (jdkClass.getClassLoader() != null
+				&& jdkClass.getClassLoader() != ClassLoader.getPlatformClassLoader()) {
+			jdkClass = jdkClass.getSuperclass();
+		}
+		return jdkClass == declaringType || CLASSES_OPENING_A_NAMED_FILE.contains(jdkClass.getName());
+	}
+
+	/**
+	 * Refuses a call on a name that is no path, unless each action is allowed for
+	 * every path.
+	 *
+	 * @param effectiveActions    its actions
+	 * @param declaringTypeName   the class
+	 * @param methodName          the method
+	 * @param parameters          the arguments
+	 * @param instance            the receiver, or {@code null}
+	 * @param methodToCheck       named if refused
+	 * @param studentCalledMethod the student method
+	 * @param fullMethodSignature the signature
+	 * @throws SecurityException if refused
+	 */
+	private static void refuseUnreadableNames(@Nonnull List<Map.Entry<String, Boolean>> effectiveActions,
+			@Nonnull String declaringTypeName, @Nonnull String methodName, @Nullable Object[] parameters,
+			@Nullable Object instance, @Nonnull String methodToCheck, @Nullable String studentCalledMethod,
+			@Nonnull String fullMethodSignature, @Nonnull JoinPoint thisJoinPoint) {
+		if (isPreferencesBackingStore(declaringTypeName)) {
+			return;
+		}
+		@Nullable
+		String name = unreadableName(instance, true);
+		if (name == null && parameters != null && parameters.length > 0) {
+			name = unreadableName(
+					filterVariables(parameters,
+							parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature), methodName,
+									parameters, instance)),
+					takesTextAsAFileName(thisJoinPoint.getSignature().getDeclaringType(), methodName));
+		}
+		if (name == null) {
+			return;
+		}
+		for (String action : actionsOnAnUnreadableName(effectiveActions)) {
+			refuseUnreadableName(action, name, getValueFromSettings(settingKeyOf(action)), methodToCheck,
+					studentCalledMethod, fullMethodSignature, thisJoinPoint);
+		}
+	}
+
+	/**
+	 * Refuses one action on an unreadable name, or on what a catalogue leads to,
+	 * unless the action is allowed for every path.
+	 *
+	 * @param action              the action
+	 * @param name                the name
+	 * @param allowedPaths        the allowed paths, or {@code null}
+	 * @param methodToCheck       named in a refusal
+	 * @param studentCalledMethod the student method
+	 * @param fullMethodSignature the signature
+	 * @param thisJoinPoint       the join point
+	 * @throws SecurityException if refused
+	 */
+	private static void refuseUnreadableName(@Nonnull String action, @Nonnull String name,
+			@Nullable String[] allowedPaths, @Nonnull String methodToCheck, @Nullable String studentCalledMethod,
+			@Nonnull String fullMethodSignature, @Nonnull JoinPoint thisJoinPoint) {
+		if (allowsAllPaths(allowedPaths)) {
+			return;
+		}
+		throw AresSecurityViolation.create("file", action, name,
+				localize("security.advice.illegal.file.execution", methodToCheck, localizeAction(action),
+						shownOnOneLine(name),
+						describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
+						buildDenialReason("file", action, allowedPaths == null || allowedPaths.length == 0)));
+	}
+
+	/**
 	 * The settings holding the paths each file rule permits. A question about a
 	 * file is permitted below any of them, whichever action the rule permits.
 	 */
@@ -5243,18 +5754,97 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		}
 		for (Object variable : observed) {
 			@Nullable
+			String name = unreadableName(variable, true);
+			if (name != null) {
+				refuseUnreadableName("inspect", name, inspectablePaths, systemMethodToCheck, studentCalledMethod,
+						fullMethodSignature, thisJoinPoint);
+			}
+			@Nullable
 			Object asked = archiveHolding(variable) == null ? variable : variableToPath(variable, true);
 			@Nullable
 			String violation = extractViolationPath(asked, inspectablePaths, false);
 			if (violation != null && !isPathWithin(violation, TRUSTED_JAVA_HOME) && !isSystemJarReadExempt(violation)) {
 				throw AresSecurityViolation.create("file", "inspect", violation,
 						localize("security.advice.illegal.file.execution", systemMethodToCheck,
-								localizeAction("inspect"), violation,
+								localizeAction("inspect"), shownPath(violation),
 								describeDeniedCall(thisJoinPoint, fullMethodSignature)
 										+ describeCaller(studentCalledMethod),
 								buildDenialReason("file", "inspect", inspectablePaths.length == 0)));
 			}
 		}
+	}
+
+	/**
+	 * Tells whether the code itself declares the called method and no library class
+	 * above it has a method it could stand for. Such a method only shares a name
+	 * with one that uses files; what it does inside is checked on its own.
+	 *
+	 * @param type              the class the method is called on
+	 * @param methodName        the called method
+	 * @param parameterTypes    its parameter types by JVM name
+	 * @param restrictedPackage the package holding the student code
+	 * @return whether the call itself needs no check
+	 */
+	private static boolean isMethodOfOwnNameOnly(@Nonnull Class<?> type, @Nonnull String methodName,
+			@Nonnull String[] parameterTypes, @Nullable String restrictedPackage) {
+		try {
+			for (Class<?> current = type; current != null
+					&& isStudentFrame(current.getName(), restrictedPackage); current = current.getSuperclass()) {
+				for (Method declared : current.getDeclaredMethods()) {
+					if (declared.getName().equals(methodName) && Arrays.equals(parameterTypes,
+							Arrays.stream(declared.getParameterTypes()).map(Class::getName).toArray())) {
+						return !isDeclaredByALibraryAbove(type, declared, restrictedPackage);
+					}
+				}
+			}
+			return false;
+		} catch (LinkageError | SecurityException unreadable) {
+			return false;
+		}
+	}
+
+	/**
+	 * Tells whether a class or interface outside the code, at or above a type, has
+	 * a method the given one could stand for: the same name, as many parameters,
+	 * and each of them at least as wide.
+	 *
+	 * @param type              the type to start at, or {@code null}
+	 * @param own               the method of the code
+	 * @param restrictedPackage the package holding the student code
+	 * @return whether there is one
+	 */
+	private static boolean isDeclaredByALibraryAbove(@Nullable Class<?> type, @Nonnull Method own,
+			@Nullable String restrictedPackage) {
+		if (type == null) {
+			return false;
+		}
+		return !isStudentFrame(type.getName(), restrictedPackage)
+				&& Arrays.stream(type.getDeclaredMethods()).anyMatch(method -> couldBeOverriddenBy(method, own))
+				|| isDeclaredByALibraryAbove(type.getSuperclass(), own, restrictedPackage)
+				|| Arrays.stream(type.getInterfaces())
+						.anyMatch(above -> isDeclaredByALibraryAbove(above, own, restrictedPackage));
+	}
+
+	/**
+	 * Tells whether a method has the name of another one and as many parameters,
+	 * each at least as wide.
+	 *
+	 * @param method the method of a library
+	 * @param own    the method of the code
+	 * @return whether the second could stand for the first
+	 */
+	private static boolean couldBeOverriddenBy(@Nonnull Method method, @Nonnull Method own) {
+		Class<?>[] wide = method.getParameterTypes();
+		Class<?>[] narrow = own.getParameterTypes();
+		if (!method.getName().equals(own.getName()) || wide.length != narrow.length) {
+			return false;
+		}
+		for (int i = 0; i < wide.length; i++) {
+			if (!wide[i].isAssignableFrom(narrow[i])) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -5334,8 +5924,18 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				&& !isJdkArchiveReceiver(instance, declaringTypeName)) {
 			throw new SecurityException(localize("security.advice.file.system.unknown.action", "archive receiver"));
 		}
+		if (instance != null && thisJoinPoint.getSignature() instanceof MethodSignature called
+				&& isStudentFrame(declaringTypeName, restrictedPackage) && isMethodOfOwnNameOnly(
+						called.getDeclaringType(), methodName, parameterTypeNames(called), restrictedPackage)) {
+			return;
+		}
 		@Nullable
 		String studentCalledMethod = findFirstMethodOutsideOfRestrictedPackage(restrictedPackage);
+		if (parameters.length == 1 && parameters[0] == CATALOGUE_FILES) {
+			refuseUnreadableName(action, CATALOGUE_FILES, getValueFromSettings(settingKeyOf(action)),
+					systemMethodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
+			return;
+		}
 		if ("inspect".equals(action)) {
 			checkInspection(methodName, parameters, instance, systemMethodToCheck, studentCalledMethod,
 					fullMethodSignature, thisJoinPoint);
@@ -5345,16 +5945,23 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			instance = null;
 			attributes = new Object[0];
 		}
+		if (instance != null && isStudentFrame(instance.getClass().getName(), restrictedPackage)) {
+			attributes = new Object[0];
+		}
 		boolean mayRunOtherCode = mayRunOtherCodeBeforeWriting(declaringTypeName + "." + methodName, methodName,
 				parameters, instance);
 		if (namesAFileForTheJdk(declaringTypeName + "." + methodName, methodName, instance)) {
 			attributes = new Object[0];
 			parameters = withNamedFile(declaringTypeName + "." + methodName, methodName, parameters, instance);
 		}
+		parameters = withTextAsAddress(methodName, parameters, instance);
+		parameters = withArchiveAsPath(methodName, parameters, instance);
 		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, declaringTypeName, methodName,
 				parameters, parameterTypeNames(thisJoinPoint.getSignature()), instance);
 		refuseDirectoryRelativePath(action, actionsToValidate, parameters, instance, systemMethodToCheck, thisJoinPoint,
 				fullMethodSignature, studentCalledMethod);
+		refuseUnreadableNames(actionsToValidate, declaringTypeName, methodName, parameters, instance,
+				systemMethodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint);
 		refuseChangeOfProtectedPath(action, actionsToValidate, declaringTypeName, methodName, fullMethodSignature, attributes,
 				parameters, instance, systemMethodToCheck, studentCalledMethod, thisJoinPoint);
 		refuseChangeWhileATargetIsHeld(action, methodName, parameters, instance, systemMethodToCheck,
@@ -5370,7 +5977,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			return;
 		}
 		if (checkTempFileCreationSpecialCase(action, declaringTypeName, methodName, parameters, systemMethodToCheck,
-				studentCalledMethod, fullMethodSignature, thisJoinPoint)) {
+				studentCalledMethod, fullMethodSignature, thisJoinPoint)
+				|| checkTempFolderCreationSpecialCase(action, declaringTypeName, methodName, parameters,
+						systemMethodToCheck, studentCalledMethod, fullMethodSignature, thisJoinPoint)) {
 			return;
 		}
 		if (isPreferencesBackingStore(declaringTypeName)) {
@@ -5399,8 +6008,10 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		if (mayRunOtherCode) {
 			actionsToValidate = List.of(Map.entry(WRITE_ACTION, true), Map.entry("overwrite", true));
 		}
-		@Nullable
-		Object[] checkedParameters = logFilesToCheck(declaringTypeName, methodName, parameters);
+		boolean logHandler = isLogFileHandlerCreation(declaringTypeName, methodName);
+		if (logHandler) {
+			actionsToValidate = List.of(Map.entry("overwrite", true), Map.entry("create", true));
+		}
 		@Nonnull
 		IgnoreValues ignoredParameters = parameterIgnoreValues(extractMethodNameWithoutModifiers(fullMethodSignature),
 				methodName, parameters, instance);
@@ -5409,7 +6020,9 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 			String actionToCheck = WRITE_ACTION.equals(actionCheck.getKey())
 					? resolveWriteAction(parameters, ignoredParameters)
 					: actionCheck.getKey();
-			createsAFile |= "create".equals(actionToCheck);
+			createsAFile |= !logHandler && "create".equals(actionToCheck);
+			@Nullable
+			Object[] checkedParameters = logFilesToCheck(actionToCheck, declaringTypeName, methodName, parameters);
 			boolean allowNonExistingPaths = Boolean.TRUE.equals(actionCheck.getValue());
 			@Nullable
 			final String[] allowedPaths = isWriteThroughOpenFile(actionToCheck, instance)
@@ -5449,7 +6062,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				if (!isClassLoaderAccess && !isSystemJarRead && !isExemptSystemFileAccess) {
 					throw AresSecurityViolation.create("file", actionToCheck, illegallyInteractedThroughParameter, localize(
 							"security.advice.illegal.file.execution", systemMethodToCheck, localizeAction(actionToCheck),
-							illegallyInteractedThroughParameter,
+							shownPath(illegallyInteractedThroughParameter),
 							describeDeniedCall(thisJoinPoint, fullMethodSignature)
 									+ describeCaller(studentCalledMethod),
 									mayRunOtherCode && "overwrite".equals(actionCheck.getKey())
@@ -5476,7 +6089,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				if (!isInternalAllowed) {
 					throw AresSecurityViolation.create("file", actionToCheck, illegallyInteractedThroughReceiver, localize(
 							"security.advice.illegal.file.execution", systemMethodToCheck, localizeAction(actionToCheck),
-							illegallyInteractedThroughReceiver,
+							shownPath(illegallyInteractedThroughReceiver),
 							describeDeniedCall(thisJoinPoint, fullMethodSignature)
 									+ describeCaller(studentCalledMethod),
 									buildDenialReason("file", actionToCheck, noAllowRuleConfigured)));
@@ -5510,7 +6123,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 				if (!isInternalAllowed) {
 					throw AresSecurityViolation.create("file", actionToCheck, illegallyInteractedThroughAttribute, localize(
 							"security.advice.illegal.file.execution", systemMethodToCheck, localizeAction(actionToCheck),
-							illegallyInteractedThroughAttribute,
+							shownPath(illegallyInteractedThroughAttribute),
 							describeDeniedCall(thisJoinPoint, fullMethodSignature)
 									+ describeCaller(studentCalledMethod),
 									buildDenialReason("file", actionToCheck, noAllowRuleConfigured)));
@@ -5760,7 +6373,7 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 		FileTarget target = variableToTarget(path, true);
 		String fullMethodSignature = formatSignature(joinPoint.getSignature());
 		return AresSecurityViolation.create("file", "overwrite", target == null ? path : target.path(), localize("security.advice.illegal.file.execution",
-				caller, localizeAction("overwrite"), target == null ? String.valueOf(path) : target.path().toString(),
+				caller, localizeAction("overwrite"), shownPath(target == null ? String.valueOf(path) : target.path().toString()),
 				describeDeniedCall(joinPoint, fullMethodSignature) + describeCaller(null),
 				buildDenialReason("file", "overwrite", overwrite == null || overwrite.length == 0)));
 	}
@@ -5874,6 +6487,1064 @@ public aspect JavaAspectJFileSystemAdviceDefinitions extends JavaAspectJAbstract
 					de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.processBuilderRedirectReadMethods() {
 		checkFileSystemInteraction("read", thisJoinPoint);
 	}
+
+	// <editor-fold desc="Files an XML document names">
+
+	/**
+	 * The resolver each parser without a way to ask for it was given last.
+	 */
+	@Nonnull
+	private static final Map<Object, EntityResolver> CHOSEN_RESOLVERS = Collections.synchronizedMap(new WeakHashMap<>());
+
+	/** The source the running call hands to its parser. */
+	@Nonnull
+	private static final ThreadLocal<CopiedSource> COPIED = new ThreadLocal<>();
+
+	/**
+	 * A copy a parser gets instead of the source of the code.
+	 *
+	 * @param call the call of the parser
+	 * @param copy the copy
+	 */
+	private record CopiedSource(@Nonnull JoinPoint call, @Nonnull InputSource copy) {
+	}
+
+	/** The name of the method that gives a parser its resolver. */
+	@Nonnull
+	private static final String SET_RESOLVER = "setEntityResolver";
+
+	/** The name of the method that asks a reader for its resolver. */
+	@Nonnull
+	private static final String GET_RESOLVER = "getEntityResolver";
+
+	/** The setting that names catalogues, which give files other addresses. */
+	@Nonnull
+	private static final String CATALOGUES = "javax.xml.catalog.files";
+
+	/**
+	 * Stands for whatever a catalogue leads to. Files can lie on several drives, so
+	 * only a rule for {@code "*"} covers it.
+	 */
+	@Nonnull
+	private static final String CATALOGUE_FILES = "<any file an XML catalogue names>";
+
+	/**
+	 * Checks each file an XML parser is about to open because a document names it.
+	 * It asks the resolver of the code first and checks its answer instead.
+	 */
+	private static final class CheckingEntityResolver implements EntityResolver2 {
+
+		/** The resolver of the code, or {@code null} for none. */
+		@Nullable
+		private final EntityResolver chosen;
+
+		/** The call that uses this resolver, for the refusal. */
+		@Nonnull
+		private final JoinPoint call;
+
+		/** The address of the document, or {@code null} if it has none. */
+		@Nullable
+		private final String document;
+
+		/**
+		 * Wraps the resolver of the code.
+		 *
+		 * @param chosen   that resolver, or {@code null}
+		 * @param call     the call that uses this resolver
+		 * @param document the address of the document, or {@code null}
+		 */
+		private CheckingEntityResolver(@Nullable EntityResolver chosen, @Nonnull JoinPoint call,
+				@Nullable String document) {
+			this.chosen = chosen;
+			this.call = call;
+			this.document = document;
+		}
+
+		/** Checks the document type the code adds, if any. */
+		@Override
+		public InputSource getExternalSubset(String name, String baseUri) throws SAXException, IOException {
+			InputSource answer = chosen instanceof EntityResolver2 extended ? extended.getExternalSubset(name, baseUri)
+					: null;
+			return answer == null ? null : checkedAnswer(answer, baseUri);
+		}
+
+		/** Checks the named file, for a parser that gives its full address. */
+		@Override
+		public InputSource resolveEntity(String publicId, String systemId) throws SAXException, IOException {
+			InputSource answer = chosen == null ? null : chosen.resolveEntity(publicId, systemId);
+			return answer == null ? checkedDefault(systemId) : checkedAnswer(answer, document);
+		}
+
+		/** Checks the named file, for a parser that gives its address as written. */
+		@Override
+		public InputSource resolveEntity(String name, String publicId, String baseUri, String systemId)
+				throws SAXException, IOException {
+			String address = systemId == null ? null : fullAddress(systemId, baseUri);
+			InputSource answer = chosen == null ? null
+					: chosen instanceof EntityResolver2 extended
+							? extended.resolveEntity(name, publicId, baseUri, systemId)
+							: chosen.resolveEntity(publicId, address);
+			return answer == null ? checkedDefault(address) : checkedAnswer(answer, baseUri);
+		}
+
+		/**
+		 * Checks the file the parser opens if the code gives no other source.
+		 *
+		 * @param address the full address, or {@code null}
+		 * @return {@code null}, so the parser opens it
+		 */
+		@Nullable
+		private InputSource checkedDefault(@Nullable String address) {
+			checkCatalogue(System.getProperty(CATALOGUES), call);
+			checkNamedFile(address, call);
+			return null;
+		}
+
+		/**
+		 * Copies the answer of the code, so the parser opens what was checked.
+		 *
+		 * @param answer the answer
+		 * @param base   the address a relative one starts from, or {@code null}
+		 * @return the copy
+		 * @throws SAXException if its address cannot be made complete
+		 */
+		@Nonnull
+		private InputSource checkedAnswer(@Nonnull InputSource answer, @Nullable String base) throws SAXException {
+			InputSource copy = copyOf(answer);
+			if (namesItsDocument(copy)) {
+				copy.setSystemId(fullAddress(copy.getSystemId(), base));
+				checkNamedFile(copy.getSystemId(), call);
+			}
+			return copy;
+		}
+	}
+
+	/**
+	 * Stands before a reader wherever only the JDK uses it for a class of the code.
+	 * The JDK may give the reader any resolver, and the check still comes first.
+	 */
+	private static final class GuardedReader implements XMLReader {
+
+		/** The reader that does the work. */
+		@Nonnull
+		private final XMLReader reader;
+
+		/** The call that led to it, for the refusal. */
+		@Nonnull
+		private final JoinPoint call;
+
+		/**
+		 * Stands before a reader.
+		 *
+		 * @param reader the reader
+		 * @param call   the call that led to it
+		 */
+		private GuardedReader(@Nonnull XMLReader reader, @Nonnull JoinPoint call) {
+			this.reader = reader;
+			this.call = call;
+		}
+
+		/** Reads a document and checks each file it names. */
+		@Override
+		public void parse(InputSource source) throws IOException, SAXException {
+			guardResolver(reader, call, documentOf(new Object[] { source }));
+			reader.parse(source);
+		}
+
+		/** Reads a document and checks each file it names. */
+		@Override
+		public void parse(String address) throws IOException, SAXException {
+			parse(new InputSource(address));
+		}
+
+		/** Hands the resolver on, with the check around it. */
+		@Override
+		public void setEntityResolver(EntityResolver resolver) {
+			if (!isOnlyCheck(resolver)) {
+				reader.setEntityResolver(guarded(resolver, call, null));
+			}
+		}
+
+		/** Returns the resolver the code chose. */
+		@Override
+		public EntityResolver getEntityResolver() {
+			return (EntityResolver) chosenResolver(reader.getEntityResolver());
+		}
+
+		/** Asks the reader. */
+		@Override
+		public boolean getFeature(String name) throws SAXNotRecognizedException, SAXNotSupportedException {
+			return reader.getFeature(name);
+		}
+
+		/** Hands the setting on. */
+		@Override
+		public void setFeature(String name, boolean value) throws SAXNotRecognizedException, SAXNotSupportedException {
+			reader.setFeature(name, value);
+		}
+
+		/** Asks the reader. */
+		@Override
+		public Object getProperty(String name) throws SAXNotRecognizedException, SAXNotSupportedException {
+			return reader.getProperty(name);
+		}
+
+		/** Hands the setting on. */
+		@Override
+		public void setProperty(String name, Object value) throws SAXNotRecognizedException, SAXNotSupportedException {
+			reader.setProperty(name, value);
+		}
+
+		/** Hands the handler on. */
+		@Override
+		public void setDTDHandler(DTDHandler handler) {
+			reader.setDTDHandler(handler);
+		}
+
+		/** Asks the reader. */
+		@Override
+		public DTDHandler getDTDHandler() {
+			return reader.getDTDHandler();
+		}
+
+		/** Hands the handler on. */
+		@Override
+		public void setContentHandler(ContentHandler handler) {
+			reader.setContentHandler(handler);
+		}
+
+		/** Asks the reader. */
+		@Override
+		public ContentHandler getContentHandler() {
+			return reader.getContentHandler();
+		}
+
+		/** Hands the handler on. */
+		@Override
+		public void setErrorHandler(ErrorHandler handler) {
+			reader.setErrorHandler(handler);
+		}
+
+		/** Asks the reader. */
+		@Override
+		public ErrorHandler getErrorHandler() {
+			return reader.getErrorHandler();
+		}
+	}
+
+	/** Does the same as {@link GuardedReader} for the older kind of parser. */
+	private static final class GuardedParser implements Parser {
+
+		/** The parser that does the work. */
+		@Nonnull
+		private final Parser parser;
+
+		/** The call that led to it, for the refusal. */
+		@Nonnull
+		private final JoinPoint call;
+
+		/**
+		 * Stands before a parser.
+		 *
+		 * @param parser the parser
+		 * @param call   the call that led to it
+		 */
+		private GuardedParser(@Nonnull Parser parser, @Nonnull JoinPoint call) {
+			this.parser = parser;
+			this.call = call;
+		}
+
+		/** Reads a document and checks each file it names. */
+		@Override
+		public void parse(InputSource source) throws SAXException, IOException {
+			guardResolver(parser, call, documentOf(new Object[] { source }));
+			parser.parse(source);
+		}
+
+		/** Reads a document and checks each file it names. */
+		@Override
+		public void parse(String address) throws SAXException, IOException {
+			parse(new InputSource(address));
+		}
+
+		/** Hands the resolver on, with the check around it. */
+		@Override
+		public void setEntityResolver(EntityResolver resolver) {
+			if (!isOnlyCheck(resolver)) {
+				noteChoice(parser, resolver);
+				parser.setEntityResolver(guarded(resolver, call, null));
+			}
+		}
+
+		/** Hands the language on. */
+		@Override
+		public void setLocale(Locale locale) throws SAXException {
+			parser.setLocale(locale);
+		}
+
+		/** Hands the handler on. */
+		@Override
+		public void setDTDHandler(DTDHandler handler) {
+			parser.setDTDHandler(handler);
+		}
+
+		/** Hands the handler on. */
+		@Override
+		public void setDocumentHandler(DocumentHandler handler) {
+			parser.setDocumentHandler(handler);
+		}
+
+		/** Hands the handler on. */
+		@Override
+		public void setErrorHandler(ErrorHandler handler) {
+			parser.setErrorHandler(handler);
+		}
+	}
+
+	/**
+	 * Copies a source, so that a class of the code cannot answer differently when
+	 * the parser asks again.
+	 *
+	 * @param source the source
+	 * @return the copy
+	 */
+	@Nonnull
+	private static InputSource copyOf(@Nonnull InputSource source) {
+		InputSource copy = new InputSource(source.getSystemId());
+		copy.setPublicId(source.getPublicId());
+		copy.setEncoding(source.getEncoding());
+		copy.setByteStream(source.getByteStream());
+		copy.setCharacterStream(source.getCharacterStream());
+		return copy;
+	}
+
+	/**
+	 * Tells whether a source gives only the address of its document, which the
+	 * parser then opens itself.
+	 *
+	 * @param source the source
+	 * @return whether it does
+	 */
+	private static boolean namesItsDocument(@Nonnull InputSource source) {
+		return source.getByteStream() == null && source.getCharacterStream() == null && source.getSystemId() != null;
+	}
+
+	/**
+	 * Makes an address complete. A parser of the JDK does it, since its rules are
+	 * its own: it reads a small document that names the address and reports what it
+	 * would open.
+	 *
+	 * @param address the address or the path of a file
+	 * @param base    the address it starts from, or {@code null} for the working
+	 *                folder
+	 * @return the full address
+	 * @throws SAXException if the parser finds none
+	 */
+	@Nonnull
+	private static String fullAddress(@Nonnull String address, @Nullable String base) throws SAXException {
+		if (!StandardCharsets.UTF_8.newEncoder().canEncode(address)) {
+			throw new SAXException("The address of an XML document holds half a character: " + address);
+		}
+		List<String> reported = new ArrayList<>();
+		String quote = address.indexOf('"') < 0 ? "\"" : "'";
+		String named = "'".equals(quote) ? address.replace("'", "%27") : address;
+		String document = "<!DOCTYPE a SYSTEM " + quote + named + quote + "><a/>";
+		InputSource source = new InputSource(new ByteArrayInputStream(document.getBytes(StandardCharsets.UTF_8)));
+		source.setSystemId(base);
+		try {
+			XMLReader reader = SAXParserFactory.newDefaultInstance().newSAXParser().getXMLReader();
+			allowDocumentTypes(reader);
+			reader.setErrorHandler(new DefaultHandler());
+			reader.setEntityResolver((publicId, systemId) -> {
+				reported.add(systemId);
+				return new InputSource(new ByteArrayInputStream(new byte[0]));
+			});
+			reader.parse(source);
+		} catch (IOException | ParserConfigurationException unusable) {
+			throw new SAXException(unusable);
+		}
+		if (reported.isEmpty()) {
+			throw new SAXException("The address of a file named in an XML document cannot be found: " + address);
+		}
+		return reported.get(0);
+	}
+
+	/**
+	 * Lets a reader read a document type even if this JVM is set to refuse them.
+	 *
+	 * @param reader the reader
+	 * @return whether it knows the setting, which older JDKs do not have
+	 * @throws SAXException if it refuses the setting
+	 */
+	private static boolean allowDocumentTypes(@Nonnull XMLReader reader) throws SAXException {
+		try {
+			reader.setProperty("jdk.xml.dtd.support", "allow");
+			return true;
+		} catch (SAXNotRecognizedException olderJdk) {
+			return false;
+		}
+	}
+
+	/**
+	 * Refuses a file the policy does not let the code read. An address that leads
+	 * to another host is checked when the parser connects.
+	 *
+	 * @param address the full address, or {@code null}
+	 * @param call    the call that led to it
+	 * @throws SecurityException if reading is not allowed
+	 */
+	private static void checkNamedFile(@Nullable String address, @Nonnull JoinPoint call) {
+		File file = address == null ? null : fileAt(address);
+		if (file != null) {
+			aspectOf().checkOutermostInteraction("read", call, new Object[] { file });
+		}
+	}
+
+	/**
+	 * Refuses a catalogue unless a rule for {@code "*"} lets the code read every
+	 * file, since it can lead a parser to any file under another name.
+	 *
+	 * @param catalogue the addresses of catalogues, or {@code null} for none
+	 * @param call      the call that led to it
+	 * @throws SecurityException if reading every file is not allowed
+	 */
+	private static void checkCatalogue(@Nullable Object catalogue, @Nonnull JoinPoint call) {
+		if (catalogue != null && !catalogue.toString().isEmpty()) {
+			aspectOf().checkOutermostInteraction("read", call, new Object[] { CATALOGUE_FILES });
+		}
+	}
+
+	/**
+	 * Finds the file the JDK opens for an address, for one inside an archive the
+	 * archive.
+	 *
+	 * @param address the full address
+	 * @return the file, or {@code null} if it leads to none
+	 * @throws IllegalArgumentException if it is wrongly encoded, as in the JDK
+	 */
+	@Nullable
+	private static File fileAt(@Nonnull String address) {
+		try {
+			URL url = new URL(address);
+			if ("jar".equals(url.getProtocol())) {
+				String inside = url.getFile();
+				int end = inside.indexOf("!/");
+				return fileAt(end < 0 ? inside : inside.substring(0, end));
+			}
+			if (!"file".equals(url.getProtocol())) {
+				return null;
+			}
+			boolean share = File.separatorChar == '\\' && !url.getHost().isEmpty()
+					&& !"localhost".equalsIgnoreCase(url.getHost());
+			String path = URLDecoder.decode(url.getPath().replace("+", "%2B"), StandardCharsets.UTF_8);
+			return new File(share ? "//" + url.getHost() + path : path);
+		} catch (MalformedURLException unusable) {
+			return null;
+		}
+	}
+
+	/**
+	 * Has a parser ask Ares before it opens a file a document names, and checks the
+	 * document itself if the call gives only its address. A {@code parse} the code
+	 * wrote is left alone, since the parsers it uses are checked.
+	 *
+	 * @param call the call of the parser
+	 */
+	private static void guardXmlParsing(@Nonnull JoinPoint call) {
+		if (!optionsAreCopied() || call.getArgs().length == 0 || call.getTarget() == null) {
+			return;
+		}
+		Object[] arguments = call.getArgs().clone();
+		CopiedSource copied = COPIED.get();
+		if (copied != null && copied.call() == call) {
+			arguments[0] = copied.copy();
+		}
+		if (arguments[0] instanceof InputSource && !isThroughSuper(call)
+				&& isOwnParsing(call.getTarget().getClass(), parametersOf(call))) {
+			return;
+		}
+		String document = documentOf(arguments);
+		if (arguments[0] instanceof InputSource source ? namesItsDocument(source)
+				: !(arguments[0] instanceof InputStream)) {
+			checkNamedFile(document, call);
+		}
+		guardResolver(call.getTarget(), call, document);
+	}
+
+	/**
+	 * Tells whether a call goes through {@code super}.
+	 *
+	 * @param call the call
+	 * @return whether it does
+	 */
+	private static boolean isThroughSuper(@Nonnull JoinPoint call) {
+		return JavaAspectJRewrittenClasses.SUPER_CALL.equals(call.getKind())
+				|| call.getKind().startsWith(JavaAspectJRewrittenClasses.OVERRIDDEN_CALL);
+	}
+
+	/**
+	 * Returns the parameter types of the method a call names.
+	 *
+	 * @param call the call
+	 * @return the types
+	 */
+	@Nonnull
+	private static Class<?>[] parametersOf(@Nonnull JoinPoint call) {
+		return ((MethodSignature) call.getSignature()).getParameterTypes();
+	}
+
+	/**
+	 * Puts the checking resolver back after a call that may have removed it.
+	 *
+	 * @param call the call
+	 */
+	static void guardAgain(@Nonnull JoinPoint call) {
+		if (optionsAreCopied()) {
+			guardResolver(call.getTarget(), call, null);
+		}
+	}
+
+	/**
+	 * Finds the address of the document a parser is given.
+	 *
+	 * @param arguments the arguments of the call
+	 * @return the full address, or {@code null} if the call names none
+	 */
+	@Nullable
+	private static String documentOf(@Nonnull Object[] arguments) {
+		Object last = arguments[arguments.length - 1];
+		Object given = arguments[0] instanceof InputSource source ? source.getSystemId()
+				: arguments[0] instanceof InputStream ? last : arguments[0];
+		try {
+			return given instanceof File file ? file.toURI().toString()
+					: given instanceof String address ? fullAddress(address, null) : null;
+		} catch (SAXException unusable) {
+			throw JavaAspectJFileSystemAdviceDefinitions.<RuntimeException>rethrow(unusable);
+		}
+	}
+
+	/**
+	 * Puts the checking resolver around the one a parser has.
+	 *
+	 * @param parser   the parser, or a {@code SAXParser} holding it
+	 * @param call     the call that uses the resolver
+	 * @param document the address of the document, or {@code null}
+	 */
+	private static void guardResolver(@Nullable Object parser, @Nonnull JoinPoint call, @Nullable String document) {
+		if (parser instanceof SAXParser holder) {
+			if (!choosesReaders(holder)) {
+				guardResolver(readerOf(holder), call, document);
+			}
+		} else if (parser instanceof XMLReader reader) {
+			guardReader(reader, call, document);
+		} else if (parser instanceof DocumentBuilder builder) {
+			if (!isOwnParsing(builder.getClass(), InputSource.class)) {
+				builder.setEntityResolver(guarded(CHOSEN_RESOLVERS.get(builder), call, document));
+			}
+		} else if (parser instanceof Parser old) {
+			guardOldParser(old, call, document);
+		}
+	}
+
+	/**
+	 * Puts the checking resolver around the one a reader has. A filter only uses
+	 * another reader, so Ares stands before that one instead.
+	 *
+	 * @param reader   the reader
+	 * @param call     the call that uses the resolver
+	 * @param document the address of the document, or {@code null}
+	 */
+	private static void guardReader(@Nonnull XMLReader reader, @Nonnull JoinPoint call, @Nullable String document) {
+		if (reader instanceof GuardedReader guard) {
+			guardResolver(guard.reader, call, document);
+		} else if (reader instanceof XMLFilterImpl filter) {
+			Object parent = callInherited(filter, XMLFilterImpl.class, "getParent", XMLReader.class);
+			Object guard = standBefore(usedObject(parent), call, XMLReader.class);
+			if (guard != parent) {
+				callInherited(filter, XMLFilterImpl.class, "setParent", void.class, guard);
+			}
+		} else if (reader instanceof ParserAdapter adapter) {
+			Object resolver = callInherited(adapter, ParserAdapter.class, GET_RESOLVER, EntityResolver.class);
+			callInherited(adapter, ParserAdapter.class, SET_RESOLVER, void.class,
+					guarded((EntityResolver) resolver, call, document));
+		} else if (!isOwnParsing(reader.getClass(), InputSource.class)) {
+			reader.setEntityResolver(guarded(reader.getEntityResolver(), call, document));
+		}
+	}
+
+	/**
+	 * Puts the checking resolver around the one an older parser has.
+	 *
+	 * @param old      the parser
+	 * @param call     the call that uses the resolver
+	 * @param document the address of the document, or {@code null}
+	 */
+	private static void guardOldParser(@Nonnull Parser old, @Nonnull JoinPoint call, @Nullable String document) {
+		EntityResolver checking = guarded(CHOSEN_RESOLVERS.get(old), call, document);
+		if (old instanceof GuardedParser guard) {
+			guardResolver(guard.parser, call, document);
+		} else if (old instanceof XMLReaderAdapter adapter) {
+			callInherited(adapter, XMLReaderAdapter.class, SET_RESOLVER, void.class, checking);
+		} else if (!isOwnParsing(old.getClass(), InputSource.class)) {
+			old.setEntityResolver(checking);
+		}
+	}
+
+	/**
+	 * Puts Ares before a reader or parser only the JDK uses. A filter gets Ares
+	 * before the reader inside it. A {@code parse} the code wrote needs none, since
+	 * the parsers it uses are checked.
+	 *
+	 * @param used the reader or parser, or {@code null}
+	 * @param call the call that led to it
+	 * @param type the type the JDK expects
+	 * @return what the JDK is to use, the same if no guard fits the type
+	 */
+	@Nullable
+	private static Object standBefore(@Nullable Object used, @Nonnull JoinPoint call, @Nonnull Class<?> type) {
+		if (used == null || !optionsAreCopied() || usedObject(used) != used) {
+			return used;
+		}
+		if (used instanceof XMLFilterImpl filter) {
+			guardReader(filter, call, null);
+			return filter;
+		}
+		if (isOwnParsing(used.getClass(), InputSource.class)) {
+			return used;
+		}
+		if (used instanceof XMLReader reader && type.isAssignableFrom(GuardedReader.class)) {
+			return new GuardedReader(reader, call);
+		}
+		return used instanceof Parser parser && type.isAssignableFrom(GuardedParser.class)
+				? new GuardedParser(parser, call)
+				: used;
+	}
+
+	/**
+	 * Puts Ares before the reader an adapter is given.
+	 *
+	 * @param reader the reader, or {@code null}
+	 * @param call   the call that creates the adapter
+	 * @return the reader the adapter is to use
+	 */
+	@Nullable
+	static XMLReader guardedReader(@Nullable XMLReader reader, @Nonnull JoinPoint call) {
+		return (XMLReader) standBefore(reader, call, XMLReader.class);
+	}
+
+	/**
+	 * Puts Ares before the older kind of parser an adapter is given.
+	 *
+	 * @param parser the parser, or {@code null}
+	 * @param call   the call that creates the adapter
+	 * @return the parser the adapter is to use
+	 */
+	@Nullable
+	static Parser guardedParser(@Nullable Parser parser, @Nonnull JoinPoint call) {
+		return (Parser) standBefore(parser, call, Parser.class);
+	}
+
+	/**
+	 * Gives the JDK what a parser of the code returns, with Ares before it if the
+	 * return type allows that.
+	 *
+	 * @param returned what the code returns, or {@code null}
+	 * @param call     the running method of the code
+	 * @return what the JDK gets
+	 */
+	@Nullable
+	static Object guardedAnswer(@Nullable Object returned, @Nonnull JoinPoint call) {
+		Object guard = standBefore(returned, call, ((MethodSignature) call.getSignature()).getReturnType());
+		if (guard == returned && optionsAreCopied()) {
+			guardResolver(returned, call, null);
+		}
+		return guard;
+	}
+
+	/**
+	 * Gives the code its own reader or parser instead of the guard before it.
+	 *
+	 * @param used what the JDK uses, or {@code null}
+	 * @return the object of the code
+	 */
+	@Nullable
+	static Object usedObject(@Nullable Object used) {
+		return used instanceof GuardedReader guard ? guard.reader
+				: used instanceof GuardedParser guard ? guard.parser : used;
+	}
+
+	/**
+	 * Tells whether a resolver only checks and holds none of the code. A guard does
+	 * not hand it on, so the parser behind it keeps the resolver the code gave it.
+	 *
+	 * @param resolver the resolver, or {@code null}
+	 * @return whether it does
+	 */
+	private static boolean isOnlyCheck(@Nullable EntityResolver resolver) {
+		return resolver instanceof CheckingEntityResolver checking && checking.chosen == null;
+	}
+
+	/**
+	 * Remembers the resolver the code gives a parser that cannot be asked for it.
+	 *
+	 * @param parser   the parser
+	 * @param resolver the resolver, or {@code null} for none
+	 */
+	static void noteChoice(@Nonnull Object parser, @Nullable Object resolver) {
+		if (chosenResolver(resolver) instanceof EntityResolver chosen) {
+			CHOSEN_RESOLVERS.put(parser, chosen);
+		} else {
+			CHOSEN_RESOLVERS.remove(parser);
+		}
+	}
+
+	/**
+	 * Tells whether the code wrote how a {@code SAXParser} gets its readers. The
+	 * JDK may then use another one each time it asks.
+	 *
+	 * @param parser the parser
+	 * @return whether it did
+	 */
+	private static boolean choosesReaders(@Nonnull SAXParser parser) {
+		return isOwnMethod(parser.getClass(), "getXMLReader") || isOwnMethod(parser.getClass(), "getParser");
+	}
+
+	/**
+	 * Calls a method as the JDK wrote it, even if a class of the code overrides it.
+	 *
+	 * @param target    the object
+	 * @param declaring the JDK class with the method
+	 * @param name      the method name
+	 * @param result    its return type
+	 * @param argument  its argument, if it has one
+	 * @return what it returns
+	 */
+	@Nullable
+	private static Object callInherited(@Nonnull Object target, @Nonnull Class<?> declaring, @Nonnull String name,
+			@Nonnull Class<?> result, @Nonnull Object... argument) {
+		Class<?> own = null;
+		for (Class<?> type = target.getClass(); isStudentFrame(type.getName(),
+				getValueFromSettings("restrictedPackage")); type = type.getSuperclass()) {
+			own = type;
+		}
+		try {
+			MethodType types = argument.length == 0 ? MethodType.methodType(result)
+					: MethodType.methodType(result, SET_RESOLVER.equals(name) ? EntityResolver.class : XMLReader.class);
+			MethodHandle method = own == null ? MethodHandles.publicLookup().findVirtual(declaring, name, types)
+					: MethodHandles.privateLookupIn(own, MethodHandles.lookup()).findSpecial(declaring, name, types,
+							own);
+			return method.bindTo(target).invokeWithArguments(argument);
+		} catch (Throwable failure) {
+			throw JavaAspectJFileSystemAdviceDefinitions.<RuntimeException>rethrow(failure);
+		}
+	}
+
+	/**
+	 * Wraps a resolver, but never a checking one again.
+	 *
+	 * @param resolver the resolver, or {@code null}
+	 * @param call     the call that uses it
+	 * @param document the address of the document, or {@code null}
+	 * @return the checking resolver
+	 */
+	@Nonnull
+	private static EntityResolver guarded(@Nullable EntityResolver resolver, @Nonnull JoinPoint call,
+			@Nullable String document) {
+		EntityResolver chosen = resolver instanceof CheckingEntityResolver checking ? checking.chosen : resolver;
+		return new CheckingEntityResolver(chosen, call, document);
+	}
+
+	/**
+	 * Returns the reader a {@code SAXParser} works with.
+	 *
+	 * @param parser the parser
+	 * @return its reader
+	 */
+	@Nonnull
+	private static XMLReader readerOf(@Nonnull SAXParser parser) {
+		try {
+			return parser.getXMLReader();
+		} catch (SAXException unusable) {
+			throw JavaAspectJFileSystemAdviceDefinitions.<RuntimeException>rethrow(unusable);
+		}
+	}
+
+	/**
+	 * Tells whether a call of a parser reaches a {@code parse} the student code
+	 * wrote. Inside it AspectJ checks the calls to other parsers.
+	 *
+	 * @param parser the class of the parser
+	 * @param called the parameter types of the call, a handler as the second
+	 * @return whether it does
+	 */
+	private static boolean reachesOwnParsing(@Nonnull Class<?> parser, @Nonnull Class<?>[] called) {
+		return isOwnParsing(parser, called) || isOwnParsing(parser, InputSource.class, called[1]);
+	}
+
+	/**
+	 * Tells whether the student code wrote the {@code parse} a parser runs. The
+	 * JDK hands every kind of document on to the one for an {@code InputSource}. Its
+	 * own ones are public, so any other is one of the code.
+	 *
+	 * @param parser     the class of the parser
+	 * @param parameters the parameter types
+	 * @return whether it did
+	 */
+	private static boolean isOwnParsing(@Nonnull Class<?> parser, @Nonnull Class<?>... parameters) {
+		return isOwnMethod(parser, "parse", parameters);
+	}
+
+	/**
+	 * Tells whether the student code wrote a method a parser runs.
+	 *
+	 * @param parser     the class of the parser
+	 * @param name       the method name
+	 * @param parameters the parameter types
+	 * @return whether it did, also if the method is not public
+	 */
+	private static boolean isOwnMethod(@Nonnull Class<?> parser, @Nonnull String name,
+			@Nonnull Class<?>... parameters) {
+		try {
+			return isStudentFrame(parser.getMethod(name, parameters).getDeclaringClass().getName(),
+					getValueFromSettings("restrictedPackage"));
+		} catch (NoSuchMethodException missing) {
+			return true;
+		}
+	}
+
+	/**
+	 * Copies the source a parser of the JDK is given, so that the code can no longer
+	 * change what is checked. A {@code parse} the code wrote gets the source itself,
+	 * and its own calls of parsers are checked instead.
+	 *
+	 * @param parser       the parser, or {@code null}
+	 * @param parameters   the parameter types of the called {@code parse}
+	 * @param throughSuper whether the call goes through {@code super}
+	 * @param source       what the parser is given
+	 * @return the copy, or the same if there is nothing to copy
+	 */
+	@Nullable
+	static Object sourceFor(@Nullable Object parser, @Nonnull Class<?>[] parameters, boolean throughSuper,
+			@Nullable Object source) {
+		if (!(source instanceof InputSource given) || parser == null || !optionsAreCopied()
+				|| !throughSuper && isOwnParsing(parser.getClass(), parameters)) {
+			return source;
+		}
+		return copyOf(given);
+	}
+
+	/**
+	 * Copies the source of a direct call and notes the copy for the check.
+	 *
+	 * @param call   the call of the parser
+	 * @param source what it is given
+	 * @return the copy, or the same if there is nothing to copy
+	 */
+	@Nullable
+	static Object notedSource(@Nonnull JoinPoint call, @Nullable Object source) {
+		Object handedOver = sourceFor(call.getTarget(), parametersOf(call), false, source);
+		if (handedOver != source && handedOver instanceof InputSource copy) {
+			COPIED.set(new CopiedSource(call, copy));
+		}
+		return handedOver;
+	}
+
+	/**
+	 * Returns the copy the call around this one noted.
+	 *
+	 * @return its note, or {@code null} for none
+	 */
+	@Nullable
+	static Object notedCopy() {
+		return COPIED.get();
+	}
+
+	/**
+	 * Ends what {@link #notedSource} noted about the running call.
+	 *
+	 * @param outer the note of the call around it, or {@code null}
+	 */
+	static void restoreCopy(@Nullable Object outer) {
+		if (outer instanceof CopiedSource copied) {
+			COPIED.set(copied);
+		} else {
+			COPIED.remove();
+		}
+	}
+
+	/**
+	 * Gives the code the resolver it chose instead of the checking one around it.
+	 *
+	 * @param resolver the resolver of a reader, or {@code null}
+	 * @return the resolver the code chose, or {@code null} for none
+	 */
+	@Nullable
+	static Object chosenResolver(@Nullable Object resolver) {
+		return resolver instanceof CheckingEntityResolver checking ? checking.chosen : resolver;
+	}
+
+	/**
+	 * Hands a handler to the reader of a {@code SAXParser}, as the JDK does at the
+	 * start of parsing. Without a handler the JDK then keeps the resolver of the
+	 * reader. A parser with a {@code parse} or readers of the student code gets the
+	 * handler.
+	 *
+	 * @param target     the parser
+	 * @param parameters the parameter types of the call
+	 * @param handler    the handler, or {@code null}
+	 * @return the handler still to be passed on, or {@code null}
+	 */
+	@Nullable
+	static Object handedToReader(@Nullable Object target, @Nonnull Class<?>[] parameters, @Nullable Object handler) {
+		if (!(target instanceof SAXParser parser) || !optionsAreCopied()
+				|| reachesOwnParsing(parser.getClass(), parameters) || choosesReaders(parser)) {
+			return handler;
+		}
+		XMLReader reader = readerOf(parser);
+		if (handler instanceof DefaultHandler events) {
+			if (reader instanceof Parser old) {
+				old.setDocumentHandler(null);
+			}
+			reader.setContentHandler(events);
+			reader.setEntityResolver(events);
+			reader.setErrorHandler(events);
+			reader.setDTDHandler(events);
+			return null;
+		}
+		if (handler instanceof HandlerBase events && reader instanceof Parser old) {
+			old.setDocumentHandler(events);
+			reader.setEntityResolver(events);
+			reader.setErrorHandler(events);
+			reader.setDTDHandler(events);
+			reader.setContentHandler(null);
+			return null;
+		}
+		return handler;
+	}
+
+	/** Gives a parser a copy of its source. */
+	Object around(Object source):
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlParsingMethods()
+					&& args(source, ..) && !within(JavaAspectJFileSystemAdviceDefinitions) {
+		Object outer = notedCopy();
+		try {
+			return proceed(notedSource(thisJoinPoint, source));
+		} finally {
+			restoreCopy(outer);
+		}
+	}
+
+	/** Hides the checking resolver from the code. */
+	Object around():
+			call(org.xml.sax.EntityResolver org.xml.sax.XMLReader+.getEntityResolver())
+					&& !within(JavaAspectJFileSystemAdviceDefinitions) {
+		return chosenResolver(proceed());
+	}
+
+	/**
+	 * Lets a parser get its handler through its reader, so that Ares can check the
+	 * files the handler does not resolve. It stands before the advice below, which
+	 * then finds the handler in the reader.
+	 */
+	Object around(Object handler):
+			(call(* javax.xml.parsers.SAXParser+.parse(*, org.xml.sax.helpers.DefaultHandler, ..)) ||
+					call(* javax.xml.parsers.SAXParser+.parse(*, org.xml.sax.HandlerBase, ..)))
+			&& args(*, handler, ..) {
+		return proceed(handedToReader(thisJoinPoint.getTarget(), parametersOf(thisJoinPoint), handler));
+	}
+
+	before():
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlParsingMethods()
+					&& !within(JavaAspectJFileSystemAdviceDefinitions) {
+		guardXmlParsing(thisJoinPoint);
+	}
+
+	/**
+	 * Remembers the resolver the code gives a parser that cannot be asked for it.
+	 */
+	before():
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlResolverChoices()
+					&& !within(JavaAspectJFileSystemAdviceDefinitions) {
+		noteChoice(thisJoinPoint.getTarget(), thisJoinPoint.getArgs()[0]);
+	}
+
+	/** Hides the guards from the code. */
+	Object around():
+			(call(org.xml.sax.XMLReader+ javax.xml.parsers.SAXParser+.getXMLReader()) ||
+					call(org.xml.sax.Parser+ javax.xml.parsers.SAXParser+.getParser()) ||
+					call(org.xml.sax.XMLReader+ org.xml.sax.XMLFilter+.getParent()))
+			&& !within(JavaAspectJFileSystemAdviceDefinitions) {
+		return usedObject(proceed());
+	}
+
+	/** Puts Ares before the readers a parser of the code gives the JDK. */
+	Object around():
+			(execution(org.xml.sax.XMLReader+ javax.xml.parsers.SAXParser+.getXMLReader()) ||
+					execution(org.xml.sax.Parser+ javax.xml.parsers.SAXParser+.getParser())) {
+		return guardedAnswer(proceed(), thisJoinPoint);
+	}
+
+	/** Puts Ares before the reader inside a new filter of the code. */
+	after(Object filter) returning:
+			execution(org.xml.sax.helpers.XMLFilterImpl+.new(..)) && this(filter) {
+		if (optionsAreCopied()) {
+			guardResolver(filter, thisJoinPoint, null);
+		}
+	}
+
+	/** Puts Ares before the reader inside a filter the code hands over. */
+	before():
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlReaderChoices()
+					&& !within(JavaAspectJFileSystemAdviceDefinitions) {
+		if (optionsAreCopied()) {
+			guardResolver(thisJoinPoint.getArgs()[0], thisJoinPoint, null);
+		}
+	}
+
+	/** Puts Ares before the new reader inside a filter. */
+	after() returning:
+			(de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlReaderChoices() ||
+					execution(void org.xml.sax.helpers.XMLFilterImpl+.setParent(org.xml.sax.XMLReader)))
+			&& !within(JavaAspectJFileSystemAdviceDefinitions) {
+		guardAgain(thisJoinPoint);
+	}
+
+	/** Puts Ares before the reader inside an adapter. */
+	Object around(org.xml.sax.XMLReader reader):
+			call(org.xml.sax.helpers.XMLReaderAdapter.new(org.xml.sax.XMLReader)) && args(reader) {
+		return proceed(guardedReader(reader, thisJoinPoint));
+	}
+
+	/** Puts Ares before the parser inside an adapter. */
+	Object around(org.xml.sax.Parser parser):
+			call(org.xml.sax.helpers.ParserAdapter.new(org.xml.sax.Parser)) && args(parser) {
+		return proceed(guardedParser(parser, thisJoinPoint));
+	}
+
+	/** Keeps the check if the code changes the resolver while a parser runs. */
+	after() returning:
+			(de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlResolverChoices() ||
+					de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlParserSettings() ||
+					de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlParserResets())
+					&& !within(JavaAspectJFileSystemAdviceDefinitions) {
+		guardAgain(thisJoinPoint);
+	}
+
+	before():
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlParserResets() {
+		CHOSEN_RESOLVERS.remove(thisJoinPoint.getTarget());
+	}
+
+	/** Checks a catalogue the code names, which could hide the opened file. */
+	before():
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlCatalogueChoices() ||
+					de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlParserSettings() {
+		if (CATALOGUES.equals(thisJoinPoint.getArgs()[0])) {
+			checkCatalogue(thisJoinPoint.getArgs()[1], thisJoinPoint);
+		}
+	}
+
+	// </editor-fold>
 
 	before():
 			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJFileSystemPointcutDefinitions.xmlTextMethods() {

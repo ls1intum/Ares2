@@ -3,6 +3,7 @@ package de.tum.cit.ase.ares.maven;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -90,20 +91,19 @@ class ProjectWiringTest {
 		AresSettings settings = new AresSettings(true, "SecurityPolicy.yaml", true, true);
 		ProjectWiring.configureSurefire(project, ProjectWiring.parameters(project, settings), List.of("-x"));
 		String parameters = testParameters(project);
-		assertTrue(parameters.contains(ProjectWiring.AUTODETECTION + "=true\n"), parameters);
+		assertTrue(parameters.contains(AresAutoInjectionSettings.ACTIVE + "=true\n"), parameters);
 		assertTrue(parameters.contains(AresAutoInjectionSettings.STANDARD_POLICY + "=SecurityPolicy.yaml\n"));
 		assertTrue(parameters.contains(AresAutoInjectionSettings.TEST_CLASSES_DIRS + "="));
 		assertEquals("", project.getProperties().getProperty(ProjectWiring.ARG_LINE));
 	}
 
-	/** With Ares off, autodetection stays off and no argument is added. */
+	/** With Ares off, JUnit is told so and no argument is added. */
 	@Test
-	void switchedOffAddsNoAutodetectionAndNoArguments() throws AresRefusal {
+	void switchedOffTellsJUnitAndAddsNoArguments() throws AresRefusal {
 		MavenProject project = project();
 		AresSettings settings = new AresSettings(false, "", true, true);
 		ProjectWiring.configureSurefire(project, ProjectWiring.parameters(project, settings), null);
 		String parameters = testParameters(project);
-		assertFalse(parameters.contains(ProjectWiring.AUTODETECTION), parameters);
 		assertTrue(parameters.contains(AresAutoInjectionSettings.ENABLED + "=false\n"), parameters);
 		assertFalse(project.getProperties().containsKey(ProjectWiring.ARG_LINE));
 	}
@@ -131,16 +131,15 @@ class ProjectWiringTest {
 
 	/**
 	 * A setting of the project's own whose value ends in a backslash, or whose name
-	 * holds a space, does not swallow or change the autodetection setting Ares adds
-	 * after it.
+	 * holds a space, does not swallow or change the setting Ares adds after it.
 	 */
 	@Test
-	void aProjectSettingEndingInABackslashKeepsAutodetectionOn() throws IOException {
+	void aProjectSettingEndingInABackslashKeepsAresActive() throws IOException {
 		Map<String, String> parameters = new LinkedHashMap<>();
-		parameters.put(ProjectWiring.AUTODETECTION, "true");
+		parameters.put(AresAutoInjectionSettings.ACTIVE, "true");
 		Properties read = new Properties();
 		read.load(new StringReader(ProjectWiring.joined("x = one\\\n  ", parameters)));
-		assertEquals("true", read.getProperty(ProjectWiring.AUTODETECTION), read.toString());
+		assertEquals("true", read.getProperty(AresAutoInjectionSettings.ACTIVE), read.toString());
 		assertEquals("one", read.getProperty("x"), read.toString());
 		Properties spaced = new Properties();
 		spaced.load(new StringReader(ProjectWiring.joined("a\\ b=\\ c\\:d", Map.of())));
@@ -204,8 +203,14 @@ class ProjectWiringTest {
 				.getChild(ProjectWiring.DEPENDENCY_EXCLUDES).addChild(entry);
 		assertThrows(AresRefusal.class,
 				() -> ProjectWiring.refuseAresLeftOffTheClassPath(nested, new Properties(), new Properties()));
-		assertTrue(ProjectWiring.couldNameAres("*:ares"));
-		assertFalse(ProjectWiring.couldNameAres("de.tum.cit.ase:ares-agent"));
+		for (String pattern : List.of("*:ares", "*", "**", "de.tum.cit.ase", "de.tum.*", ":ares", "*:jar", "*:2.2.2",
+				"de.tum.cit.ase:a?es", "de.tum.cit.ase:ares:jar:2.2.2")) {
+			assertTrue(ProjectWiring.couldNameAres(pattern), pattern);
+		}
+		for (String pattern : List.of("de.tum.cit.ase:ares-agent", "org.other", "org.*", "org.*:lib", "*:junit", "",
+				"!de.tum.cit.ase:ares")) {
+			assertFalse(ProjectWiring.couldNameAres(pattern), pattern);
+		}
 		assertDoesNotThrow(() -> ProjectWiring.refuseAresLeftOffTheClassPath(
 				excluding(ProjectWiring.DEPENDENCY_EXCLUDES, "org.other:lib", false), new Properties(),
 				new Properties()));
@@ -232,6 +237,71 @@ class ProjectWiringTest {
 			surefire.setConfiguration(configuration);
 		}
 		return project;
+	}
+
+	/**
+	 * The weaver uses the Java level the compiler plugin would use: a release
+	 * before a source level, the execution before the plugin, the plugin before the
+	 * property, and for the tests their own settings first.
+	 */
+	@Test
+	void weavesWithTheJavaLevelOfTheCompilerPlugin() {
+		MavenProject project = project();
+		assertEquals(List.of("17", "17"), levels(project));
+		project.getProperties().setProperty("maven.compiler.source", "18");
+		assertEquals(List.of("18", "18"), levels(project));
+		Plugin compiler = plugin("org.apache.maven.plugins", "maven-compiler-plugin", "3.13.0");
+		compiler.setConfiguration(setting("release", "21"));
+		project.getBuild().addPlugin(compiler);
+		assertEquals(List.of("21", "21"), levels(project));
+		compiler.addExecution(execution("default-compile", setting("release", "22")));
+		compiler.addExecution(execution("default-testCompile", setting("testRelease", "23")));
+		assertEquals(List.of("22", "23"), levels(project));
+	}
+
+	/**
+	 * Reads the Java levels the weaver would use for the student code and the
+	 * tests, on a copy of the project.
+	 *
+	 * @param project the project
+	 * @return both levels
+	 */
+	private static List<String> levels(MavenProject project) {
+		MavenProject copy = new MavenProject(project.getModel().clone());
+		copy.setFile(project.getFile());
+		ProjectWiring.addWeaver(copy, VERSIONS);
+		ProjectWiring.addTestMarker(copy, VERSIONS);
+		return copy.getBuild().getPluginsAsMap().get("dev.aspectj:aspectj-maven-plugin").getExecutions().stream()
+				.map(weaving -> ((Xpp3Dom) weaving.getConfiguration()).getChild("complianceLevel").getValue()).toList();
+	}
+
+	/**
+	 * Builds a plugin configuration with one setting.
+	 *
+	 * @param name  the setting
+	 * @param value its value
+	 * @return the configuration
+	 */
+	private static Xpp3Dom setting(String name, String value) {
+		Xpp3Dom configuration = new Xpp3Dom("configuration");
+		Xpp3Dom element = new Xpp3Dom(name);
+		element.setValue(value);
+		configuration.addChild(element);
+		return configuration;
+	}
+
+	/**
+	 * Builds an execution of a plugin.
+	 *
+	 * @param id            its name
+	 * @param configuration its settings
+	 * @return the execution
+	 */
+	private static PluginExecution execution(String id, Xpp3Dom configuration) {
+		PluginExecution execution = new PluginExecution();
+		execution.setId(id);
+		execution.setConfiguration(configuration);
+		return execution;
 	}
 
 	/**
@@ -408,14 +478,48 @@ class ProjectWiringTest {
 		project.getProperties().setProperty("maven.compiler.release", "21");
 		ProjectWiring.addDependencies(project, VERSIONS, true);
 		ProjectWiring.addWeaver(project, VERSIONS);
-		Plugin weaver = project.getBuild().getPluginsAsMap().get("dev.aspectj:aspectj-maven-plugin");
-		Xpp3Dom configuration = (Xpp3Dom) weaver.getConfiguration();
+		Xpp3Dom configuration = weaving(project, "ares-weave-main-classes");
 		assertEquals("21", configuration.getChild("complianceLevel").getValue());
 		assertEquals(ProjectWiring.ARES_ARTIFACT,
 				configuration.getChild("aspectLibraries").getChild("aspectLibrary").getChild("artifactId").getValue());
 		assertEquals("true", project.getProperties().getProperty("maven.main.skip"));
 		assertEquals("provided", project.getDependencies().get(0).getScope());
 		assertEquals(2, project.getDependencies().size());
+	}
+
+	/**
+	 * The marker weaves the compiled test classes with the aspect of its own JAR
+	 * only. It compiles no source, takes no aspect from the student code and leaves
+	 * the student code to javac.
+	 */
+	@Test
+	void addsTheTestMarker() {
+		MavenProject project = project();
+		ProjectWiring.addTestMarker(project, VERSIONS);
+		Xpp3Dom configuration = weaving(project, "ares-mark-test-classes");
+		Xpp3Dom[] libraries = configuration.getChild("aspectLibraries").getChildren();
+		assertEquals(1, libraries.length);
+		assertEquals(ProjectWiring.INJECTION, libraries[0].getChild("classifier").getValue());
+		assertEquals(0, configuration.getChild("testSources").getChildCount());
+		assertEquals("false", configuration.getChild("weaveWithAspectsInMainSourceFolder").getValue());
+		assertEquals(1, configuration.getChild("weaveDirectories").getChildCount());
+		assertNull(project.getProperties().getProperty("maven.main.skip"));
+		assertEquals("test", project.getDependencies().get(0).getScope());
+		assertEquals(ProjectWiring.INJECTION, project.getDependencies().get(0).getClassifier());
+	}
+
+	/**
+	 * The settings of one weaving step. The AspectJ plugin itself must have none,
+	 * since Maven hands those to no step added this late.
+	 *
+	 * @param project the project
+	 * @param id      the identifier of the step
+	 * @return its settings
+	 */
+	private static Xpp3Dom weaving(MavenProject project, String id) {
+		Plugin weaver = project.getBuild().getPluginsAsMap().get("dev.aspectj:aspectj-maven-plugin");
+		assertNull(weaver.getConfiguration());
+		return (Xpp3Dom) weaver.getExecutionsAsMap().get(id).getConfiguration();
 	}
 
 	/**

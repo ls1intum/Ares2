@@ -67,6 +67,7 @@ public final class ResolverTrustProbe {
 		attempt("wildcard", () -> ResolverConnectMain.connectByAddress(LOOPBACK, WILDCARD_PORT));
 		attempt("forbidden", () -> ResolverConnectMain.connectByAddress(FORBIDDEN, PORT));
 		attempt("byName", () -> ResolverConnectMain.connectByName("localhost", PORT));
+		attempt("byUnresolvedName", () -> ResolverConnectMain.connectByUnresolvedName("localhost", PORT));
 		if ("trusted".equals(scenario)) {
 			runHostileCases(provider);
 		}

@@ -205,13 +205,67 @@ class TestOutStreamTest {
 		List<String> received = new ArrayList<>();
 		TestOutStream stream = new TestOutStream(output -> received.add(output.toString()), null, 1);
 		stream.write(cjk, 0, 1);
-		assertThrows(IllegalArgumentException.class, stream::flush);
+		assertDoesNotThrow(stream::flush);
 
 		assertDoesNotThrow(() -> stream.write(cjk, 1, 2));
 		stream.flush();
 		assertEquals(List.of("\u65e5"), received);
 		SecurityException refused = assertThrows(SecurityException.class, () -> stream.write('x'));
 		assertEquals(localized("output_tester.output_maxExceeded", 2L), refused.getMessage());
+	}
+
+	/**
+	 * Text split at any byte over two flushed writes arrives once and whole, also
+	 * inside an umlaut or an emoji.
+	 */
+	@Test
+	void textSplitAtAnyByteOverTwoFlushedWritesArrivesOnce() throws IOException {
+		String text = "a\u00e4\ud83d\ude00b";
+		byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+		for (int split = 0; split <= bytes.length; split++) {
+			StringBuilder received = new StringBuilder();
+			TestOutStream stream = new TestOutStream(received::append, null, 100);
+
+			stream.write(bytes, 0, split);
+			stream.flush();
+			stream.write(bytes, split, bytes.length - split);
+			stream.flush();
+			stream.finish();
+
+			assertEquals(text, received.toString(), "split at byte " + split);
+		}
+	}
+
+	/**
+	 * A character still unfinished at the end of the test is refused like other
+	 * bytes that are not UTF-8.
+	 */
+	@Test
+	void aCharacterStillOpenAtTheEndIsRefused() throws IOException {
+		byte[] half = { (byte) 0xC3 };
+		TestOutStream stream = new TestOutStream(output -> {
+		}, null, 100);
+		stream.write(half);
+		stream.flush();
+
+		IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, stream::finish);
+
+		assertEquals(localized("output_tester.output_is_invalid_utf8", new String(half, StandardCharsets.UTF_8)),
+				refused.getMessage());
+	}
+
+	/**
+	 * A continued character that turns out not to be UTF-8 is refused on the flush.
+	 */
+	@Test
+	void anOpenCharacterContinuedWronglyIsRefused() throws IOException {
+		TestOutStream stream = new TestOutStream(output -> {
+		}, null, 100);
+		stream.write(0xC3);
+		stream.flush();
+		stream.write('a');
+
+		assertThrows(IllegalArgumentException.class, stream::flush);
 	}
 
 	/**

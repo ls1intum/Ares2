@@ -53,9 +53,10 @@ The plugin's version is the Ares version it sets up. `<extensions>true</extensio
 The plugin changes the build in memory while Maven reads it, never the `pom.xml` on disk.
 
 - **Ares on the class path**, in `provided` scope. The build declares no Ares dependency of its own.
-- **Weaving**, while the weaver is on. The plugin adds the `aspectj-maven-plugin`, which compiles the main classes, the code students write, and weaves the Ares aspects into them.
+- **Weaving**, while the weaver is on. The plugin adds the `aspectj-maven-plugin`, which compiles the main classes, the code students write, and weaves the Ares aspects into them. `ajc` still needs at least one source file and otherwise fails with `no sources specified`. If your template starts without a class, keep a `package-info.java` in the supervised package.
+- **The mark on every test class**, even while the weaver is off. The `aspectj-maven-plugin` adds it to the compiled test classes before the tests run. It tells JUnit to start Ares, and it is not enforcement ([Auto-Injection](../auto-injection.md#how-ares-joins-a-test)). An aspect in the student's code never reaches your tests this way.
 - **The agent and the Java Virtual Machine (JVM) arguments** Ares needs, added to the `argLine` of `maven-surefire-plugin` after the arguments the build sets itself, so a JaCoCo agent keeps working. While the agent is off, the plugin leaves out `-javaagent`.
-- **Supervision of every test.** Surefire hands JUnit the settings, so every JUnit Jupiter test runs under Ares ([Auto-Injection](../auto-injection.md)).
+- **Supervision of every test.** Surefire hands JUnit the settings, and every marked JUnit Jupiter test runs under Ares ([Auto-Injection](../auto-injection.md)).
 - **The policy check**, as the goal `check-policy`, before Maven compiles anything. It fails the build when the policy names a Gradle configuration, or a backend that the settings switch off.
 - **The reserved-package boundary**, as the goal `verify-reserved-packages`, once Maven has copied the resources and again before the tests run. See [below](#reject-student-classes-in-reserved-packages).
 - **The readiness lines** in the build log, the first one from the goal `readiness` once both checks passed ([Auto-Injection](../auto-injection.md#the-readiness-line)), with `buildTool=MAVEN` and a `JAVA_USING_MAVEN_*` configuration.
@@ -71,7 +72,7 @@ Each goal runs on its own as well, for example `mvn ares:check-policy`.
 | `ares.is-enabled-for-this-exercise` | `true` | `false` switches every part of Ares off |
 | `ares.the-standard-policy-for-this-exercise-is` | not set | Path of the policy, relative to the project folder. Not set means Ares's built-in, most restrictive policy |
 | `ares.instrumentation.agent-is-enabled-in-this-exercise` | `true` | `false` attaches no instrumentation agent |
-| `ares.aspectj.weaver-is-enabled-in-this-exercise` | `true` | `false` weaves no AspectJ aspects |
+| `ares.aspectj.weaver-is-enabled-in-this-exercise` | `true` | `false` weaves no AspectJ aspects into the student's code. The plugin still marks the test classes |
 
 Write the settings as properties in `pom.xml`. The plugin reads them only there: `-D` on the command line does not change them.
 
@@ -99,10 +100,12 @@ The plugin fails the build, with a message saying what to change, when:
 - the build declares `maven-failsafe-plugin`, whose tests the plugin does not supervise;
 - Surefire runs the tests in its own JVM, with `forkCount` set to `0`, where the Ares arguments never reach them;
 - Surefire's `classpathDependencyScopeExclude` is set, or its `classpathDependencyExcludes` (or `maven.test.dependency.excludes`) holds an entry that could match Ares, so the tests could run without Ares;
-- the build uses `maven-surefire-plugin` older than 3, or already hands JUnit one of the settings the plugin sets;
+- the build uses `maven-surefire-plugin` older than 3, or already hands JUnit a setting whose name starts with `ares.`;
 - Maven is not a 3.9 release.
 
 Ares reads the class folders from `pom.xml`. If the POM moves them with `<directory>`, `<outputDirectory>` or `<testOutputDirectory>`, write each as a path, using no Maven property except `${project.basedir}` and `${project.build.directory}`. Ares refuses any other property, because it cannot tell which folder that property names.
+
+Ares weaves with the Java version your build sets, either in the `maven.compiler.*` properties or directly on the `maven-compiler-plugin`. Without either, it uses Java 17.
 
 ### Switching Ares off
 
@@ -146,7 +149,7 @@ regardingTheSupervisedCode:
         readAllFiles: true
         overwriteAllFiles: true
         createAllFiles: true
-        executeAllFiles: true
+        executeAllFiles: false
         deleteAllFiles: true
     regardingNetworkConnections: [ ]
     regardingCommandExecutions: [ ]
@@ -183,11 +186,11 @@ With Ares 2 active, a submission whose `getName()` opens `new FileOutputStream("
 now produces:
 
 ```text
-Ares Security Error (Reason: Student-Code; Stage: Execution): org.example.Penguin.getName tried to illegally overwrite the file /path/to/project/secret.txt via java.io.FileOutputStream.<init> (called by org.example.PenguinTest.testPenguinPublic), but was blocked by Ares, because no rule in the policy allows this file.
+Ares Security Error (Reason: Student-Code; Stage: Execution): org.example.Penguin.getName tried to illegally overwrite the file secret.txt via java.io.FileOutputStream.<init> (called by org.example.PenguinTest.testPenguinPublic), but was blocked by Ares, because no rule in the policy allows this file.
 ```
 
-This is what the default feedback level `HIGH` shows. It names the full path of the file, so students
-see where the project lies on the build machine. If you do not want them to see such paths, set
+This is what the default feedback level `HIGH` shows. It names a file inside the project relative to
+the project folder, and any other file by its full path. If you do not want students to see which file it was, set
 `theSecurityViolationFeedbackLevelIs` to `MEDIUM`, as
 [Failure feedback](/contributor/subsystems/policy/security-policy-manual#773-failure-feedback)
 describes. This setting needs policy version 2.
@@ -514,7 +517,7 @@ Your build must run the AspectJ compiler to weave the Ares security aspects into
 **Explanation:**
 
 - `aspectjtools` is the AspectJ compiler itself, declared as a plugin dependency so the plugin uses the version from `${aspectj.version}`.
-- `forceAjcCompile` forces `ajc` to run even though the student project contains no `.aj` source files. This is essential, because the aspects come from the Ares library rather than from the project.
+- `forceAjcCompile` forces `ajc` to run even though the student project contains no `.aj` source files. This is essential, because the aspects come from the Ares library rather than from the project. `ajc` still needs at least one source file and otherwise fails with `no sources specified`. If your template starts without a class, keep a `package-info.java` in the supervised package.
 - `<aspectLibraries>` puts the Ares JAR on the **aspect path**. Without it the plugin runs but weaves nothing, since `ajc` does not pick up binary aspects from the ordinary compile classpath. The entry references the dependency from the dependency step above, so no version is repeated.
 - The execution binds `ajc` to `compile`, so `mvn compile` already builds and weaves the main classes. `ajc` compiles the main sources itself, so `maven.main.skip` in the properties stops `javac` from compiling them first. Otherwise a class only `javac` writes, such as the table behind a `switch` over an enum, stays in `target/classes` without the aspects. Only main classes are woven; test classes are left untouched.
 
@@ -543,7 +546,7 @@ With Ares 2 active, a submission whose `getName()` opens `new FileOutputStream("
 now produces:
 
 ```text
-Ares Security Error (Reason: Student-Code; Stage: Execution): org.example.Penguin.getName tried to illegally overwrite the file /path/to/project/secret.txt via java.io.FileOutputStream.<init> (called by org.example.PenguinTest.testPenguinPublic), but was blocked by Ares, because no rule in the policy allows this file.
+Ares Security Error (Reason: Student-Code; Stage: Execution): org.example.Penguin.getName tried to illegally overwrite the file secret.txt via java.io.FileOutputStream.<init> (called by org.example.PenguinTest.testPenguinPublic), but was blocked by Ares, because no rule in the policy allows this file.
 ```
 
 ### Apply the reserved-package boundary

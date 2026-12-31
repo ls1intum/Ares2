@@ -16,7 +16,8 @@ import de.tum.cit.ase.ares.api.localization.Messages;
  * absolute, normalised and confined to the canonical project root.
  */
 public record BuildToolConfiguration(BuildMode buildMode, Path projectRoot, List<Path> productionSourceRoots,
-		List<Path> testSourceRoots, Path productionOutputRoot, Path testOutputRoot, boolean productionRootsComplete) {
+		List<Path> testSourceRoots, Path productionOutputRoot, Path testOutputRoot, boolean productionRootsComplete,
+		boolean reportedByGradle) {
 
 	private static final Logger LOG = LoggerFactory.getLogger(BuildToolConfiguration.class);
 
@@ -31,6 +32,8 @@ public record BuildToolConfiguration(BuildMode buildMode, Path projectRoot, List
 	 * @param testOutputRoot          the test bytecode root
 	 * @param productionRootsComplete whether the production source roots are known
 	 *                                to be the whole of the main source set
+	 * @param reportedByGradle        whether Gradle itself named the folders, so
+	 *                                the tests run no class from another folder
 	 */
 	public BuildToolConfiguration {
 		buildMode = Objects.requireNonNull(buildMode, "buildMode must not be null");
@@ -39,6 +42,25 @@ public record BuildToolConfiguration(BuildMode buildMode, Path projectRoot, List
 		testSourceRoots = validateRoots(projectRoot, testSourceRoots, "testSourceRoots");
 		productionOutputRoot = validateContained(projectRoot, productionOutputRoot, "productionOutputRoot");
 		testOutputRoot = validateContained(projectRoot, testOutputRoot, "testOutputRoot");
+	}
+
+	/**
+	 * A configuration whose folders Gradle did not report itself.
+	 *
+	 * @param buildMode               the selected build tool
+	 * @param projectRoot             the project root
+	 * @param productionSourceRoots   the production source roots
+	 * @param testSourceRoots         the test source roots
+	 * @param productionOutputRoot    the production bytecode root
+	 * @param testOutputRoot          the test bytecode root
+	 * @param productionRootsComplete whether the production source roots are known
+	 *                                to be the whole of the main source set
+	 */
+	public BuildToolConfiguration(BuildMode buildMode, Path projectRoot, List<Path> productionSourceRoots,
+			List<Path> testSourceRoots, Path productionOutputRoot, Path testOutputRoot,
+			boolean productionRootsComplete) {
+		this(buildMode, projectRoot, productionSourceRoots, testSourceRoots, productionOutputRoot, testOutputRoot,
+				productionRootsComplete, false);
 	}
 
 	/**

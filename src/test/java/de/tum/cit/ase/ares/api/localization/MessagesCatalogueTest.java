@@ -98,7 +98,8 @@ class MessagesCatalogueTest {
 			"security.advice.resolved.runtime.declaration", "security.advice.thread.lambda",
 			"security.advice.denial.reason.attribute.view",
 			"security.advice.denial.reason.command.executable.path.not.allowed",
-			"security.advice.denial.reason.host.name.not.allowed",
+			"security.advice.denial.reason.command.other.folder", "security.advice.denial.reason.host.name.not.allowed",
+			"security.advice.denial.reason.listener.not.allowed", "security.advice.denial.reason.client.not.allowed",
 			"security.advice.denial.reason.other.code.before.writing.file", "security.advice.denial.reason.target.held",
 			"security.advice.denial.reason.policy.file.protected", "security.advice.denial.reason.test.ended",
 			"security.advice.denial.reason.limit.used.up.thread",
@@ -110,7 +111,8 @@ class MessagesCatalogueTest {
 
 	/**
 	 * Pieces of the security-violation feedback, which the reporting joins into a
-	 * message that already carries the prefix.
+	 * message that already carries the prefix, or, for a caught refusal, puts
+	 * before one.
 	 */
 	private static final List<String> FEEDBACK_FRAGMENT_KEYS = List.of("reporting.failure.uninspectable",
 			"reporting.security.violation.hint", "reporting.security.violation.hint.category",
@@ -119,6 +121,7 @@ class MessagesCatalogueTest {
 			"reporting.security.violation.permission.read", "reporting.security.violation.permission.overwrite",
 			"reporting.security.violation.permission.create", "reporting.security.violation.permission.execute",
 			"reporting.security.violation.permission.delete", "reporting.security.violation.permission.open",
+			"reporting.security.violation.permission.connect", "reporting.security.violation.permission.listen",
 			"reporting.security.violation.permission.send", "reporting.security.violation.permission.receive",
 			"reporting.security.violation.permission.import", "reporting.security.violation.phrase.file.read",
 			"reporting.security.violation.phrase.file.overwrite", "reporting.security.violation.phrase.file.create",
@@ -127,7 +130,8 @@ class MessagesCatalogueTest {
 			"reporting.security.violation.phrase.network.receive",
 			"reporting.security.violation.phrase.command.execute", "reporting.security.violation.phrase.thread.create",
 			"reporting.security.violation.phrase.thread.manipulate",
-			"reporting.security.violation.phrase.import.import", "security.archunit.package.import.test.code");
+			"reporting.security.violation.phrase.import.import", "security.archunit.package.import.test.code",
+			"reporting.caught.refusal");
 
 	/**
 	 * Validator messages, which the policy reader's first line prefixes once for
@@ -138,7 +142,8 @@ class MessagesCatalogueTest {
 			"text.optional", "text.any", "text.list", "list", "integer", "boolean", "version.single", "version.range",
 			"configuration", "package", "main.class", "test.class", "file.path", "host", "command", "command.argument",
 			"thread.class", "package.import", "port", "thread.count", "timeout", "null.list", "duration", "choice",
-			"boolean.optional", "long", "text.message", "choice.list", "choice.entry", "parent.absolute");
+			"boolean.optional", "long", "text.message", "choice.list", "choice.entry", "parent.absolute",
+			"port.listened", "port.exposed", "address.range", "network.flag", "listeners.version");
 
 	/**
 	 * Ares 1 texts that no source references any more; kept until a later pull

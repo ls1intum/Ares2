@@ -89,6 +89,7 @@ public class AresLifecycleParticipant extends AbstractMavenLifecycleParticipant 
 		if (settings.weaverEnabled()) {
 			ProjectWiring.addWeaver(project, versions);
 		}
+		ProjectWiring.addTestMarker(project, versions);
 		Path agent = resolve(session, project, ProjectWiring.ARES_GROUP, ProjectWiring.ARES_ARTIFACT, "agent",
 				versions.ares());
 		Path runtime = resolve(session, project, ProjectWiring.ASPECTJ_GROUP, "aspectjrt", "", versions.aspectj());

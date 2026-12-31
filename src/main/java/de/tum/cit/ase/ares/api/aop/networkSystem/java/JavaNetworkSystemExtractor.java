@@ -1,6 +1,8 @@
 package de.tum.cit.ase.ares.api.aop.networkSystem.java;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 
@@ -8,6 +10,8 @@ import javax.annotation.Nonnull;
 
 import de.tum.cit.ase.ares.api.aop.networkSystem.NetworkSystemExtractor;
 import de.tum.cit.ase.ares.api.localization.Messages;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.NetworkConnectionPermission;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.NetworkListenerPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.NetworkPermission;
 
 public class JavaNetworkSystemExtractor implements NetworkSystemExtractor {
@@ -82,8 +86,8 @@ public class JavaNetworkSystemExtractor implements NetworkSystemExtractor {
 		default -> throw new SecurityException(
 				Messages.localized("security.advice.settings.invalid.network.permission", networkPermission));
 		};
-		return ((List<NetworkPermission>) resourceAccessSupplier.get()).stream().filter(filter)
-				.map(NetworkPermission::onTheHost).toList();
+		return permissionsOf(NetworkPermission.class).stream().filter(filter).map(NetworkPermission::onTheHost)
+				.toList();
 	}
 
 	/**
@@ -105,8 +109,73 @@ public class JavaNetworkSystemExtractor implements NetworkSystemExtractor {
 		default -> throw new SecurityException(
 				Messages.localized("security.advice.settings.invalid.network.permission", networkPermission));
 		};
-		return ((List<NetworkPermission>) resourceAccessSupplier.get()).stream().filter(filter)
-				.map(NetworkPermission::onThePort).toList();
+		return permissionsOf(NetworkPermission.class).stream().filter(filter).map(NetworkPermission::onThePort)
+				.toList();
+	}
+
+	/**
+	 * Returns the entries of one kind. The supplier gives the entries of both
+	 * policy versions, so each reader takes only those it knows.
+	 *
+	 * @param <T>  the kind.
+	 * @param kind the record of that kind.
+	 * @return the entries, in policy order.
+	 */
+	@Nonnull
+	private <T> List<T> permissionsOf(@Nonnull Class<T> kind) {
+		return entriesOf(resourceAccessSupplier.get(), kind);
+	}
+
+	/**
+	 * Picks the entries of one kind out of a mixed list.
+	 *
+	 * @param <T>     the kind.
+	 * @param entries the mixed list.
+	 * @param kind    the record of that kind.
+	 * @return the entries, in the given order.
+	 */
+	@Nonnull
+	public static <T> List<T> entriesOf(@Nonnull List<?> entries, @Nonnull Class<T> kind) {
+		return entries.stream().filter(kind::isInstance).map(kind::cast).toList();
+	}
+
+	/**
+	 * Lists the checks' settings that hold the version 2 rules, by name. The hosts
+	 * stand beside their ports, and each address that may be served from outside
+	 * stands beside the port it may reach.
+	 *
+	 * @param targets   the computers to connect to.
+	 * @param listeners the ports to wait on.
+	 * @return each setting's {@code String[]} or {@code int[]}, in a fixed order.
+	 */
+	@Nonnull
+	public static Map<String, Object> settingsOf(@Nonnull List<NetworkConnectionPermission> targets,
+			@Nonnull List<NetworkListenerPermission> listeners) {
+		Map<String, Object> settings = new LinkedHashMap<>();
+		settings.put("hostsAllowedToBeReached",
+				targets.stream().map(NetworkConnectionPermission::onTheHost).toArray(String[]::new));
+		settings.put("portsAllowedToBeReached",
+				targets.stream().mapToInt(NetworkConnectionPermission::onThePort).toArray());
+		settings.put("portsAllowedToBeListenedOn",
+				listeners.stream().mapToInt(NetworkListenerPermission::listenOnThePort).toArray());
+		settings.put("sourcesAllowedToBeServed", listeners.stream()
+				.flatMap(listener -> listener.acceptConnectionsFrom().stream()).toArray(String[]::new));
+		settings.put("portsAllowedToBeServedOn", listeners.stream().flatMapToInt(
+				listener -> listener.acceptConnectionsFrom().stream().mapToInt(source -> listener.listenOnThePort()))
+				.toArray());
+		return settings;
+	}
+
+	/**
+	 * Lists the settings of this extractor's own version 2 rules, see
+	 * {@link #settingsOf}.
+	 *
+	 * @return the settings.
+	 */
+	@Nonnull
+	public Map<String, Object> getVersionTwoSettings() {
+		return settingsOf(permissionsOf(NetworkConnectionPermission.class),
+				permissionsOf(NetworkListenerPermission.class));
 	}
 	// </editor-fold>
 }

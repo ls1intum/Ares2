@@ -30,6 +30,7 @@ import com.ibm.wala.classLoader.CallSiteReference;
 import com.ibm.wala.classLoader.IClass;
 import com.ibm.wala.classLoader.IMethod;
 import com.ibm.wala.classLoader.Language;
+import com.ibm.wala.classLoader.NewSiteReference;
 import com.ibm.wala.core.java11.Java9AnalysisScopeReader;
 import com.ibm.wala.ipa.callgraph.AnalysisCacheImpl;
 import com.ibm.wala.ipa.callgraph.AnalysisOptions;
@@ -37,6 +38,7 @@ import com.ibm.wala.ipa.callgraph.AnalysisScope;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.ibm.wala.ipa.callgraph.CallGraphBuilder;
+import com.ibm.wala.ipa.callgraph.ClassTargetSelector;
 import com.ibm.wala.ipa.callgraph.MethodTargetSelector;
 import com.ibm.wala.ipa.callgraph.impl.DefaultEntrypoint;
 import com.ibm.wala.ipa.callgraph.impl.Util;
@@ -52,6 +54,7 @@ import com.tngtech.archunit.ArchConfiguration;
 import com.tngtech.archunit.core.domain.Dependency;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.Source;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 
 import de.tum.cit.ase.ares.api.architecture.java.ForbiddenMethodMatcher;
@@ -157,7 +160,10 @@ public class CustomCallgraphBuilder {
 	private String callGraphEntryPrefix;
 
 	/**
-	 * Creates a call-graph builder for an application classpath.
+	 * Creates a call-graph builder for an application classpath. A class whose
+	 * superclass the analysis leaves out, such as {@code java.util.ArrayList}, is
+	 * kept and placed directly below {@code Object}. Dropping it would hide what
+	 * its methods call.
 	 *
 	 * @param classPath the classpath to analyse
 	 */
@@ -172,7 +178,7 @@ public class CustomCallgraphBuilder {
 			this.scope = Java9AnalysisScopeReader.instance.makeJavaBinaryAnalysisScope(expandedClassPath,
 					FileTools.readFile(FileTools.resolveFileOnSourceDirectory("templates", "architecture", "java",
 							"exclusions.txt")));
-			this.classHierarchy = ClassHierarchyFactory.make(scope);
+			this.classHierarchy = ClassHierarchyFactory.makeWithRoot(scope);
 		} catch (ClassHierarchyException | IOException e) {
 			throw new SecurityException(Messages.localized("security.architecture.class.hierarchy.error"), e);
 		}
@@ -216,35 +222,54 @@ public class CustomCallgraphBuilder {
 	 * the WALA scope and therefore invalidates cached verdicts when a reachable JAR
 	 * or class directory is replaced at the same path.
 	 * <p>
-	 * Only required framework origins are excluded here. This method has no
-	 * analysis classpath and therefore no supervised-project boundary to validate
-	 * optional origins against, so applying optional trust could drop
-	 * student-controlled bytecode from the fingerprint and leave a stale verdict
-	 * cached. Excluding less is always safe for a cache key; excluding too much is
-	 * not.
+	 * The project class roots are rediscovered from the analysed classes' own
+	 * source locations, the same roots the call graph uses, so a sibling-module
+	 * class that the graph reaches is located and hashed here too. Only required
+	 * framework origins are excluded. Excluding less is always safe for a cache
+	 * key; excluding too much is not.
 	 */
 	static String dependencyFingerprint(JavaClasses applicationClasses) {
 		LinkedHashSet<String> entries = new LinkedHashSet<>();
 		Deque<JavaClass> pending = new ArrayDeque<>(applicationClasses);
-		addReachableDependencies(entries, pending, new ClassFileImporter(), Set.of(),
-				REQUIRED_TRUSTED_FRAMEWORK_CODE_SOURCES);
+		addReachableDependencies(entries, pending, new ClassFileImporter(),
+				projectClassRootsOfClasses(applicationClasses), REQUIRED_TRUSTED_FRAMEWORK_CODE_SOURCES);
 		return fingerprintAnalysisEntries(entries);
 	}
 
 	/**
+	 * The project class output roots rediscovered from the analysed classes' own
+	 * file locations. Each class file path maps to the same roots the call graph
+	 * derives from the classpath, so the fingerprint locates and hashes the
+	 * sibling-module classes the graph reaches. A class without a readable file
+	 * origin adds no root.
+	 *
+	 * @param applicationClasses the analysed classes
+	 * @return the discovered project class roots, empty if none can be derived
+	 */
+	private static Set<Path> projectClassRootsOfClasses(JavaClasses applicationClasses) {
+		LinkedHashSet<String> classFiles = applicationClasses.stream().map(JavaClass::getSource)
+				.flatMap(Optional::stream).map(Source::getUri).filter(uri -> "file".equals(uri.getScheme()))
+				.map(uri -> Path.of(uri).toString()).collect(Collectors.toCollection(LinkedHashSet::new));
+		return classFiles.isEmpty() ? Set.of() : discoverProjectClassRoots(classFiles);
+	}
+
+	/**
 	 * Adds the class path entry of every dependency the project's classes reach,
-	 * skipping JDK classes and trusted framework code.
+	 * skipping JDK classes, trusted framework code, and dependencies that cannot be
+	 * located, since a class on no class path can be neither loaded nor run.
 	 *
 	 * @param entries            the entries found so far, extended in place
 	 * @param pending            the classes still to follow
 	 * @param importer           the class importer
 	 * @param projectClassRoots  the project's class output folders
 	 * @param trustedCodeSources framework locations left out
-	 * @throws SecurityException if a dependency cannot be located or read
+	 * @throws SecurityException if a dependency cannot be read or sits at an
+	 *                           unsupported location
 	 */
 	private static void addReachableDependencies(LinkedHashSet<String> entries, Deque<JavaClass> pending,
 			ClassFileImporter importer, Set<Path> projectClassRoots, Set<Path> trustedCodeSources) {
 		Set<String> visitedClasses = new HashSet<>();
+		Set<String> failedLookups = new HashSet<>();
 		Map<String, JavaClasses> importedJars = new HashMap<>();
 		while (!pending.isEmpty()) {
 			JavaClass source = pending.removeFirst();
@@ -259,10 +284,13 @@ public class CustomCallgraphBuilder {
 				if (visitedClasses.contains(targetName)) {
 					continue;
 				}
+				if (failedLookups.contains(targetName)) {
+					continue;
+				}
 				URL location = locateClass(targetName, projectClassRoots);
 				if (location == null) {
-					throw new SecurityException(
-							Messages.localized("security.architecture.wala.dependency.not.found", targetName));
+					failedLookups.add(targetName);
+					continue;
 				}
 				if ("jrt".equals(location.getProtocol())) { //$NON-NLS-1$
 					// Platform ownership is established by the module-image origin, not by a
@@ -470,14 +498,32 @@ public class CustomCallgraphBuilder {
 
 	private static Path outputRootOf(Path path) {
 		String normalized = path.toString().replace(File.separatorChar, '/');
+		int bestIndex = Integer.MAX_VALUE;
+		String bestMarker = null;
 		for (String marker : List.of("/target/test-classes", "/target/classes", "/build/classes/java/main",
 				"/build/classes/java/test")) {
-			int index = normalized.indexOf(marker);
-			if (index >= 0) {
-				return Path.of(normalized.substring(0, index + marker.length()));
+			int index = firstBoundedIndex(normalized, marker);
+			if (index >= 0 && (index < bestIndex || (index == bestIndex && marker.length() > bestMarker.length()))) {
+				bestIndex = index;
+				bestMarker = marker;
 			}
 		}
-		return null;
+		return bestMarker == null ? null : Path.of(normalized.substring(0, bestIndex + bestMarker.length()));
+	}
+
+	private static int firstBoundedIndex(String text, String marker) {
+		for (int from = 0; from <= text.length() - marker.length();) {
+			int index = text.indexOf(marker, from);
+			if (index < 0) {
+				return -1;
+			}
+			int after = index + marker.length();
+			if (after == text.length() || text.charAt(after) == '/') {
+				return index;
+			}
+			from = index + 1;
+		}
+		return -1;
 	}
 
 	private static boolean isConventionalClassRoot(Path path) {
@@ -916,6 +962,7 @@ public class CustomCallgraphBuilder {
 			CallGraphBuilder<?> builder = Util.makeZeroOneCFABuilder(Language.JAVA, options, new AnalysisCacheImpl(),
 					classHierarchy);
 			options.setSelector(new JdkOpaqueMethodTargetSelector(options.getMethodTargetSelector(), classHierarchy));
+			options.setSelector(new AbstractReceiverSelector(options.getClassTargetSelector(), classHierarchy));
 			callGraph = builder.makeCallGraph(options, null);
 			callGraphEntryPrefix = narrowPackagePrefix;
 			return callGraph;
@@ -962,6 +1009,49 @@ public class CustomCallgraphBuilder {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Lets an abstract class of the application stand for its own instances. WALA
+	 * makes up an object for each entry point and each parameter, but makes none of
+	 * an abstract class, so the methods written in one would never be analysed.
+	 * Interfaces stay without an object, since WALA refuses one.
+	 */
+	private static final class AbstractReceiverSelector implements ClassTargetSelector {
+
+		/** The selector asked for every other class. */
+		private final ClassTargetSelector delegate;
+
+		/** The classes known to the analysis. */
+		private final ClassHierarchy classHierarchy;
+
+		/**
+		 * Creates the selector.
+		 *
+		 * @param delegate       the selector asked for every other class
+		 * @param classHierarchy the classes known to the analysis
+		 */
+		AbstractReceiverSelector(ClassTargetSelector delegate, ClassHierarchy classHierarchy) {
+			this.delegate = delegate;
+			this.classHierarchy = classHierarchy;
+		}
+
+		/**
+		 * Names the class of a made-up or created object.
+		 *
+		 * @param caller the method that creates it
+		 * @param site   the place it is created at
+		 * @return the class, or {@code null} if there is none
+		 */
+		@Override
+		public IClass getAllocatedTarget(CGNode caller, NewSiteReference site) {
+			IClass declared = classHierarchy.lookupClass(site.getDeclaredType());
+			if (declared != null && !declared.isArrayClass() && declared.isAbstract() && !declared.isInterface()
+					&& declared.getClassLoader().getReference().equals(ClassLoaderReference.Application)) {
+				return declared;
+			}
+			return delegate.getAllocatedTarget(caller, site);
+		}
 	}
 
 	/**

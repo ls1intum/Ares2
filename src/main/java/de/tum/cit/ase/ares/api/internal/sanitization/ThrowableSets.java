@@ -24,6 +24,12 @@ final class ThrowableSets {
 	 */
 	static final Set<Class<? extends Throwable>> SAFE_TYPES;
 
+	/**
+	 * JUnit 4's failed assumptions, which AssertJ throws too; empty without JUnit
+	 * 4. They are no safe types, since they hold a value of any class.
+	 */
+	static final Set<Class<? extends Throwable>> JUNIT4_ASSUMPTIONS;
+
 	private static final Logger LOG = LoggerFactory.getLogger(ThrowableSets.class);
 
 	private static final String JUNIT4_CHECK_CLASS = "junit.framework.AssertionFailedError"; //$NON-NLS-1$
@@ -47,6 +53,7 @@ final class ThrowableSets {
 			join.addAll(OpenTest4J.SAFE_TYPES);
 		}
 		SAFE_TYPES = Collections.unmodifiableSet(join);
+		JUNIT4_ASSUMPTIONS = classCanBeFound(JUNIT4_CHECK_CLASS) ? JUnit4.ASSUMPTIONS : Set.of();
 	}
 
 	private ThrowableSets() {
@@ -224,6 +231,10 @@ final class ThrowableSets {
 				org.junit.runner.manipulation.NoTestsRemainException.class,
 				org.junit.runner.notification.StoppedByUserException.class,
 				org.junit.runners.model.TestTimedOutException.class);
+
+		/** The two classes of a failed assumption. */
+		static final Set<Class<? extends Throwable>> ASSUMPTIONS = Set.of(org.junit.AssumptionViolatedException.class,
+				org.junit.internal.AssumptionViolatedException.class);
 	}
 
 	static final class JUnit5 {

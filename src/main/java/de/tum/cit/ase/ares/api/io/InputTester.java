@@ -47,6 +47,12 @@ public final class InputTester implements LineProvider {
 		return position < expectedInput.size();
 	}
 
+	/** {@inheritDoc} */
+	@Override
+	public Line peekNextLine() {
+		return expectedInput.get(position);
+	}
+
 	public void addLinesToInput(String... lines) {
 		Arrays.stream(lines).map(Line::of).forEach(this::addExpectedLine);
 	}

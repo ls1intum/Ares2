@@ -240,7 +240,8 @@ final class MavenFixture {
 	}
 
 	/**
-	 * Writes pom.xml and runs Maven on the exercise, in English.
+	 * Writes pom.xml and runs Maven on the exercise, in English, also in the JVM
+	 * Surefire starts, which takes its language from the environment.
 	 *
 	 * @param arguments Maven's arguments, such as the phase
 	 * @return the run
@@ -255,6 +256,7 @@ final class MavenFixture {
 		command.addAll(List.of(arguments));
 		ProcessBuilder builder = new ProcessBuilder(command).directory(folder.toFile()).redirectErrorStream(true);
 		builder.environment().put("MAVEN_OPTS", "-Duser.language=en -Duser.country=US");
+		builder.environment().put("LC_ALL", "C.UTF-8");
 		try {
 			Process process = builder.start();
 			String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);

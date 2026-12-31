@@ -22,6 +22,18 @@ Jupiter test in the exercise runs under Ares, whether or not it carries `@Public
 and what Ares does with it, whatever build tool it plugs into. The page of your build tool under
 [Postcompile](precompile-or-postcompile.md) shows how to apply the plugin and where its settings go.
 
+## How Ares joins a test
+
+The plugin marks every test class while the build compiles it. AspectJ adds a small interface,
+`AresInjectedTest`, to the compiled class, and that interface tells JUnit to start Ares for its
+tests. Your source files stay as they are. The mark only starts Ares. What Ares then blocks, and
+whether AspectJ or the instrumentation agent does the blocking, is still the policy's choice.
+
+The mark stays in a compiled class until the build compiles that class again. When your
+integrated development environment (IDE) runs a marked test without the plugin's settings, Ares
+supervises it like a test with `@PublicTest`.
+After you remove the plugin from the build file, run a clean build once.
+
 ## What Ares supervises
 
 Ares supervises every kind of Jupiter test: `@Test`, `@ParameterizedTest`, `@RepeatedTest`,
@@ -46,6 +58,24 @@ that found no test is harmless. A vintage engine that the build tool adds by its
 the run, and neither does the ArchUnit engine Ares brings along. Write architecture checks as Jupiter tests that
 call ArchUnit instead of as `@ArchTest` fields.
 
+Two more things stop the run before any test, each with a message that names the class:
+
+- **A test class without the mark.** The build marks only what it compiles, so a ready-made test
+  class from a JAR has no mark. Put its source into the tests of the exercise.
+- **A part of Ares that runs twice.** This happens when a test registers an Ares extension in
+  a `@RegisterExtension` field, or registers a subclass of one. Remove that registration, since the
+  plugin already provides it. Naming an Ares extension itself in `@ExtendWith` is fine, because
+  JUnit runs it once. Where a field's declared type hides the Ares extension, Ares refuses only the
+  tests of that class, when they start.
+
+The tests fail when the student's code holds a class named like one of your test classes, or
+like a class declared inside one. Ares exempts a test class from the checks by its name, so the
+student's copy shares that exemption. The message names the class and where the copy lies.
+
+Ares starts before the extensions a test class registers itself. There is one exception: an
+extension that the class inherits from a base class or interface in a JAR starts before Ares.
+Ares does not watch what such an extension does before Ares has started.
+
 ## Settings
 
 The plugin reads four settings from the build file. The page of your build tool shows where they
@@ -56,7 +86,7 @@ go.
 | `ares.is-enabled-for-this-exercise` | `true` | `false` switches every part of Ares off, annotated tests included |
 | `ares.the-standard-policy-for-this-exercise-is` | not set | Path of the exercise's policy, relative to the project folder. Not set means Ares's built-in, most restrictive policy |
 | `ares.instrumentation.agent-is-enabled-in-this-exercise` | `true` | `false` attaches no instrumentation agent |
-| `ares.aspectj.weaver-is-enabled-in-this-exercise` | `true` | `false` weaves no AspectJ aspects |
+| `ares.aspectj.weaver-is-enabled-in-this-exercise` | `true` | `false` weaves no AspectJ aspects into the student's code. The plugin still marks the test classes |
 
 A value Ares cannot read, such as `flase`, stops the tests with a message naming the setting. A
 policy that needs a backend you switched off fails each of its tests and names the setting to
@@ -142,9 +172,3 @@ started, not that it checked the tested code, and a `FAILED` line is a sign that
 failed. Treat a `FAILED` line as real all the same, since a false one can only make a run look
 worse. The line holds nothing that
 helps an attack, and students can see it wherever they can see the build log.
-
-## A side effect to know about
-
-The plugin turns on JUnit's automatic extension registration, which is how Ares joins every test.
-JUnit then loads any other library on the test class path that registers a JUnit extension the same
-way as well.

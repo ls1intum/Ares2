@@ -9,6 +9,7 @@ name: Examples
 on:
   pull_request:
     branches: [ "main" ]
+    types: [ opened, synchronize, reopened, ready_for_review ] # the last one for Windows, which drafts skip
     paths:
       - 'examples/**'
       - 'plugins/ares-maven-plugin/**'
@@ -43,7 +44,7 @@ jobs:
     name: Run the ${{ matrix.tool }} exercise on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     concurrency:
-      group: ares-${{ matrix.os == 'windows-2025' && 'windows-3' || 'linux-4' }}
+      group: ares-${{ matrix.os == 'windows-2025' && 'windows-2' || 'linux-4' }}
       queue: max
     timeout-minutes: 30
     permissions:
@@ -56,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-26.04, windows-2025 ]
+        os: ${{ fromJSON(github.event.pull_request.draft && '["ubuntu-26.04"]' || '["ubuntu-26.04", "windows-2025"]') }}
         tool: [ maven, gradle ]
     steps:
       - name: Checkout Repository
@@ -130,7 +131,7 @@ jobs:
       - name: Confirm the local repository holds the JARs this build produced
         run: |
           repository="${HOME}/.m2/repository/de/tum/cit/ase/ares/${ARES_VERSION}"
-          for classifier in "" "-agent"; do
+          for classifier in "" "-agent" "-injection"; do
             built="target/ares-${ARES_VERSION}${classifier}.jar"
             installed="${repository}/ares-${ARES_VERSION}${classifier}.jar"
             if ! cmp -s "${built}" "${installed}"; then
@@ -154,7 +155,7 @@ jobs:
       - name: Confirm the JARs are still the ones this build produced on JDK 17
         run: |
           repository="${HOME}/.m2/repository/de/tum/cit/ase/ares/${ARES_VERSION}"
-          for classifier in "" "-agent"; do
+          for classifier in "" "-agent" "-injection"; do
             built="target/ares-${ARES_VERSION}${classifier}.jar"
             installed="${repository}/ares-${ARES_VERSION}${classifier}.jar"
             if ! cmp -s "${built}" "${installed}"; then

@@ -154,6 +154,34 @@ class FeedbackLevelLifecycleTest {
 	}
 
 	/**
+	 * A failed AssertJ or JUnit 4 assumption skips the test instead of failing it,
+	 * and keeps its reason where the policy hides nothing.
+	 */
+	@TestTest
+	void test_aFailedAssertJOrJUnit4AssumptionSkipsTheTest() {
+		Events low = testEventsOf(FeedbackLevelLifecycleUsers.AssumptionsFail.class);
+		assertThat(low.failed().count()).isZero();
+		assertThat(low.aborted().count()).isEqualTo(2);
+		Events full = testEventsOf(FeedbackLevelLifecycleUsers.AssumptionFailsWithoutAPolicy.class);
+		assertThat(full.failed().count()).isZero();
+		assertThat(full.aborted().stream()
+				.map(event -> event.getRequiredPayload(TestExecutionResult.class).getThrowable().orElseThrow()))
+						.singleElement().satisfies(abort -> assertThat(abort)
+								.isExactlyInstanceOf(TestAbortedException.class).hasMessageContaining("own reason"));
+	}
+
+	/**
+	 * Runs one fixture class and returns its test events.
+	 *
+	 * @param fixture the fixture class.
+	 * @return its test events.
+	 */
+	private static Events testEventsOf(Class<?> fixture) {
+		return EngineTestKit.engine(JupiterEngineDescriptor.ENGINE_ID)
+				.selectors(DiscoverySelectors.selectClass(fixture)).execute().testEvents();
+	}
+
+	/**
 	 * Checks that exactly one test was skipped, none failed, and the skip shows the
 	 * policy's message instead of the assumption's own text.
 	 *
