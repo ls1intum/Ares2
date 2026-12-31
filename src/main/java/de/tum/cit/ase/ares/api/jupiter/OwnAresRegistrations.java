@@ -96,20 +96,34 @@ final class OwnAresRegistrations {
 	}
 
 	/**
-	 * Whether a test asked for Ares's console part itself, by an Ares annotation or
-	 * by naming the extension on the test, its class, or a field or parameter
-	 * there.
+	 * Whether a test asked for a console extension itself, by an Ares annotation or
+	 * by naming exactly this class on the test, its class, or a field or parameter
+	 * there. Naming a subclass asks for the subclass only.
 	 *
+	 * @param console the class of the console extension
 	 * @param context the context of the test
 	 * @return whether it did
 	 */
-	static boolean askForTheConsole(ExtensionContext context) {
+	static boolean askForTheConsole(Class<?> console, ExtensionContext context) {
 		return Stream
 				.concat(context.getTestMethod().stream()
 						.flatMap(test -> Stream.concat(Stream.of(test), Stream.of(test.getParameters()))),
-						context.getTestClass().stream().flatMap(OwnAresRegistrations::withEnclosing)
-								.flatMap(OwnAresRegistrations::whereAClassRegisters))
-				.anyMatch(element -> namesTheConsole(element, new HashSet<>()));
+						classesAround(context).flatMap(OwnAresRegistrations::whereAClassRegisters))
+				.anyMatch(element -> namesTheConsole(console, element, new HashSet<>()));
+	}
+
+	/**
+	 * The classes a test belongs to: its own, those JUnit found it through, such as
+	 * a subclass that inherits a nested test, and the classes around each.
+	 *
+	 * @param context the context of the test
+	 * @return the classes
+	 */
+	private static Stream<Class<?>> classesAround(ExtensionContext context) {
+		return Stream
+				.iterate(Optional.of(context), Optional::isPresent, outer -> outer.flatMap(ExtensionContext::getParent))
+				.flatMap(outer -> outer.flatMap(ExtensionContext::getTestClass).stream())
+				.flatMap(OwnAresRegistrations::withEnclosing).distinct();
 	}
 
 	/**
@@ -150,8 +164,7 @@ final class OwnAresRegistrations {
 	 */
 	static boolean holdInAField(Extension extension, ExtensionContext context) {
 		return Stream
-				.concat(context.getTestClass().stream().flatMap(OwnAresRegistrations::withEnclosing)
-						.flatMap(type -> registeredBy(type, null)),
+				.concat(classesAround(context).flatMap(type -> registeredBy(type, null)),
 						context.getTestInstances().map(TestInstances::getAllInstances).orElse(List.of()).stream()
 								.flatMap(instance -> registeredBy(instance.getClass(), instance)))
 				.anyMatch(value -> value == extension);
@@ -171,15 +184,16 @@ final class OwnAresRegistrations {
 	}
 
 	/**
-	 * Whether an element names the console extension, directly, through another
-	 * annotation, or for a class through what it extends and implements. The mark
-	 * itself does not count.
+	 * Whether an element names exactly this console extension, directly, through
+	 * another annotation, or for a class through what it extends and implements.
+	 * The mark itself does not count.
 	 *
+	 * @param console the class of the console extension
 	 * @param element the element
 	 * @param visited what was searched already, against cycles
 	 * @return whether it does
 	 */
-	private static boolean namesTheConsole(AnnotatedElement element, Set<AnnotatedElement> visited) {
+	private static boolean namesTheConsole(Class<?> console, AnnotatedElement element, Set<AnnotatedElement> visited) {
 		if (element == AresInjectedTest.class || element == AresInjected.class || !visited.add(element)) {
 			return false;
 		}
@@ -187,9 +201,9 @@ final class OwnAresRegistrations {
 				? Stream.concat(Stream.ofNullable(type.getSuperclass()), Stream.of(type.getInterfaces()))
 				: Stream.empty();
 		return Stream.of(element.getDeclaredAnnotations()).flatMap(OwnAresRegistrations::namedBy)
-				.anyMatch(JupiterIOExtension.class::isAssignableFrom)
+				.anyMatch(console::equals)
 				|| Stream.concat(Stream.of(element.getDeclaredAnnotations()).map(Annotation::annotationType), above)
-						.anyMatch(next -> namesTheConsole(next, visited));
+						.anyMatch(next -> namesTheConsole(console, next, visited));
 	}
 
 	/**

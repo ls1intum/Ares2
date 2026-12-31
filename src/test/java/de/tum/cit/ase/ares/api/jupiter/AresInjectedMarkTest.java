@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.api.jupiter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
@@ -505,11 +506,60 @@ class AresInjectedMarkTest {
 		}
 	}
 
+	/** A console checker of the exercise's own, built on the one of Ares. */
+	static class OwnConsole extends JupiterIOExtension {
+	}
+
+	/** A marked class that names its own console checker. */
+	@ExtendWith(OwnConsole.class)
+	@Policy(activated = false)
+	static class OwnConsoleFixture implements AresInjectedTest {
+		/**
+		 * A test that needs the checker.
+		 *
+		 * @param tester the console tester
+		 */
+		@Test
+		void test(IOTester tester) {
+			assertNotNull(tester);
+		}
+	}
+
+	/** A marked class with a nested test for others to inherit. */
+	static class HoldsANestedTestFixture implements AresInjectedTest {
+		/** The nested class. */
+		@Nested
+		@Policy(activated = false)
+		class Inner implements AresInjectedTest {
+			/**
+			 * A test that needs the checker.
+			 *
+			 * @param tester the console tester
+			 */
+			@Test
+			void test(IOTester tester) {
+				assertNotNull(tester);
+			}
+		}
+	}
+
+	/** A class that inherits a nested test and holds the checker for it. */
+	static class HeldForAnInheritedTestFixture extends HoldsANestedTestFixture {
+		/** The console checker. */
+		@RegisterExtension
+		static JupiterIOExtension io = new JupiterIOExtension();
+	}
+
+	/** A class that inherits a nested test and names the checker for it. */
+	@ExtendWith(JupiterIOExtension.class)
+	static class NamedForAnInheritedTestFixture extends HoldsANestedTestFixture {
+	}
+
 	/** A marked class whose hidden test factory fails while JUnit reads it. */
 	@Policy(activated = false)
 	static class FailingFactoryFixture implements AresInjectedTest {
 		/**
-		 * Gives a test, then fails.
+		 * Fails when JUnit reads the stream.
 		 *
 		 * @return the tests
 		 */
@@ -633,7 +683,8 @@ class AresInjectedMarkTest {
 	@ParameterizedTest
 	@ValueSource(classes = { StaticConsoleFixture.class, InstanceConsoleFixture.class, UnmarkedConsoleFixture.class,
 			HeldAroundFixture.class, NamedOnAFieldFixture.class, NamedOnTheTestParameterFixture.class,
-			NamedOnASetUpParameterFixture.class, NamedOnAConstructorParameterFixture.class, NamedAroundFixture.class })
+			NamedOnASetUpParameterFixture.class, NamedOnAConstructorParameterFixture.class, NamedAroundFixture.class,
+			OwnConsoleFixture.class, HeldForAnInheritedTestFixture.class, NamedForAnInheritedTestFixture.class })
 	void switchedOffKeepsACheckerRegisteredAnywhere(Class<?> fixture) {
 		assertPassed(runSwitchedOff(fixture));
 	}
@@ -657,10 +708,23 @@ class AresInjectedMarkTest {
 		assertTrue(failures.contains("factory failed"), failures.toString());
 	}
 
+	/**
+	 * Asserts that something failed, and everything because of the missing policy.
+	 *
+	 * @param results the results
+	 */
+	private static void assertRefusedForItsPolicy(EngineExecutionResults results) {
+		List<String> failures = failures(results);
+		assertFalse(failures.isEmpty());
+		assertTrue(failures.stream().allMatch(failure -> failure.contains(MISSING_POLICY)), failures.toString());
+	}
+
 	/** No kind of test runs its body when its policy cannot be read. */
 	@Test
 	void everyKindOfTestIsGuarded() {
-		run(EveryKindFixture.class).testEvents().assertStatistics(statistics -> statistics.succeeded(0));
+		EngineExecutionResults results = run(EveryKindFixture.class);
+		results.testEvents().assertStatistics(statistics -> statistics.succeeded(0));
+		assertRefusedForItsPolicy(results);
 		assertEquals(List.of(), NOTED);
 	}
 
@@ -675,8 +739,9 @@ class AresInjectedMarkTest {
 	/** A static nested class is guarded by its own mark. */
 	@Test
 	void aStaticNestedClassIsGuarded() {
-		run(AnnotatedOuterFixture.StaticInner.class).testEvents()
-				.assertStatistics(statistics -> statistics.started(1).failed(1));
+		EngineExecutionResults results = run(AnnotatedOuterFixture.StaticInner.class);
+		results.testEvents().assertStatistics(statistics -> statistics.started(1).failed(1));
+		assertRefusedForItsPolicy(results);
 		assertEquals(List.of(), NOTED);
 	}
 

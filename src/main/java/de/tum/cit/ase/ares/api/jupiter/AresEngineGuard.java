@@ -1,5 +1,8 @@
 package de.tum.cit.ase.ares.api.jupiter;
 
+import java.util.Optional;
+import java.util.stream.Stream;
+
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.junit.platform.engine.ConfigurationParameters;
@@ -76,8 +79,24 @@ public class AresEngineGuard implements LauncherDiscoveryListener, PostDiscovery
 				throw new SecurityException(Messages.localized("security.autoinjection.engine.unsupported", engine));
 			}
 			OwnAresRegistrations.refuseDeclared(markedClassOf(descriptor));
+			refuseDeclaredAround(descriptor);
 		}
 		return FilterResult.included("Ares supervises this test or is not active");
+	}
+
+	/**
+	 * Refuses a registration that would run a part of Ares twice on the classes
+	 * JUnit found a test through. A subclass that inherits a nested test is one of
+	 * them, although the nested class does not name it.
+	 *
+	 * @param descriptor the test, or a container that may register tests
+	 * @throws SecurityException naming the first such place
+	 */
+	private static void refuseDeclaredAround(TestDescriptor descriptor) {
+		Stream.iterate(descriptor.getParent(), Optional::isPresent, parent -> parent.flatMap(TestDescriptor::getParent))
+				.flatMap(parent -> parent.flatMap(TestDescriptor::getSource).stream())
+				.filter(ClassSource.class::isInstance).map(ClassSource.class::cast).map(ClassSource::getJavaClass)
+				.forEach(OwnAresRegistrations::refuseDeclared);
 	}
 
 	/**
