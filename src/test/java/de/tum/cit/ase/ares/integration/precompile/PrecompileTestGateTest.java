@@ -177,6 +177,15 @@ class PrecompileTestGateTest {
 			        }
 			        try {
 			            TestExecutionListener printer = new TestExecutionListener() {
+			                @Override public void testPlanExecutionStarted(org.junit.platform.launcher.TestPlan plan) {
+			                    if (Boolean.getBoolean("opens.another")) {
+			                        for (int opener = 0; opener < 4; opener++) {
+			                            Thread again = new Thread(() -> { while (true) { LauncherFactory.openSession(); } });
+			                            again.setDaemon(true);
+			                            again.start();
+			                        }
+			                    }
+			                }
 			                @Override public void executionFinished(TestIdentifier test, TestExecutionResult result) {
 			                    print(test, result.getStatus() + " " + result.getThrowable().map(Throwable::getMessage)
 			                            .map(text -> text.lines().findFirst().orElse("")).orElse(""));
@@ -320,7 +329,8 @@ class PrecompileTestGateTest {
 	@ParameterizedTest
 	@CsvSource({ "junit.jupiter.extensions.autodetection.enabled=false",
 			"junit.jupiter.extensions.autodetection.exclude=*",
-			"junit.jupiter.extensions.autodetection.include=example.Other" })
+			"junit.jupiter.extensions.autodetection.include=example.Other",
+			"junit.jupiter.extensions.autodetection.include=" })
 	void withoutTheHookRefusedCodeStopsTheRun(String setting) throws Exception {
 		String output = run("ARCHUNIT", "INSTRUMENTATION", true, "", setting);
 
@@ -371,6 +381,22 @@ class PrecompileTestGateTest {
 		assertThat(planned).contains("RESULT plain: FAILED ", "RUN_COMPLETE");
 		assertThat(offFirst + onFirst + planned).contains("classLoadingShouldNotBeAccessed")
 				.doesNotContain("TEST_CODE_RAN");
+	}
+
+	/**
+	 * While JUnit opens further sessions and checks the code again, the tests of
+	 * the first one stay refused.
+	 *
+	 * @throws Exception if a step fails to start
+	 */
+	@Test
+	void aSecondSessionDoesNotLiftTheRefusal() throws Exception {
+		run("ARCHUNIT", "INSTRUMENTATION", true, "");
+		Path root = BUILT.get(String.join(" ", "ARCHUNIT", "INSTRUMENTATION", "true", ""));
+
+		String output = runTests(root, "INSTRUMENTATION", "RefusedTest", List.of("-Dopens.another=true"));
+
+		assertThat(output).contains("RESULT plain: FAILED ", "RUN_COMPLETE").doesNotContain("TEST_CODE_RAN");
 	}
 
 	/**

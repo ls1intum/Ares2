@@ -85,8 +85,10 @@ thread. While the list is empty, the architecture check refuses it. The token fo
 
 `Lambda-Expression` covers a thread body supplied as a lambda, which has no nameable class.
 
-Each test starts with the full number, in Postcompile and in Precompile. In Precompile, three limits
-remain. Tests that run at the same time share one number, so add up what they need. A thread an
+Each test starts with the full number. In Precompile, this needs the generated extension
+`GeneratedTestGate`; without it, the number holds for all tests of the run together. The generator
+writes it when the policy sets test behaviour, or when the build file names JUnit 5.12 or newer and
+Java 16 or newer. Three limits remain with it. Tests that run at the same time share one number, so add up what they need. A thread an
 earlier test left running can use up the number of the test that runs now. An argument source that
 gives its values one by one uses the number of the test that reads them.
 

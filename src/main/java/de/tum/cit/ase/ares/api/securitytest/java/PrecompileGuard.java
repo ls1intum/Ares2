@@ -69,7 +69,10 @@ public final class PrecompileGuard implements LauncherSessionListener {
 	/** JUnit's settings for loading extensions, up to their last word. */
 	private static final String AUTODETECTION = "junit.jupiter.extensions.autodetection.";
 
-	/** Why no test may run, or null when the student's code passed. */
+	/**
+	 * Why no test may run, or null when the student's code passed. Once set it
+	 * stays, since a second session must not lift it while its checks still run.
+	 */
 	private static volatile SecurityException refusedCode = null;
 
 	/** Creates the guard; JUnit calls this when it reads the registration. */
@@ -88,7 +91,6 @@ public final class PrecompileGuard implements LauncherSessionListener {
 	 */
 	@Override
 	public void launcherSessionOpened(@Nonnull LauncherSession session) {
-		refusedCode = null;
 		SecurityException refused = refusalOfTheCode();
 		if (refused == null) {
 			return;
@@ -148,17 +150,17 @@ public final class PrecompileGuard implements LauncherSessionListener {
 
 	/**
 	 * Whether a run's settings make JUnit load the generated hook: extensions are
-	 * detected, none is excluded, and the hook is among those included.
+	 * detected, none is excluded, and the hook is among those included. An empty
+	 * list includes none.
 	 *
 	 * @param settings the settings of the run
 	 * @return true when JUnit loads it
 	 */
 	private static boolean loadsTheGate(@Nonnull ConfigurationParameters settings) {
-		String included = settings.get(AUTODETECTION + "include").orElse("");
+		String included = settings.get(AUTODETECTION + "include").orElse("*");
 		return settings.getBoolean(AUTODETECTION + "enabled").orElse(false)
-				&& settings.get(AUTODETECTION + "exclude").orElse("").isBlank()
-				&& (included.isBlank() || Arrays.stream(included.split(",")).map(String::strip)
-						.anyMatch(name -> "*".equals(name) || GATE.equals(name)));
+				&& settings.get(AUTODETECTION + "exclude").orElse("").isBlank() && Arrays.stream(included.split(","))
+						.map(String::strip).anyMatch(name -> "*".equals(name) || GATE.equals(name));
 	}
 
 	/**

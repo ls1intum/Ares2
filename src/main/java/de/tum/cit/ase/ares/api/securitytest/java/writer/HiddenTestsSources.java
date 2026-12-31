@@ -1038,15 +1038,26 @@ final class HiddenTestsSources {
 						}
 					}
 
-					/** Restores the surrounding invocation's streams. */
+					/**
+					 * Restores the surrounding invocation's streams, unless the run was abandoned.
+					 * It looks again afterwards, since another thread may abandon the run meanwhile.
+					 */
 					@Override
 					public void close() {
-						boolean silenced = @ABANDONED@;
-						if (installed && !silenced) {
+						if (installed && !abandoned()) {
 							System.setOut(previousOut);
 							System.setErr(previousErr);
+							if (abandoned()) {
+								System.setOut(sink);
+								System.setErr(sink);
+							}
 						}
 						sink.close();
+					}
+
+					/** Whether code of a test did not stop, so that nothing may be printed any more. */
+					private static boolean abandoned() {
+						return @ABANDONED@;
 					}
 				}
 
