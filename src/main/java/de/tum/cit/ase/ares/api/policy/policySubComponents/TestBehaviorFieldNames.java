@@ -6,8 +6,8 @@ import java.util.Set;
 
 /**
  * Every key of the test-behaviour part of a policy, written once. The names
- * follow the proposal of issue #386 section C and are not final until the
- * advisor accepts them; keeping them here makes a rename a change in one file.
+ * were released in 2.3.0 and are therefore fixed: a rename would break the
+ * policy files that use them.
  *
  * @since 2.3.0
  * @author Luka Petrovic
