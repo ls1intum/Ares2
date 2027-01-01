@@ -44,9 +44,9 @@ public @interface Policy {
 	 * The folder of the compiled classes to check, relative to the build output,
 	 * such as {@code classes/org/example}. If empty, Ares takes the folder of the
 	 * supervised package and refuses compiled classes outside it. Name a folder
-	 * only if the project holds further classes on purpose: Ares then accepts them,
-	 * and <b>does not guarantee to check those outside the supervised package</b>.
-	 * Precompile ignores this value.
+	 * only if the project holds further classes on purpose: Ares then accepts them
+	 * and <b>does not guarantee to check any class outside that folder</b>, not
+	 * even one of the supervised package. Precompile ignores this value.
 	 *
 	 * @return the folder; empty by default.
 	 */

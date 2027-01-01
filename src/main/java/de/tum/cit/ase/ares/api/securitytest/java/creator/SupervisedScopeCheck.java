@@ -25,7 +25,8 @@ import de.tum.cit.ase.ares.api.securitytest.ReservedPackageGuard;
  * package, whose classes it checks while they run. If the policy names no
  * withinPath, both must be the same classes and no compiled production class
  * may be left out. Otherwise Ares would miss code, so it refuses before arming.
- * A policy that names its withinPath leaves classes outside it out on purpose.
+ * A policy that names its withinPath leaves classes outside it out on purpose,
+ * and Ares does not guarantee to check those, even in the supervised package.
  */
 final class SupervisedScopeCheck {
 

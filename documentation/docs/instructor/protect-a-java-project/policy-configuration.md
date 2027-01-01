@@ -204,10 +204,9 @@ The path starts with `classes/java/main/` for Gradle and with `classes/` for Mav
 the folder must still lie in the supervised package, so Ares still finds a misspelt package.
 
 :::warning
-With `withinPath` set, a student can add a class outside the supervised package, and Ares does not
-guarantee to check it. The same holds for a `.class` file among the resources of a Gradle project.
-Ares checks a class of the supervised package outside the folder only while it runs. Leave
-`withinPath` out unless you need it.
+With `withinPath` set, Ares does not guarantee to check any class outside that folder, neither before
+the tests nor while they run. This includes a class of the supervised package, for example a `.class`
+file a student adds to the resources of a Gradle project. Leave `withinPath` out unless you need it.
 :::
 
 Precompile does not read `withinPath` and always refuses such classes.

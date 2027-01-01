@@ -72,8 +72,9 @@ annotations, environment substitution or this value.
 
 A blank value selects the folder of the supervised package, and Ares refuses compiled classes
 outside it. A named folder is the instructor's statement that the project holds further classes on
-purpose. Ares then accepts them and no longer guarantees to check those outside the supervised
-package.
+purpose. Ares then accepts them and no longer guarantees to check any class outside that folder, not
+even one of the supervised package. `JavaAspectJWeavingCheck` reads only the classes in the folder, so
+it misses an unwoven class outside it.
 
 ## Reserved package build boundary
 

@@ -203,7 +203,7 @@ These are the **primary APIs** in Java for spawning system processes and loading
 
 ## 3. Student Code Triggers Security Check
 
-When student code (any code within the supervised package) attempts to use one of these command execution methods, the architecture analysis will detect it during the test phase.
+When student code (any code in the analysed folder) attempts to use one of these command execution methods, the architecture analysis will detect it during the test phase.
 
 **Example:**
 ```java
