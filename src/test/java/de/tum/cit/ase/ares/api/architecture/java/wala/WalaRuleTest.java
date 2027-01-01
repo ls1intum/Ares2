@@ -24,13 +24,16 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
+import com.ibm.wala.classLoader.CallSiteReference;
 import com.ibm.wala.classLoader.IClass;
 import com.ibm.wala.classLoader.IClassLoader;
 import com.ibm.wala.classLoader.IMethod;
+import com.ibm.wala.classLoader.ShrikeClass;
 import com.ibm.wala.core.util.strings.Atom;
 import com.ibm.wala.ipa.callgraph.CGNode;
 import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.ibm.wala.ipa.cha.IClassHierarchy;
+import com.ibm.wala.shrike.shrikeCT.ClassReader;
 import com.ibm.wala.shrike.shrikeCT.InvalidClassFileException;
 import com.ibm.wala.types.ClassLoaderReference;
 import com.ibm.wala.types.TypeName;
@@ -43,6 +46,7 @@ import com.tngtech.archunit.core.domain.JavaCodeUnit;
 import com.tngtech.archunit.core.domain.JavaMember;
 import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.domain.JavaMethodCall;
+import com.tngtech.archunit.core.domain.SourceCodeLocation;
 
 import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase;
 import de.tum.cit.ase.ares.api.localization.Messages;
@@ -129,8 +133,20 @@ class WalaRuleTest {
 		return applicationNode(signature, "Lde/tum/cit/ase/ares/api/Helper;");
 	}
 
-	private static CallGraph buildMockCg(List<CGNode> path) {
+	/**
+	 * A call graph without nodes that knows no call site, as WALA answers for two
+	 * nodes no call connects.
+	 *
+	 * @return the call graph
+	 */
+	private static CallGraph emptyCallGraph() {
 		CallGraph cg = mock(CallGraph.class);
+		when(cg.getPossibleSites(any(), any())).thenAnswer(inv -> java.util.Collections.emptyIterator());
+		return cg;
+	}
+
+	private static CallGraph buildMockCg(List<CGNode> path) {
+		CallGraph cg = emptyCallGraph();
 		final List<CGNode> nodes = new java.util.ArrayList<>(path);
 		// WalaRule now iterates the call graph to find forbidden sinks and walks
 		// predecessor edges for reverse reachability, so the mock must expose both the
@@ -225,7 +241,7 @@ class WalaRuleTest {
 	 */
 	private static CallGraph buildBranchingCg(List<CGNode> allNodes, List<CGNode> entrypoints,
 			java.util.Map<CGNode, List<CGNode>> successors, java.util.Map<CGNode, List<CGNode>> predecessors) {
-		CallGraph cg = mock(CallGraph.class);
+		CallGraph cg = emptyCallGraph();
 		when(cg.iterator()).thenAnswer(inv -> new java.util.ArrayList<>(allNodes).iterator());
 		when(cg.getEntrypointNodes()).thenReturn(entrypoints);
 		when(cg.getSuccNodes(any())).thenAnswer(
@@ -574,7 +590,7 @@ class WalaRuleTest {
 		CGNode evilCaller = studentNodeInClass("org.example.Evil.attack()V", "Lorg/example/Evil");
 		CGNode forbidden = jdkForbiddenNode("java.lang.Class.forName(Ljava/lang/String;)Ljava/lang/Class;", "Class");
 
-		CallGraph cg = mock(CallGraph.class);
+		CallGraph cg = emptyCallGraph();
 		List<CGNode> nodes = List.of(allowedCaller, evilCaller, forbidden);
 		when(cg.iterator()).thenAnswer(inv -> nodes.iterator());
 		when(cg.getEntrypointNodes()).thenReturn(List.of(allowedCaller, evilCaller));
@@ -605,7 +621,7 @@ class WalaRuleTest {
 	@Test
 	void emptyEntryPointsWithForbiddenSinkFailsClosed() {
 		CGNode sink = jdkForbiddenNode("java.io.RandomAccessFile.read([BII)I", "RandomAccessFile");
-		CallGraph cg = mock(CallGraph.class);
+		CallGraph cg = emptyCallGraph();
 		final List<CGNode> nodes = List.of(sink);
 		when(cg.iterator()).thenAnswer(inv -> nodes.iterator());
 		when(cg.getEntrypointNodes()).thenReturn(java.util.Collections.emptyList());
@@ -625,7 +641,7 @@ class WalaRuleTest {
 
 	@Test
 	void emptyEntryPointsWithoutDiscoveredSinkStillFailClosed() {
-		CallGraph cg = mock(CallGraph.class);
+		CallGraph cg = emptyCallGraph();
 		when(cg.iterator()).thenAnswer(inv -> java.util.Collections.emptyIterator());
 		when(cg.getEntrypointNodes()).thenReturn(java.util.Collections.emptyList());
 
@@ -644,7 +660,7 @@ class WalaRuleTest {
 			allowedClasses.add(new ClassPermission(className));
 		}
 
-		CallGraph cg = mock(CallGraph.class);
+		CallGraph cg = emptyCallGraph();
 		List<CGNode> nodes = new java.util.ArrayList<>(callers);
 		nodes.add(sink);
 		when(cg.iterator()).thenAnswer(inv -> nodes.iterator());
@@ -885,38 +901,49 @@ class WalaRuleTest {
 	}
 
 	/**
-	 * The report gives the source line WALA knows for the forbidden call.
-	 *
-	 * @throws InvalidClassFileException never, the source position is mocked
+	 * The report gives the line of the first of several calls in the student's
+	 * method, whatever order WALA lists them in.
 	 */
 	@Test
-	void reportsTheSourceLine() throws InvalidClassFileException {
+	void reportsTheSourceLine() {
 		CGNode student = studentNode("org.example.Student.callForbidden()V");
 		CGNode sink = jdkForbiddenNode(FOR_NAME, "Class");
-		IMethod.SourcePosition position = mock(IMethod.SourcePosition.class);
-		when(position.getFirstLine()).thenReturn(42);
-		IMethod sinkMethod = sink.getMethod();
-		Mockito.doReturn(position).when(sinkMethod).getSourcePosition(0);
+		CallSiteReference later = mock(CallSiteReference.class);
+		CallSiteReference first = mock(CallSiteReference.class);
+		when(later.getProgramCounter()).thenReturn(9);
+		when(first.getProgramCounter()).thenReturn(3);
+		IMethod studentMethod = student.getMethod();
+		when(studentMethod.getLineNumber(9)).thenReturn(50);
+		when(studentMethod.getLineNumber(3)).thenReturn(42);
+		CallGraph cg = buildMockCg(List.of(student, sink));
+		when(cg.getPossibleSites(student, sink)).thenAnswer(inv -> List.of(later, first).iterator());
 
-		AssertionError err = runAndExpectError(List.of(student, sink),
-				new WalaRule("Rule", Set.of(FOR_NAME_FORBIDDEN)));
+		AssertionError err = violation(new WalaRule("Rule", Set.of(FOR_NAME_FORBIDDEN)), cg, Set.of());
 
-		assertThat(err).isNotNull();
-		assertThat(err.getMessage()).contains("(Class.java:42)");
+		assertThat(err.getMessage()).contains("(Student.java:42)");
 	}
 
 	/**
 	 * A class file WALA cannot read stops the check with a security error rather
-	 * than a report without a line.
-	 *
-	 * @throws InvalidClassFileException never, the exception is mocked
+	 * than a report without a file.
 	 */
 	@Test
-	void refusesAnUnreadableClassFile() throws InvalidClassFileException {
+	void refusesAnUnreadableClassFile() {
 		CGNode student = studentNode("org.example.Student.callForbidden()V");
 		CGNode sink = jdkForbiddenNode(FOR_NAME, "Class");
-		IMethod sinkMethod = sink.getMethod();
-		Mockito.doThrow(new InvalidClassFileException(0, "broken")).when(sinkMethod).getSourcePosition(0);
+		IMethod studentMethod = student.getMethod();
+		IClass declared = studentMethod.getDeclaringClass();
+		IClassLoader loader = declared.getClassLoader();
+		TypeReference reference = declared.getReference();
+		ClassReader reader = mock(ClassReader.class);
+		Mockito.doAnswer(inv -> {
+			throw new InvalidClassFileException(0, "broken");
+		}).when(reader).initClassAttributeIterator(any());
+		ShrikeClass unreadable = mock(ShrikeClass.class);
+		when(unreadable.getReader()).thenReturn(reader);
+		when(unreadable.getClassLoader()).thenReturn(loader);
+		when(unreadable.getReference()).thenReturn(reference);
+		when(studentMethod.getDeclaringClass()).thenReturn(unreadable);
 		WalaRule rule = new WalaRule("Rule", Set.of(FOR_NAME_FORBIDDEN));
 
 		SecurityException refused = org.junit.jupiter.api.Assertions.assertThrows(SecurityException.class,
@@ -1103,6 +1130,9 @@ class WalaRuleTest {
 		Mockito.doReturn(accessTarget).when(access).getTarget();
 		when(access.getTargetOwner()).thenReturn(ownerClass);
 		when(access.getLineNumber()).thenReturn(7);
+		SourceCodeLocation location = mock(SourceCodeLocation.class);
+		when(location.getSourceFileName()).thenReturn("Student.java");
+		when(access.getSourceCodeLocation()).thenReturn(location);
 		return access;
 	}
 

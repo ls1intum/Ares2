@@ -1020,6 +1020,12 @@ class GeneratedFailureReportingTest {
 		/** A failure that wraps a blocked action, with a text of its own. */
 		private static final String WRAPPED_TEST = "com.example.fixtures.WrappedViolationTest";
 
+		/**
+		 * A test using classes again whose initialiser failed: one was blocked, one
+		 * failed for a reason of its own.
+		 */
+		private static final String REUSED_TEST = "com.example.fixtures.ReusedClassTest";
+
 		/** A test whose JUnit 4 assumption fails, beside a failing test. */
 		private static final String ASSUMPTION_TEST = "com.example.fixtures.FailedAssumptionTest";
 
@@ -1028,6 +1034,9 @@ class GeneratedFailureReportingTest {
 
 		/** The message the policy sets for other failures. */
 		private static final String POLICY_MESSAGE = "Ask your tutor.";
+
+		/** A test stopped by the strict timeout, beside one throwing its own. */
+		private static final String TIMED_TEST = "com.example.TimedTest";
 
 		/** The projects shared by every test of this class. */
 		@TempDir
@@ -1049,6 +1058,12 @@ class GeneratedFailureReportingTest {
 		private static Path lowPrivileged;
 
 		/**
+		 * Compiled output for a policy at HIGH with privileged-only reporting on and a
+		 * strict timeout of 250 ms.
+		 */
+		private static Path timedPrivileged;
+
+		/**
 		 * Generates and compiles the precompile output for the four policies.
 		 *
 		 * @throws IOException if writing or compiling fails
@@ -1060,6 +1075,25 @@ class GeneratedFailureReportingTest {
 			debug = project("debug", "DEBUG", false);
 			debugPrivileged = project("debug-privileged", "DEBUG", true);
 			lowPrivileged = project("low-privileged", "LOW", true);
+			timedPrivileged = project("timed-privileged",
+					policyText("HIGH", true) + "    regardingTheStrictTimeoutForTheTestCases:\n"
+							+ "      theStrictTimeoutIs: \"250 MILLISECONDS\"\n");
+		}
+
+		/**
+		 * With privileged-only reporting, a test the strict timeout stopped names how
+		 * long it was allowed to run, in both languages, while a test that throws a
+		 * timeout of its own names no length.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void privilegedOnlyNamesTheLengthOfTheStrictTimeout() throws Exception {
+			assertThat(messages(timedPrivileged, TIMED_TEST, Locale.ENGLISH)).containsExactlyInAnyOrder(
+					"Ares Security Error (Reason: Student-Code; Stage: Execution): The execution timed out after 250 ms.",
+					"Ares Security Error (Reason: Student-Code; Stage: Execution): The test timed out.");
+			assertThat(messages(timedPrivileged, TIMED_TEST, Locale.GERMAN))
+					.anySatisfy(message -> assertThat(message).startsWith("Ares Sicherheitsfehler").contains("250 ms"));
 		}
 
 		/**
@@ -1506,6 +1540,32 @@ class GeneratedFailureReportingTest {
 		}
 
 		/**
+		 * The JVM quotes a blocked action again when a class whose initialiser it
+		 * stopped is used a second time. At LOW and with privileged-only reporting only
+		 * the LOW text shows, at DEBUG the quoted text without a hint. An initialiser
+		 * that failed for its own reason keeps its report at LOW, even one that only
+		 * names the class of a blocked action.
+		 *
+		 * @throws Exception if the run cannot be set up
+		 */
+		@Test
+		void aLaterUseOfAClassWithABlockedInitialiserFollowsTheLevel() throws Exception {
+			String lowText = inEnglish(SecurityViolationFeedbackTexts::low);
+			assertThat(messages(low, REUSED_TEST, Locale.ENGLISH)).hasSize(2).contains(lowText)
+					.noneMatch(message -> message.contains(VIOLATION))
+					.anyMatch(message -> message.startsWith("Could not initialize class"));
+			assertThat(messages(lowPrivileged, REUSED_TEST, Locale.ENGLISH)).containsExactlyInAnyOrder(lowText,
+					SHOWN_POLICY_MESSAGE);
+			for (Path project : List.of(full, debugPrivileged)) {
+				assertThat(messages(project, REUSED_TEST, Locale.ENGLISH)).containsExactlyInAnyOrder(lowText,
+						SHOWN_POLICY_MESSAGE);
+			}
+			assertThat(messages(debug, REUSED_TEST, Locale.ENGLISH)).hasSize(2)
+					.anyMatch(message -> message.startsWith("Exception ") && message.contains(VIOLATION)
+							&& message.endsWith("]"));
+		}
+
+		/**
 		 * With privileged-only reporting at LOW, a failure that wraps a blocked action
 		 * keeps the LOW text: privileged-only reporting lowers HIGH and DEBUG to the
 		 * kind of action, but never raises LOW to it.
@@ -1874,13 +1934,26 @@ class GeneratedFailureReportingTest {
 		 * @throws IOException if writing or compiling fails
 		 */
 		private static Path project(String name, String level, boolean privilegedOnly) throws IOException {
+			return project(name, policyText(level, privilegedOnly));
+		}
+
+		/**
+		 * Generates the precompile output for one policy text and compiles it with the
+		 * stand-ins.
+		 *
+		 * @param name       the project's folder name.
+		 * @param policyText the policy file's content.
+		 * @return the compiled project
+		 * @throws IOException if writing or compiling fails
+		 */
+		private static Path project(String name, String policyText) throws IOException {
 			Path project = Files.createDirectory(tempDir.resolve(name));
 			Files.writeString(project.resolve("pom.xml"), "<project/>");
 			Files.createDirectories(project.resolve("src/main/java"));
 			Path testSources = Files.createDirectories(project.resolve("src/test/java"));
 			Files.createDirectories(project.resolve("target/classes"));
 			Path policy = project.resolve("SecurityPolicy.yaml");
-			Files.writeString(policy, policyText(level, privilegedOnly));
+			Files.writeString(policy, policyText);
 			SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(policy).projectFolderPath(project).build()
 					.createTestCases().writeTestCases(testSources);
 			Path compiled = Files.createDirectories(tempDir.resolve(name + "-compiled"));
@@ -1983,6 +2056,59 @@ class GeneratedFailureReportingTest {
 							}
 							"""
 							.formatted(VIOLATION)));
+			files.add(writeClass(sources, REUSED_TEST,
+					"""
+							import org.junit.jupiter.api.Test;
+
+							public class ReusedClassTest {
+								static class Blocked {
+									static int value = fail();
+									static int fail() {
+										throw new com.example.ares.api.aop.java.aspectj.adviceandpointcut.AresSecurityViolation("%s");
+									}
+								}
+
+								static class Broken {
+									static int value = Integer.parseInt("no com.example.ares.api.aop.java.aspectj.adviceandpointcut.AresSecurityViolation: no number");
+								}
+
+								@Test
+								public void usesABlockedClassAgain() {
+									try {
+										Blocked.value++;
+									} catch (ExceptionInInitializerError first) {
+										Blocked.value++;
+									}
+								}
+
+								@Test
+								public void usesABrokenClassAgain() {
+									try {
+										Broken.value++;
+									} catch (ExceptionInInitializerError first) {
+										Broken.value++;
+									}
+								}
+							}
+							"""
+							.formatted(VIOLATION)));
+			files.add(writeClass(sources, TIMED_TEST, """
+					import org.junit.jupiter.api.Test;
+
+					public class TimedTest {
+						@Test
+						public void loops() {
+							while (!Thread.currentThread().isInterrupted()) {
+								Thread.onSpinWait();
+							}
+						}
+
+						@Test
+						public void throwsItsOwnTimeout() throws Exception {
+							throw new java.util.concurrent.TimeoutException("client timeout");
+						}
+					}
+					"""));
 			files.add(writeClass(sources, ASSUMPTION_TEST, """
 					import org.junit.jupiter.api.Test;
 

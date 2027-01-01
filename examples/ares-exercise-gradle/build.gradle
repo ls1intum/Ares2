@@ -2,7 +2,7 @@
 // Explained step by step in documentation/docs/instructor/protect-a-java-project/postcompile/gradle.md.
 plugins {
     id 'java'
-    id 'de.tum.cit.ase.ares' version '2.2.2'
+    id 'de.tum.cit.ase.ares' version '2.3.0'
 }
 
 repositories {

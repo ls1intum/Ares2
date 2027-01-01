@@ -19,7 +19,7 @@ the rule sheet bounds nothing yet; the teacher's stopwatch does.
 
 > **Audience:** IT-Education experts with no security background.
 > **Scope:** All classes inside `SecurityPolicy.java`, and the `policySubComponents` package.
-> **Ares Version:** 2.2.2
+> **Ares Version:** 2.3.0
 
 **Related documentation:**
 - [Precompile or Postcompile](/instructor/protect-a-java-project/precompile-or-postcompile), and from there the walkthrough for your build tool
@@ -98,7 +98,7 @@ The architecture follows multiple well-known software design patterns. The table
 Create a file named `SecurityPolicy.yaml` in your project root:
 
 ```yaml
-thisPolicyFileCompliesToThePolicyVersion: 1
+thisPolicyFileCompliesToThePolicyVersion: 2
 regardingTheSupervisedCode:
   theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_GRADLE_ARCHUNIT_AND_INSTRUMENTATION
   theSupervisedCodeUsesTheFollowingPackage: "de.tum.cit.aet"
@@ -117,7 +117,7 @@ This policy forbids all file, network, command and thread operations.
 
 > **`thisPolicyFileCompliesToThePolicyVersion` is required.** Ares 2.2.2 accepts only `1`; Ares 2.3.0 accepts `1` and `2`, and needs `2` as soon as the policy sets a category under `theFollowingTestBehaviorIsConfigured` (7.7). Ares refuses a policy file that omits it or declares another value when it loads the file.
 
-> **On timeouts:** `regardingTimeouts` is parsed and validated into the policy model, but timeouts belong to the Phobos test-case family, whose in-process execution has not been migrated across yet, so a value there does not bound test execution in Ares 2.2.2. Use [`regardingTheStrictTimeoutForTheTestCases`](#77-test-behaviour-configuration) or [`@StrictTimeout`](#12-glossary) where a test needs a deadline. The policy setting needs Ares 2.3.0; on Ares 2.2.2, use `@StrictTimeout`. The list must still be present, because all six lists are structurally required. See [Section 8.6](#86-timeout-permissions).
+> **On timeouts:** `regardingTimeouts` is parsed and validated into the policy model, but timeouts belong to the Phobos test-case family, whose in-process execution has not been migrated across yet, so a value there does not bound test execution in Ares 2.3.0. Use [`regardingTheStrictTimeoutForTheTestCases`](#77-test-behaviour-configuration) or [`@StrictTimeout`](#12-glossary) where a test needs a deadline. The policy setting needs Ares 2.3.0; on Ares 2.2.2, use `@StrictTimeout`. The list must still be present, because all six lists are structurally required. See [Section 8.6](#86-timeout-permissions).
 
 ### 5.2 Step 2: Apply the Policy to Your Test
 
@@ -206,7 +206,7 @@ When you define a security policy file, you start with maximum security (everyth
 | Commands | Executing system commands with specific arguments | Allow running `python --version` |
 | Threads | Which thread classes can be created and how many of each | Allow up to 10 `java.lang.Thread` instances |
 | Packages | Importing Java packages | Allow `java.util` (including subpackages via prefix match) |
-| Timeouts | Declared maximum execution time. **Not enforced by the JUnit extension path in Ares 2.2.2**; use `@StrictTimeout` for an actual deadline | Record an intended limit of 10 seconds |
+| Timeouts | Declared maximum execution time. **Not enforced by the JUnit extension path in Ares 2.3.0**; use `@StrictTimeout` for an actual deadline | Record an intended limit of 10 seconds |
 
 ### 6.3 What Cannot Be Controlled?
 
@@ -418,7 +418,7 @@ theFollowingClassesAreTestClasses:
 
 The `theFollowingTestBehaviorIsConfigured` field says how Ares runs and reports the tests, as opposed to which resources code can access. It holds the categories below, each optional. A policy without the field, or with it empty, behaves exactly as before. A policy that sets any category must declare `thisPolicyFileCompliesToThePolicyVersion: 2`; Ares refuses a version 1 policy that sets one, and its message names the category and the version it needs.
 
-The category and field names follow the proposal in issue #386, section C. They are not final until the advisor accepts them; [Policy Compatibility](./policy-compatibility.md) lists which release accepts which key.
+The category and field names are final as of 2.3.0. [Policy Compatibility](./policy-compatibility.md) lists which release accepts which key.
 
 Ares reads these settings once per policy file and test run, when the first test class that uses the file starts and before it supervises any of that class's test code. Every later test class of the run keeps that reading, so changing the file afterwards changes none of these settings. A build that starts a new Java Virtual Machine for each test class starts a new run each time, and each run reads the file again. Ares refuses each call it checks that changes a policy file of the test run, whatever the policy grants. That includes a file that only a later test class uses, as long as Ares knows that class, see [What no entry permits](/instructor/policy-reference/file-system-access#what-no-entry-permits). Any malformed value, unknown key or explicit `null` fails every test. A public test names the field in its failure. A test that `@Hidden` or `@HiddenTest` marks as hidden shows only `Hidden test failed.` To see which field it is, run a public test under the same policy file.
 
@@ -431,7 +431,7 @@ In a precompile exercise the generator reads these settings when it writes the e
 `regardingTheStrictTimeoutForTheTestCases` gives every supervised test a time limit, as `@StrictTimeout` does per test. Ares stops a test that runs longer.
 
 - `theStrictTimeoutIs` (duration, **required** once the category is present): the time limit, above zero.
-- `theGracePeriodIs` (duration, optional): the time a stopped test gets to finish. At most one day; zero means at once. Without it, a test gets 50 ms. In Postcompile, code still running after that ends the run. The test fails with its timeout, and every later test fails with a message that names it. The code left loses every permission. Ares asks the test process to end with exit code 124 after ten more seconds, so the results so far reach the report. In Precompile, Ares halts the test process at once. The halted test has no result of its own there, so Gradle's report lists it as skipped while the build fails.
+- `theGracePeriodIs` (duration, optional): the time a stopped test gets to finish. At most one day; zero means at once. Without it, a test gets 50 ms. Code still running after that ends the run. The test fails with its timeout, and every later test fails with a message that names it. The code left loses every permission. Ares asks the test process to end with exit code 124 after ten more seconds, so the results so far reach the report.
 
 ```yaml
 theFollowingTestBehaviorIsConfigured:
@@ -440,13 +440,13 @@ theFollowingTestBehaviorIsConfigured:
     theGracePeriodIs: "200 MILLISECONDS"
 ```
 
-In a postcompile exercise, a public test reports "execution timed out after …", even when privileged-only reporting is on.
+A public test reports "execution timed out after …", even when privileged-only reporting is on.
 
 **Instrumentation:** the Ares agent prepares each student class when Java loads it. In Postcompile, Ares loads all student classes once, before the time limit of the first test starts. If a student class needs a class that is missing or unreadable, Ares loads none of them early. The same holds if more than 32 classes extend each other in a row. Loading runs no student code, because the static initialisers still wait for the first use. In Precompile, the test that uses a class first pays for its preparation. With many classes this can take several seconds, so choose a generous limit there.
 
 **Not `regardingTimeouts`:** the resource-access list `regardingTimeouts` (8.6) is a separate Phobos limit. This category is the one that bounds tests.
 
-**Precompile:** the generator writes the limit, in nanoseconds, as constants of the class `GeneratedTestBehaviorSettings` in `de.tum.cit.ase.ares.generated`. Beside them it writes a JUnit extension that times every test, setup and teardown method, the test class's constructor and each dynamic test. Callbacks of other extensions, such as an instructor's `BeforeEachCallback`, run outside that time, so student code they call is not bounded by it. The extension times each step of reading a test factory's tests as well, so a step that does not return within the limit times out. Each step gets the limit afresh, so the time to read all of a factory's tests is not bounded as a whole. It reads them one after the other as JUnit does, so each dynamic test runs before the factory produces the next one. Each of those methods runs on a worker thread of its own, as with `@StrictTimeout`, so a `ThreadLocal` value set in a setup method is not visible in the test. The copied thread checks let these workers start only for the generated hook itself, which registers its class loader when JUnit loads it, before any test runs. When a second, different class loader registers a hook, the copied checks trust no hook at all and refuse their workers. One limit remains when the copied checks sit on the boot class path and no generated hook registers. There, a class loader that student code makes, holding its own copy of the hook and of `Messages`, passes that check. Every generated architecture test refuses making a class loader, and no policy can allow it. When a failure's class comes from student code and replaces one of the methods Java declares for failures, such as `getMessage` or `FileSystemException.getReason`, the report names only that class. None of the student's code runs while Ares builds the report. A test that runs past the limit fails with a `SecurityException` carrying the run-time text, `Ares Security Error (Reason: Student-Code; Stage: Execution): The execution timed out after`, followed by the limit, such as `100 ms`. The text names a limit below one millisecond in microseconds and nanoseconds, such as `500 µs`. Two cases show other text. A hidden test admitted to run that times out shows `Ares Security Error (Reason: Student-Code; Stage: Execution): Hidden test failed.`, as any failed hidden test does (7.7.4). With privileged-only reporting on (7.7.3), a test that times out shows `Ares Security Error (Reason: Student-Code; Stage: Execution): The test timed out.`, without the limit.
+**Precompile:** the generator writes the limit, in nanoseconds, as constants of the class `GeneratedTestBehaviorSettings` in `de.tum.cit.ase.ares.generated`. Beside them it writes a JUnit extension that times every test, setup and teardown method, the test class's constructor and each dynamic test. Callbacks of other extensions, such as an instructor's `BeforeEachCallback`, run outside that time, so student code they call is not bounded by it. The extension times each step of reading a test factory's tests as well, so a step that does not return within the limit times out. Each step gets the limit afresh, so the time to read all of a factory's tests is not bounded as a whole. It reads them one after the other as JUnit does, so each dynamic test runs before the factory produces the next one. Each of those methods runs on a worker thread of its own, as with `@StrictTimeout`, so a `ThreadLocal` value set in a setup method is not visible in the test. The copied thread checks let these workers start only for the generated hook itself, which registers its class loader when JUnit loads it, before any test runs. When a second, different class loader registers a hook, the copied checks trust no hook at all and refuse their workers. One limit remains when the copied checks sit on the boot class path and no generated hook registers. There, a class loader that student code makes, holding its own copy of the hook and of `Messages`, passes that check. Every generated architecture test refuses making a class loader, and no policy can allow it. When a failure's class comes from student code and replaces one of the methods Java declares for failures, such as `getMessage` or `FileSystemException.getReason`, the report names only that class. None of the student's code runs while Ares builds the report. A test that runs past the limit fails with a `SecurityException` carrying the run-time text, `Ares Security Error (Reason: Student-Code; Stage: Execution): The execution timed out after`, followed by the limit, such as `100 ms`. The text names a limit below one millisecond in microseconds and nanoseconds, such as `500 µs`. One case shows other text. A hidden test admitted to run that times out shows `Ares Security Error (Reason: Student-Code; Stage: Execution): Hidden test failed.`, as any failed hidden test does (7.7.4). When a test's code does not stop, two more generated classes, `GeneratedAbandonedRun` and `GeneratedLiveThreads`, do what Ares does in Postcompile. The generator derives them from Ares's own classes.
 
 #### 7.7.2 Output and I/O manager
 
@@ -489,7 +489,7 @@ The feedback level decides every action Ares blocks at run time. In a precompile
 
 Every text exists in English and German.
 
-At `HIGH`, a blocked action inside another failure shows its full message first, and the failure around it follows as a suppressed one. This covers a blocked action in a static initialiser, which Java wraps in an `ExceptionInInitializerError`. A failure whose own text already holds the message keeps its report, except an abort: a test whose abort carries a blocked action fails. Java answers every later use of a class whose initialiser failed with a `NoClassDefFoundError`. That error holds no blocked action, so only the first use shows the message.
+At `HIGH`, a blocked action inside another failure shows its full message first, and the failure around it follows as a suppressed one. This covers a blocked action in a static initialiser, which Java wraps in an `ExceptionInInitializerError`. A failure whose own text already holds the message keeps its report, except an abort: a test whose abort carries a blocked action fails. Java answers every later use of a class whose initialiser failed with a `NoClassDefFoundError`. That error only quotes the blocked action. `HIGH` shows that error unchanged, and `DEBUG` shows the quoted text without a hint. `MEDIUM`, `LOW` and `onlyPrivilegedExceptionsAreReported` show the `LOW` text, since the quote does not name the kind of action.
 
 Errors in Ares itself (`Reason: Ares-Code`) are never shortened and never get a hint. A student who creates an exception that looks like a blocked action gets no special treatment: only the exceptions Ares's own checks create follow the level.
 
@@ -510,6 +510,8 @@ Ares writes no such line for a hidden test. It writes none for a public test eit
 
 A refusal because the project does not fit the policy, such as a class outside the supervised package, always shows its full message, even at `LOW` or with `onlyPrivilegedExceptionsAreReported`. It names what has to be corrected before any test can run.
 
+A precompile exercise runs its generated architecture checks once before the first test. If one of them finds a blocked action, no test runs, and the message follows the level too: at `MEDIUM` and `LOW` it is the `LOW` text, without the name of the check.
+
 Ares spends at most two seconds searching a failure for a blocked action, and at most two more preparing its report. When student code inside the failure takes longer, for example a message that never returns, the student sees only the blocked action Ares found, or else that the failure could not be read. If that code ignores Ares's request to stop, Ares ends the test run, as it does for a test that ignores its strict timeout. At `MEDIUM` and `LOW`, Ares shows that a failure could not be read when student code changes any method of the failure, such as `getMessage`, `toString` or the reason of a file-system failure. The same holds when a group of AssertJ failures holds a list or a member written by the student. JUnit's and AssertJ's own assertion failures keep their text, JUnit 4's `assertEquals` included. AssertJ's `assumeThat` and JUnit 4's `Assume` build their text from the tested value, so at `MEDIUM` and `LOW` a failed one skips its test with the same fixed text.
 
 The block below is an excerpt. Paste it under `regardingTheSupervisedCode`, indented two spaces, beside `theFollowingResourceAccessesArePermitted`, in a policy that declares `thisPolicyFileCompliesToThePolicyVersion: 2`, as the complete structure in 7.2 shows. At the root of the file, Ares refuses it as an unknown key.
@@ -522,7 +524,7 @@ theFollowingTestBehaviorIsConfigured:
     theSecurityViolationFeedbackLevelIs: LOW
 ```
 
-**Precompile:** the generator writes the three values as constants and a JUnit extension, but only when privileged-only reporting is on or the level is not `HIGH`. Otherwise JUnit shows each failure as it is, so a blocked action inside another failure appears only in its cause chain, after `Caused by:`. At `MEDIUM` and `LOW`, the extension shows a recognised blocked action only as the fixed texts above, the `MEDIUM` phrase chosen from the blocked action's kind, and never with the exception's own text. Without privileged-only reporting, a failure that holds no recognised blocked action keeps its own message there too. Below `HIGH` without privileged-only reporting, the search for a blocked action does not always reach the end of a failure. It stops at 256 attached failures, and it skips the cause of a failure whose class declares its own `getCause`, and the members of an `assertAll` group that do not come from opentest4j's own method. Such a `getCause` could run student code, so the search does not call it. It still reads the cause of an `InvocationTargetException`, an `UndeclaredThrowableException`, and a `NamingException` that keeps its own `getRootCause`. When the search still finds a recognised blocked action elsewhere, such as in a suppressed failure, that action shows as above. Otherwise the failure shows its type alone, even when it holds no blocked action. An aborted test, such as one whose assumption failed, stays aborted instead and shows none of its own reason, at most its type. Without privileged-only reporting, the extension copies a failure without a blocked action before JUnit reads it, so the copy decides what the student sees. The copy shows a failure's type alone, without its text, when reading that text could run student code. That is the case when a class of the failure from outside the Java runtime and opentest4j replaces a method one of their classes above it declares. Examples are `getMessage`, `toString` and `FileSystemException.getReason`. The same holds when the failure's class builds its own text and its cause is such a failure, and for an `assertAll` group with such a member. It holds too for causes and groups nested deeper than eight levels. A replaced `getStackTrace` drops the stack as well. The copy applies this to every failure it holds as well, and it takes over at most 256 of them; beyond that, the whole failure shows its type alone. With privileged-only reporting on, a blocked action anywhere in a failure shows only the `MEDIUM` text, or the `LOW` text at `LOW`. That holds as well for one held as a cause, a suppressed failure or an `assertAll` member, as far as the search for it reaches. The search visits at most 256 attached failures and skips a part it cannot read. A blocked action it misses there is not shown: the failure shows the message of `theFailureMessageForOtherExceptionsIs` instead, and none of its own text. Its own message names a target the student chose, so the student sees neither it nor the failure around it. This privileged-only rule covers only the actions the copied checks block. A failing generated architecture test follows the level alone, whether privileged-only reporting is on or not, and the extension searches no failure it holds. At `HIGH` it keeps its full report, at `DEBUG` its report with the category hint, and at `MEDIUM` and `LOW` it shows the `LOW` text. A fixed rule, such as using reflection, gets no hint. Without privileged-only reporting, `DEBUG` shows a recognised blocked action's own message and stack. It adds the hint built from the action's parts, each cut to 200 characters; a target that reaches that length gets only the category. The generated hint names the policy file the generator read, such as `the security policy SecurityPolicy.yaml`. A failure that only wraps one shows the blocked action alone. In a generated exercise the copied checks sit in the exercise's own package, so a student class placed there could create such an exception. At `MEDIUM` and `LOW`, and with privileged-only reporting on, the most it can show is its kind of action; at `HIGH` and `DEBUG` without privileged-only reporting, its own message. A generated architecture test keeps the text of an error in Ares itself that the copied Ares classes raise, a plain `SecurityException` naming the reason `Ares-Code`, at every level. A refusal they raise because of student code, such as a compiled class declaring an invalid package, names the reason `Student-Code` and follows the level like a blocked access. The extension shortens a report that only quotes `Reason: Ares-Code`, such as one naming a source file a student chose, like any other. One failure keeps its own message: one thrown by another extension's callback, such as an instructor's `BeforeEachCallback`, because JUnit hands it to no extension that could replace it. Keep student code out of such callbacks. With privileged-only reporting on, a replaced failure is an `AssertionError` showing only the fixed message, such as `Something went wrong.`, as Ares reports it outside Precompile, and a test that ran out of time shows `Ares Security Error (Reason: Student-Code; Stage: Execution): The test timed out.`
+**Precompile:** the generator writes the three values as constants and a JUnit extension. For the default values it does so only when it is certain that the exercise uses JUnit 5.12 and Java 16 or newer, and that its JUnit settings do not contradict the extension. Otherwise JUnit shows each failure as it is, so a blocked action inside another failure appears only in its cause chain, after `Caused by:`. With the extension, `HIGH` puts the blocked action first, as in Postcompile, and adds the failure around it as a suppressed one. At `MEDIUM` and `LOW`, the extension shows a recognised blocked action only as the fixed texts above, the `MEDIUM` phrase chosen from the blocked action's kind, and never with the exception's own text. Without privileged-only reporting, a failure that holds no recognised blocked action keeps its own message there too. Without privileged-only reporting, the search for a blocked action does not always reach the end of a failure. It stops at 256 attached failures, and it skips the cause of a failure whose class declares its own `getCause`, and the members of an `assertAll` group that do not come from opentest4j's own method. Such a `getCause` could run student code, so the search does not call it. It still reads the cause of an `InvocationTargetException`, an `UndeclaredThrowableException`, and a `NamingException` that keeps its own `getRootCause`. When the search still finds a recognised blocked action elsewhere, such as in a suppressed failure, that action shows as above. Otherwise the failure shows its type alone, even when it holds no blocked action. An aborted test, such as one whose assumption failed, stays aborted instead and shows none of its own reason, at most its type. Without privileged-only reporting, the extension copies a failure without a blocked action before JUnit reads it, so the copy decides what the student sees. The copy shows a failure's type alone, without its text, when reading that text could run student code. That is the case when a class of the failure from outside the Java runtime and opentest4j replaces a method one of their classes above it declares. Examples are `getMessage`, `toString` and `FileSystemException.getReason`. The same holds when the failure's class builds its own text and its cause is such a failure, and for an `assertAll` group with such a member. It holds too for causes and groups nested deeper than eight levels. A replaced `getStackTrace` drops the stack as well. The copy applies this to every failure it holds as well, and it takes over at most 256 of them; beyond that, the whole failure shows its type alone. With privileged-only reporting on, a blocked action anywhere in a failure shows only the `MEDIUM` text, or the `LOW` text at `LOW`. That holds as well for one held as a cause, a suppressed failure or an `assertAll` member, as far as the search for it reaches. The search visits at most 256 attached failures and skips a part it cannot read. A blocked action it misses there is not shown: the failure shows the message of `theFailureMessageForOtherExceptionsIs` instead, and none of its own text. Its own message names a target the student chose, so the student sees neither it nor the failure around it. This privileged-only rule covers only the actions the copied checks block. A failing generated architecture test follows the level alone, whether privileged-only reporting is on or not, and the extension searches no failure it holds. At `HIGH` it keeps its full report, at `DEBUG` its report with the category hint, and at `MEDIUM` and `LOW` it shows the `LOW` text. A fixed rule, such as using reflection, gets no hint. Without privileged-only reporting, `DEBUG` shows a recognised blocked action's own message and stack. It adds the hint built from the action's parts, each cut to 200 characters; a target that reaches that length gets only the category. The generated hint names the policy file the generator read, such as `the security policy SecurityPolicy.yaml`. A failure that only wraps one shows the blocked action alone. In a generated exercise the copied checks sit in the exercise's own package, so a student class placed there could create such an exception. At `MEDIUM` and `LOW`, and with privileged-only reporting on, the most it can show is its kind of action; at `HIGH` and `DEBUG` without privileged-only reporting, its own message. A generated architecture test keeps the text of an error in Ares itself that the copied Ares classes raise, a plain `SecurityException` naming the reason `Ares-Code`, at every level. A refusal they raise because of student code, such as a compiled class declaring an invalid package, names the reason `Student-Code` and follows the level like a blocked access. The extension shortens a report that only quotes `Reason: Ares-Code`, such as one naming a source file a student chose, like any other. One failure keeps its own message: one thrown by another extension's callback, such as an instructor's `BeforeEachCallback`, because JUnit hands it to no extension that could replace it. Keep student code out of such callbacks. With privileged-only reporting on, a replaced failure is an `AssertionError` showing only the fixed message, such as `Something went wrong.`, as Ares reports it outside Precompile. A test that ran out of time still names its time limit.
 
 #### 7.7.4 Visibility and schedule
 
@@ -647,27 +649,21 @@ regardingFileSystemInteractions:
 
 ### 8.2 Network Permissions
 
-Controls network connections. This section shows version 1, whose entries have three flags. In a
-version 2 file an entry has only `onTheHost` and `onThePort` and allows all three actions, and waiting
-for connections has a list of its own, `regardingNetworkListeners`. The
+Controls network connections. This section shows version 2, where an entry allows connecting, sending
+and receiving, and waiting for connections has a list of its own, `regardingNetworkListeners`. In a
+version 1 file every entry needs three flags as well: `openConnections`, `sendData` and `receiveData`. The
 [network reference](/instructor/policy-reference/network-system-access) describes both.
 
 ```yaml
 regardingNetworkConnections:
   - onTheHost: "api.example.com"
     onThePort: 443
-    openConnections: true
-    sendData: true
-    receiveData: true
 ```
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `onTheHost` | text | A DNS name, an IPv4 or IPv6 address, `localhost`, or `*` for every host. A DNS name permits its subdomains as well: `example.com` covers `api.example.com` |
+| `onTheHost` | text | A DNS name, an IPv4 or IPv6 address, `localhost`, or `*` for every host. A DNS name with a dot permits its subdomains as well: `example.com` covers `api.example.com` |
 | `onThePort` | number (0–65535) | Port number between 0 and 65535; `0` permits every port |
-| `openConnections` | true/false | Allow opening connections |
-| `sendData` | true/false | Allow sending data |
-| `receiveData` | true/false | Allow receiving data |
 
 **Example 1: Allow HTTP requests to a specific API**
 
@@ -675,9 +671,6 @@ regardingNetworkConnections:
 regardingNetworkConnections:
   - onTheHost: "api.openweathermap.org"
     onThePort: 443
-    openConnections: true
-    sendData: true
-    receiveData: true
 ```
 
 **Example 2: Allow localhost connections for testing**
@@ -686,9 +679,6 @@ regardingNetworkConnections:
 regardingNetworkConnections:
   - onTheHost: "localhost"
     onThePort: 8080
-    openConnections: true
-    sendData: true
-    receiveData: true
 ```
 
 ### 8.3 Command Permissions
@@ -811,7 +801,7 @@ regardingPackageImports:
 
 ### 8.6 Timeout Permissions
 
-Declares an intended maximum execution time in milliseconds. **In Ares 2.2.2 this declaration does not yet take effect**; see the note below.
+Declares an intended maximum execution time in milliseconds. **In Ares 2.3.0 this declaration does not yet take effect**; see the note below.
 
 ```yaml
 regardingTimeouts:
@@ -836,7 +826,7 @@ regardingTimeouts:
   - timeout: 60000
 ```
 
-> **Not in effect yet.** `regardingTimeouts` is parsed and validated into the policy model, but the resulting limit becomes a **Phobos** test case. Phobos is the test-case family covering the file-system, network and timeout domains, and in Ares 2.2.2 it is a generation-only stage: Ares writes those cases out, but the in-process execution path used by the JUnit extension does not dispatch them yet. That migration is still in progress. A timeout expressed here therefore does not bound test execution today, whether the list is populated or empty. Use [`regardingTheStrictTimeoutForTheTestCases`](#77-test-behaviour-configuration) in the policy, or `@StrictTimeout` on the test class or method, wherever a deadline is required. The policy setting needs Ares 2.3.0; on Ares 2.2.2, use `@StrictTimeout`. The list must still be present in the file, because all six resource-access lists are structurally required; `regardingTimeouts: []` is the clearest form unless you want to record an intended value for a later release.
+> **Not in effect yet.** `regardingTimeouts` is parsed and validated into the policy model, but the resulting limit becomes a **Phobos** test case. Phobos is the test-case family covering the file-system, network and timeout domains, and in Ares 2.3.0 it is a generation-only stage: Ares writes those cases out, but the in-process execution path used by the JUnit extension does not dispatch them yet. That migration is still in progress. A timeout expressed here therefore does not bound test execution today, whether the list is populated or empty. Use [`regardingTheStrictTimeoutForTheTestCases`](#77-test-behaviour-configuration) in the policy, or `@StrictTimeout` on the test class or method, wherever a deadline is required. The policy setting needs Ares 2.3.0; on Ares 2.2.2, use `@StrictTimeout`. The list must still be present in the file, because all six resource-access lists are structurally required; `regardingTimeouts: []` is the clearest form unless you want to record an intended value for a later release.
 
 ### 8.7 Internal Record: `ClassPermission`
 

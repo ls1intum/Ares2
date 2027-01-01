@@ -480,15 +480,38 @@ public class CustomCallgraphBuilder {
 		return Set.copyOf(roots);
 	}
 
+	/**
+	 * Finds the outermost project around a class output folder. Without a project
+	 * file above it, as in a Gradle build that has only a build.gradle, the project
+	 * is the module itself, so the search never covers the whole file system.
+	 *
+	 * @param outputRoot the class output folder
+	 * @return the project's folder
+	 */
 	private static Path containingProjectRoot(Path outputRoot) {
 		Path candidate = outputRoot;
-		while (candidate.getParent() != null && !isProjectDirectory(candidate)) {
+		while (candidate != null && !isProjectDirectory(candidate)) {
 			candidate = candidate.getParent();
+		}
+		if (candidate == null) {
+			return moduleFolderOf(outputRoot);
 		}
 		while (candidate.getParent() != null && isProjectDirectory(candidate.getParent())) {
 			candidate = candidate.getParent();
 		}
 		return candidate;
+	}
+
+	/**
+	 * Returns the module a class output folder belongs to: two folders above
+	 * Maven's target/classes, four above Gradle's build/classes/java/main.
+	 *
+	 * @param outputRoot the class output folder, as {@link #outputRootOf} finds it
+	 * @return the module's folder
+	 */
+	private static Path moduleFolderOf(Path outputRoot) {
+		Path mavenModule = outputRoot.resolve("../..").normalize();
+		return outputRoot.getParent().endsWith("target") ? mavenModule : mavenModule.resolve("../..").normalize();
 	}
 
 	private static boolean isProjectDirectory(Path path) {

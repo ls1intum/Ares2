@@ -28,10 +28,9 @@ enforcement settings are static fields in the bootstrap class loader.
 **Precompile.** Ares runs once as an external tool, reads the policy, and copies a self-contained
 set of security test cases, aspects, configuration and the Ares classes it needs into the
 exercise. The target project then needs no Ares dependency of its own. One generated set applies
-to every test in the project, and changing the policy means regenerating and rebuilding. The allowed
-number of threads holds for all tests of one JVM together, not for each test anew. A copied
-guard runs before the first test and stops the whole run if the runtime checks are missing or a
-generated architecture check fails, so no student code runs unchecked. The Precompile pages
+to every test in the project, and changing the policy means regenerating and rebuilding. A copied
+guard runs before the first test. It stops the whole run if the runtime checks are missing. If a
+generated architecture check fails, every test fails with the reason and none of its code runs. The Precompile pages
 cover the `_INSTRUMENTATION` configurations; they give no build wiring for `_ASPECTJ`, and an
 `_ASPECTJ` exercise whose student classes were not woven runs no test.
 
@@ -116,7 +115,7 @@ trusts and be trusted along with it.
 | **`ProgrammingLanguageConfiguration`** | An enum encoding the combination of build tool, static analysis framework and runtime enforcement mechanism. |
 | **Classifier (`:agent`)** | A Maven/Gradle coordinate qualifier selecting a variant of an artefact. The `:agent` classifier selects the agent JAR, which carries the `Premain-Class` manifest entry and needs no repackaging. |
 | **Reserved package** | A package prefix that student code may not declare, because Ares trusts that identity by name. Enforced by the build, see the reserved-package step. |
-| **Phobos** | A test-case family covering the file-system, network and timeout domains. Ares 2.2.2 generates Phobos cases but does not yet dispatch them from the in-process execution path, so a policy timeout does not bound a test today. Use `@StrictTimeout` for a deadline. |
+| **Phobos** | A test-case family covering the file-system, network and timeout domains. Ares 2.3.0 generates Phobos cases but does not yet dispatch them from the in-process execution path, so a policy timeout does not bound a test today. Use `@StrictTimeout` for a deadline. |
 | **`@StrictTimeout`** | The annotation that bounds test execution. Applied to a test class or method, and unchanged from Ares 1 apart from its package. |
 | **Positive / negative control** | The paired checks of the two controls above: one permitted operation that must succeed, one forbidden operation that must be rejected. Neither alone demonstrates that enforcement works. |
 

@@ -35,7 +35,7 @@ The file has two main parts: metadata describing the supervised code, and resour
 rules that define the sandbox policy.
 
 ```yaml
-thisPolicyFileCompliesToThePolicyVersion: 1
+thisPolicyFileCompliesToThePolicyVersion: 2
 regardingTheSupervisedCode:
   theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_WALA_AND_ASPECTJ
   theSupervisedCodeUsesTheFollowingPackage: "de.tum.cit.ase.aresUI"
@@ -57,9 +57,6 @@ regardingTheSupervisedCode:
     regardingNetworkConnections:
       - onTheHost: "www.example.com"
         onThePort: 80
-        openConnections: true
-        sendData: true
-        receiveData: true
 
     regardingCommandExecutions:
       - executeTheCommand: "ls"
@@ -166,8 +163,8 @@ unguarded test makes in the usual way stays unchecked.
 ## Classes outside the supervised package
 
 Ares checks the classes of the supervised package only. A class beside it, such as `org.evil.Evil`
-next to `org.example`, runs outside these checks. In Postcompile mode with a policy, Ares therefore
-refuses every test if the compiled production output holds a class outside the supervised package.
+next to `org.example`, runs outside these checks. With a policy, Ares therefore refuses
+every test if the compiled production output holds a class outside the supervised package.
 The refusal names the class. Ares refuses a class without a package as well, such as a
 `Scratch.java` a student left in the source folder. Generated sources and further source folders
 count too, since the build compiles them to the same output, and so does a `.class` file you keep
@@ -180,8 +177,8 @@ Ares analyses the output of Java only. Among the resources of a Gradle project, 
 a `.class` file of the supervised package as well. An exact copy of a class in the output of Java is
 no problem.
 
-Precompile mode does not check this. There you have to make sure yourself that the project holds no
-class outside the supervised package.
+Precompile mode checks the same before the first test. If it finds such a class, no test runs at all
+and the message names the class.
 
 If your exercise has such a class of your own, choose one of these ways:
 

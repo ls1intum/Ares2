@@ -20,7 +20,7 @@ own work grading instructions and escape every check.
 
 > **Audience:** IT-Education experts with no security background.
 > **Scope:** All classes inside `de.tum.cit.ase.ares.api.securitytest` — the abstract factory/builder, the Java-specific factory, and the `creator`, `essentialModel`, `executer`, `writer`, `projectScanner`, and `specific` sub-packages.
-> **Ares Version:** 2.2.2
+> **Ares Version:** 2.3.0
 
 **Related documentation:**
 - [Security Policy Manual](../policy/security-policy-manual.md) — how to write a security policy YAML file
@@ -530,7 +530,7 @@ Step 1 is skipped entirely when the discovered source roots are not known to be 
 > - a class file under `META-INF/versions`;
 > - an output root that exists but cannot be read.
 >
-> The importer never reads `module-info.class`, so the check does not count it. This runs on the policy-free path only. With a policy, `SupervisedScopeCheck` refuses a class outside the pinned package in the same output, wherever `withinPath` may point. It refuses such a class in Gradle's further output folders too, `build/resources/main` and those of other languages, such as `build/classes/kotlin/main`. Among the resources it refuses a class of the pinned package as well, unless it equals the one in the output of Java. It leaves only Ares' own packages and exempted classes out. Only `executeTestCases()` calls it, so Precompile does not check this.
+> The importer never reads `module-info.class`, so the check does not count it. This runs on the policy-free path only. With a policy, `SupervisedScopeCheck` refuses a class outside the pinned package in the same output, wherever `withinPath` may point. It refuses such a class in Gradle's further output folders too, `build/resources/main` and those of other languages, such as `build/classes/kotlin/main`. Among the resources it refuses a class of the pinned package as well, unless it equals the one in the output of Java. It leaves only Ares' own packages and exempted classes out. Only `executeTestCases()` calls it. In Precompile the copied `PrecompileGuard` checks the same through `JavaArchunitSupervisedClasses.requireEveryClassSupervised` before the first test.
 >
 > **An output root holding nothing passes, with a warning, and so does one holding only `package-info` or `module-info`.** There is then no supervisable class, so enforcement is vacuous rather than mis-scoped, and an exercise whose supervised package is still empty must not fail for being empty. That log line is the only signal, and a suite that analyses nothing reports success.
 >
@@ -648,7 +648,7 @@ The following diagram shows the end-to-end flow from a `SecurityPolicy` object t
 **1. Instructor writes `SecurityConfiguration.yaml`:**
 
 ```yaml
-thisPolicyFileCompliesToThePolicyVersion: 1
+thisPolicyFileCompliesToThePolicyVersion: 2
 regardingTheSupervisedCode:
   theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_GRADLE_WALA_AND_INSTRUMENTATION
   theSupervisedCodeUsesTheFollowingPackage: com.student

@@ -14,11 +14,6 @@ page that allows anything of one kind ends the desk clearing for that kind.
 [Who is who](/instructor/who-is-who)
 :::
 
-:::note[Key names are proposals]
-`basedOnTheFollowingPresets`, `extendsThePolicyFile`, `@Policy(presets)` and the preset names
-below are still a proposal and can change before release.
-:::
-
 ## The situation
 
 Several exercises use the same library, such as Mockito, or the same course-wide permissions.
@@ -27,7 +22,7 @@ Writing those entries again in every `security-policy.yaml` is tedious and easy 
 ## The policy fragment
 
 ```yaml title="security-policy.yaml"
-thisPolicyFileCompliesToThePolicyVersion: 1
+thisPolicyFileCompliesToThePolicyVersion: 2
 basedOnTheFollowingPresets: [MOCKITO, JUNIT]
 regardingTheSupervisedCode:
   theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ

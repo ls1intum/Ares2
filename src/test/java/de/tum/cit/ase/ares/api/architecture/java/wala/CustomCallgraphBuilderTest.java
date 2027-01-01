@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import com.ibm.wala.ipa.cha.ClassHierarchy;
 import com.ibm.wala.types.ClassLoaderReference;
@@ -1735,22 +1736,25 @@ public class CustomCallgraphBuilderTest {
 	}
 
 	/**
-	 * Outside every Maven or Gradle project, the search for the project around an
-	 * output folder climbs to the root of the file system and stops there.
+	 * Without a pom.xml or Gradle settings file above an output folder, the project
+	 * is the folder holding that output, never the root of the file system.
 	 *
+	 * @param outputFolder the output folder of the build tool
 	 * @throws Throwable if the helper fails
 	 */
-	@Test
-	void climbsToTheFileSystemRootOutsideEveryProject() throws Throwable {
-		Path output = Files.createDirectories(temporaryDirectory.resolve("loose/target/classes"));
+	@ParameterizedTest
+	@ValueSource(strings = { "target/classes", "target/test-classes", "build/classes/java/main",
+			"build/classes/java/test" })
+	void staysInTheModuleWithoutAProjectFile(String outputFolder) throws Throwable {
+		Path module = Files.createDirectories(temporaryDirectory.resolve("loose"));
+		Path output = Files.createDirectories(module.resolve(outputFolder));
 		Assumptions.assumeTrue(output.getRoot() != null && java.util.stream.Stream.iterate(output, Path::getParent)
 				.takeWhile(java.util.Objects::nonNull)
 				.noneMatch(path -> java.util.stream.Stream.of("pom.xml", "settings.gradle", "settings.gradle.kts")
 						.anyMatch(marker -> Files.isRegularFile(path.resolve(marker)))),
 				"a folder above the temporary folder holds a project");
 
-		Assertions.assertEquals(output.getRoot(),
-				callHelper("containingProjectRoot", new Class<?>[] { Path.class }, output));
+		Assertions.assertEquals(module, callHelper("containingProjectRoot", new Class<?>[] { Path.class }, output));
 	}
 
 	/**

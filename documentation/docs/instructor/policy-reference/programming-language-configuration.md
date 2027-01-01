@@ -24,7 +24,7 @@ same example file, so reading them in order walks it from top to bottom.
 
 ```yaml title="security-policy.yaml"
 # policy-focus-start
-thisPolicyFileCompliesToThePolicyVersion: 1
+thisPolicyFileCompliesToThePolicyVersion: 2
 regardingTheSupervisedCode:
   theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_WALA_AND_ASPECTJ
   theSupervisedCodeUsesTheFollowingPackage: "org.example"
@@ -47,9 +47,6 @@ regardingTheSupervisedCode:
     regardingNetworkConnections:
       - onTheHost: "www.example.com"
         onThePort: 80
-        openConnections: true
-        sendData: true
-        receiveData: true
 
     regardingCommandExecutions:
       - executeTheCommand: "ls"
@@ -74,7 +71,7 @@ The root version field is implemented by `SecurityPolicy`, everything else by `S
 
 | Field | Datatype | Explanation | Example | Regex or Range |
 | --- | --- | --- | --- | --- |
-| `thisPolicyFileCompliesToThePolicyVersion` | `int` | The policy format the file is written against. This is a root field, a sibling of `regardingTheSupervisedCode` rather than one of its members, which is why it sits above it in the example. Required. | `1` | `1` or `2`. Any other value, and any file that omits the field, is rejected on load. |
+| `thisPolicyFileCompliesToThePolicyVersion` | `int` | The policy format the file is written against. This is a root field, a sibling of `regardingTheSupervisedCode` rather than one of its members, which is why it sits above it in the example. Required. | `2` | `1` or `2`. Any other value, and any file that omits the field, is rejected on load. |
 | `theFollowingProgrammingLanguageConfigurationIsUsed` | enum `ProgrammingLanguageConfiguration` | Selects the whole supervision pipeline: build system, static analysis tool and dynamic analysis backend. Required. | `JAVA_USING_MAVEN_WALA_AND_ASPECTJ` | `^JAVA_USING_(?:MAVEN\|GRADLE)_(?:ARCHUNIT\|WALA)_AND_(?:ASPECTJ\|INSTRUMENTATION)$` |
 | `theSupervisedCodeUsesTheFollowingPackage` | `String` | The root package holding the student code to supervise. **Required whenever a policy file is used.** The schema tolerates its absence, but the run then refuses to start rather than scanning for it. | `org.example` | `JAVA_PACKAGE_PATTERN`: a dot-separated Java package name, each segment a Java identifier that is not a reserved word (`\p{javaJavaIdentifierStart}\p{javaJavaIdentifierPart}*`) |
 | `theMainClassInsideThisPackageIs` | `String` (nullable) | The simple name of the main class of the student code. No check reads it: the call graph starts from every method of the student classes, so a name that matches no class changes nothing. Omitting it is safe. | `Main` | `JAVA_CLASS_NAME_PATTERN`: a single Java type name, excluding `var`, `yield`, `record`, `sealed` and `permits` |

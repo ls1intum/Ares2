@@ -67,12 +67,19 @@ final class FailureReportingSources {
 	private static final String POLICY_FILE = "@POLICY_FILE@";
 
 	/**
+	 * Placeholder for how long the strict timeout lets a test run, a Java literal
+	 * or {@code null} without one.
+	 */
+	private static final String TIMEOUT_LENGTH = "@TIMEOUT_LENGTH@";
+
+	/**
 	 * Placeholder for whether the policy's version has rules for ports to wait on.
 	 */
 	private static final String LISTENER_RULES = "@LISTENER_RULES@";
 
 	/**
-	 * Source text of the JUnit Jupiter hook, before the placeholders are filled.
+	 * Source text of the JUnit Jupiter hook, before the placeholders are filled. It
+	 * goes on in {@link #JUPITER_HOOK_COPY_SOURCE}.
 	 */
 	private static final String JUPITER_HOOK_SOURCE = """
 			package de.tum.cit.ase.ares.generated;
@@ -198,7 +205,12 @@ final class FailureReportingSources {
 							&& !type.equals("@PACKAGE@.ares.api.architecture.java.wala.JavaWalaTestCase")) {
 						return null;
 					}
-					return switch (context.getTestMethod().map(Method::getName).orElse("")) {
+					return categoryOfCheck(context.getTestMethod().map(Method::getName).orElse(""));
+				}
+
+				/** The policy category a generated architecture check belongs to, by its method name. */
+				private static String categoryOfCheck(String check) {
+					return switch (check) {
 					case "filesystemsShouldNotBeAccessed" -> "regardingFileSystemInteractions";
 					case "networkSystemShouldNotBeAccessed" -> "regardingNetworkConnections";
 					case "commandSystemShouldNotBeAccessed" -> "regardingCommandExecutions";
@@ -206,6 +218,18 @@ final class FailureReportingSources {
 					case "packageImportShouldNotBeAccessed" -> "regardingPackageImports";
 					default -> "theFollowingResourceAccessesArePermitted";
 					};
+				}
+
+				/**
+				 * A failed architecture check as the guard reports it, which runs the checks
+				 * before the first test: at the feedback level, as the test itself shows it.
+				 *
+				 * @param check     the method name of the check
+				 * @param throwable the real failure
+				 * @return the failure to report, the same one when it is shown unchanged
+				 */
+				public static Throwable failedCheck(String check, Throwable throwable) {
+					return architectureReplacementFor(throwable, categoryOfCheck(check));
 				}
 
 				/**
@@ -603,12 +627,16 @@ final class FailureReportingSources {
 				 * anywhere in the failure shows only its kind, as at MEDIUM, or less at LOW, a
 				 * skipped test stays skipped without its reason, a timeout shows the fixed
 				 * text, and everything else the policy's message. It runs within a time limit;
-				 * past it the report is the policy's message or the type.
+				 * past it the report is the policy's message or the type. At HIGH without
+				 * privileged-only reporting, {@link #reportShowingTheReason} decides.
 				 *
 				 * @param throwable the real failure
 				 * @return the failure to report
 				 */
 				static Throwable replacementFor(Throwable throwable) {
+					if (showsFailuresAsTheyAre()) {
+						return reportShowingTheReason(throwable);
+					}
 					Throwable fallback = isAbort(throwable) ? new TestAbortedException()
 							: @SETTINGS@.@ENABLED@ ? nonprivilegedFailure()
 									: new DetachedFailure(throwable.getClass().getName(), new StackTraceElement[0]);
@@ -641,7 +669,7 @@ final class FailureReportingSources {
 						return freshMarker(throwable);
 					}
 					if (isStrictTimeout(throwable)) {
-						return @SETTINGS@.@ENABLED@ ? timeoutReplacement() : freshMarker(throwable);
+						return @SETTINGS@.@ENABLED@ ? strictTimeoutReplacement() : freshMarker(throwable);
 					}
 					Throwable violation = violationIn(throwable);
 					if (violation == UNSEARCHED) {
@@ -665,7 +693,22 @@ final class FailureReportingSources {
 					return nonprivilegedFailure();
 				}
 
-				/** The fixed timeout text that privileged-only reporting shows for any timeout. */
+				/**
+				 * How long the strict timeout lets a test run, such as "2 s", or null when the policy
+				 * sets none. It is written into this hook like {@link #FAILURE_MESSAGE}.
+				 */
+				private static final String TIMEOUT_LENGTH = @TIMEOUT_LENGTH@;
+
+				/**
+				 * What privileged-only reporting shows for a test the strict timeout stopped: the
+				 * length the policy sets, never a text of the failure itself.
+				 */
+				private static SecurityException strictTimeoutReplacement() {
+					return TIMEOUT_LENGTH == null ? timeoutReplacement()
+							: new SecurityException(@MESSAGES@.localized("timeout.failure_message", TIMEOUT_LENGTH));
+				}
+
+				/** The fixed text that privileged-only reporting shows for a test's own timeout. */
 				private static SecurityException timeoutReplacement() {
 					return new SecurityException(@MESSAGES@.localized("generated.failure.reporting.timeout"));
 				}
@@ -721,14 +764,15 @@ final class FailureReportingSources {
 				 * causes, suppressed failures and the members of an {@code assertAll} group,
 				 * visiting at most the traversal budget. A part it cannot read is skipped while the
 				 * rest is still searched, so a blocked action elsewhere is found; without one,
-				 * {@link #UNSEARCHED} when the budget ran out first or a part could not be read,
-				 * since a failure above it may quote it.
+				 * a failure of the JVM that quotes one, or {@link #UNSEARCHED} when the budget ran
+				 * out first or a part could not be read, since a failure above it may quote it.
 				 */
 				private static Throwable violationIn(Throwable throwable) {
 					java.util.Set<Throwable> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 					java.util.ArrayDeque<Throwable> pending = new java.util.ArrayDeque<>();
 					pending.add(throwable);
 					boolean complete = true;
+					Throwable quoting = null;
 					while (!pending.isEmpty() && seen.size() < TRAVERSAL_LIMIT) {
 						Throwable current = pending.poll();
 						if (!seen.add(current)) {
@@ -737,10 +781,33 @@ final class FailureReportingSources {
 						if (isViolation(current)) {
 							return current;
 						}
+						if (quoting == null && quotesAViolation(current)) {
+							quoting = current;
+						}
 						boolean causeReadable = safeCauseAccessor(current) || fromGeneratedHooks(current.getClass());
 						complete &= queueAttached(current, causeReadable, pending) && causeReadable;
 					}
+					if (quoting != null) {
+						return quoting;
+					}
 					return pending.isEmpty() && complete ? null : UNSEARCHED;
+				}
+
+				/** The opening of a blocked action's message, in English or in German. */
+				private static final java.util.regex.Pattern STUDENT_CODE_OPENING = java.util.regex.Pattern
+						.compile("Ares (Security Error [(]Reason|Sicherheitsfehler [(]Grund): Student-Code;");
+
+				/**
+				 * Whether a failure is the JVM's answer to using a class again whose initialiser
+				 * failed, and quotes a blocked action: the first failure is then only kept as text,
+				 * between "Exception" and the name of its thread, known by the class before the
+				 * message or by the opening of the message. Its kind stays unknown.
+				 */
+				private static boolean quotesAViolation(Throwable failure) {
+					String text = failure.getClass() == ExceptionInInitializerError.class ? failure.getMessage() : null;
+					return text != null && text.startsWith("Exception ") && text.endsWith("\\"]")
+							&& (QUOTED_VIOLATION.matcher(text).lookingAt()
+									|| STUDENT_CODE_OPENING.matcher(text).find());
 				}
 
 				/** What the search returns when its budget ran out before it saw every attached failure. */
@@ -797,6 +864,11 @@ final class FailureReportingSources {
 						"@PACKAGE@.ares.api.aop.java.aspectj.adviceandpointcut.AresSecurityViolation",
 						"@PACKAGE@.ares.api.aop.java.instrumentation.advice.AresSecurityViolation");
 
+				/** A blocked action as the JVM quotes it, alone or as the cause that others name. */
+				private static final java.util.regex.Pattern QUOTED_VIOLATION = java.util.regex.Pattern.compile(
+						"Exception (?:[^\\\\s:]+: )*(?:" + VIOLATION_TYPES.stream().map(java.util.regex.Pattern::quote)
+								.collect(java.util.stream.Collectors.joining("|")) + "): ");
+
 				/**
 				 * Whether a class is a blocked-action class of the copied Ares checks: named as
 				 * one, final, and either exactly the class this hook's class loader finds under
@@ -849,6 +921,121 @@ final class FailureReportingSources {
 					} catch (RuntimeException | LinkageError faulty) {
 						return null;
 					}
+				}
+
+			""";
+
+	/**
+	 * The rest of that source text, which copies a failure and words a blocked
+	 * action. It is apart because one Java constant cannot hold both.
+	 */
+	private static final String JUPITER_HOOK_COPY_SOURCE = """
+				/**
+				 * Whether the policy shows failures as they are: the level is HIGH and other
+				 * failures are not replaced.
+				 */
+				private static boolean showsFailuresAsTheyAre() {
+					return "HIGH".equals(@SETTINGS@.@LEVEL@) && !@SETTINGS@.@ENABLED@;
+				}
+
+				/**
+				 * The report at HIGH: the failure itself, except that a blocked action inside
+				 * another failure is named first, and that a failure whose text comes from student
+				 * code is copied, so that code cannot break the report. Both steps run within a
+				 * time limit, and past the second one a blocked action is reported alone.
+				 *
+				 * @param throwable the real failure
+				 * @return the failure to report
+				 */
+				private static Throwable reportShowingTheReason(Throwable throwable) {
+					Throwable blocked = bounded(() -> blockedInside(throwable), null);
+					Throwable fallback = blocked != null ? blocked
+							: isAbort(throwable) ? new TestAbortedException()
+									: new DetachedFailure(unreadableTextOf(throwable), new StackTraceElement[0]);
+					return bounded(() -> reportNaming(blocked, throwable), fallback);
+				}
+
+				/**
+				 * The blocked action another failure carries, as a copy of its text and stack, or
+				 * null when the failure carries none or is one itself.
+				 */
+				private static Throwable blockedInside(Throwable throwable) {
+					Throwable violation = isHiddenResult(throwable) ? null : violationIn(throwable);
+					return violation == null || violation == throwable || !isViolation(violation) ? null
+							: fullViolation(violation);
+				}
+
+				/**
+				 * The failure as it is, or a copy where reading it runs student code. When it
+				 * carries a blocked action its own text does not show, that action with the failure
+				 * attached; an abort never stands alone then, since it would skip the test.
+				 */
+				private static Throwable reportNaming(Throwable blocked, Throwable throwable) {
+					if (isHiddenResult(throwable)) {
+						return freshMarker(throwable);
+					}
+					Throwable shown = runsNoStudentCode(throwable) ? throwable : copyOf(throwable);
+					if (blocked == null || !isAbort(shown) && String.valueOf(shown.getMessage()).contains(blocked.getMessage())) {
+						return shown;
+					}
+					blocked.addSuppressed(copyOf(throwable));
+					return blocked;
+				}
+
+				/** The most attached failures the check for student code visits. */
+				private static final int INSPECTION_LIMIT = 10_000;
+
+				/**
+				 * Whether JUnit and the build tool can print a failure and everything attached to it
+				 * without running student code. A failure with too much attached counts as one that
+				 * cannot, and its copy then stops at the budget.
+				 */
+				private static boolean runsNoStudentCode(Throwable throwable) {
+					java.util.Set<Throwable> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+					java.util.ArrayDeque<Throwable> pending = new java.util.ArrayDeque<>();
+					pending.add(throwable);
+					while (!pending.isEmpty()) {
+						Throwable current = pending.poll();
+						if (!seen.add(current)) {
+							continue;
+						}
+						java.util.List<Throwable> members = aggregateMembers(current);
+						if (seen.size() > INSPECTION_LIMIT || members == null || !readableAlone(current)) {
+							return false;
+						}
+						java.util.stream.Stream
+								.of(java.util.stream.Stream.ofNullable(causeOf(current)), java.util.Arrays.stream(current.getSuppressed()),
+										members.stream())
+								.flatMap(attached -> attached).filter(java.util.Objects::nonNull).forEach(pending::add);
+					}
+					return true;
+				}
+
+				/** Whether a failure's own cause, text and stack can be read without running student code. */
+				private static boolean readableAlone(Throwable failure) {
+					return safeCauseAccessor(failure) && reportsSafely(failure) && !overridesTrustedMethod(failure);
+				}
+
+				/**
+				 * The type and text of a failure whose text comes from student code: read here, on
+				 * the bounded worker, and only at HIGH, which hides nothing. The type and a fixed
+				 * note when that code fails.
+				 */
+				private static String textFromStudentCode(Throwable failure) {
+					if (!showsFailuresAsTheyAre()) {
+						return failure.getClass().getName();
+					}
+					try {
+						String text = failure.getMessage();
+						return text == null ? failure.getClass().getName() : failure.getClass().getName() + ": " + text;
+					} catch (Throwable faulty) {
+						return unreadableTextOf(failure);
+					}
+				}
+
+				/** The type of a failure and the fixed note that Ares could not read it. */
+				private static String unreadableTextOf(Throwable failure) {
+					return failure.getClass().getName() + ": " + @MESSAGES@.localized("reporting.failure.uninspectable");
 				}
 
 				/** How long reading a failure for its copy may take, in milliseconds. */
@@ -933,7 +1120,7 @@ final class FailureReportingSources {
 					}
 					java.util.Map<Throwable, Throwable> copies = new java.util.IdentityHashMap<>();
 					Throwable copy = copyOf(failure, copies);
-					return copies.containsKey(TRUNCATED) ? truncated(failure, copy) : copy;
+					return copies.containsKey(TRUNCATED) && !showsFailuresAsTheyAre() ? truncated(failure, copy) : copy;
 				}
 
 				/**
@@ -1065,7 +1252,7 @@ final class FailureReportingSources {
 						StackTraceElement[] stack = trustedAccessor(failure, "getStackTrace") ? failure.getStackTrace()
 								: new StackTraceElement[0];
 						if (!readable(failure, 0, new int[] { TRAVERSAL_LIMIT })) {
-							return detached(failure, type, stack);
+							return detached(failure, textFromStudentCode(failure), stack);
 						}
 						String message = failure.getLocalizedMessage();
 						Throwable rebuilt = rebuilt(failure, message, cause);
@@ -1376,7 +1563,7 @@ final class FailureReportingSources {
 					if ("DEBUG".equals(@SETTINGS@.@LEVEL@) && !@SETTINGS@.@ENABLED@) {
 						Throwable full = fullViolation(violation);
 						String report = String.valueOf(full.getMessage());
-						rendered = new SecurityException("uninspectable".equals(kind) || "protected".equals(kind) ? report
+						rendered = new SecurityException(java.util.Set.of("uninspectable", "protected", "unknown").contains(kind) ? report
 								: report + System.lineSeparator() + hintOf(kind, action, target, report));
 						rendered.setStackTrace(full.getStackTrace());
 					} else {
@@ -1668,7 +1855,7 @@ final class FailureReportingSources {
 	@Nonnull
 	static String jupiterHook(@Nonnull String messagesClass) {
 		return jupiterHook(messagesClass, Optional.empty(), FailureFeedbackConfiguration.DEFAULT_FAILURE_MESSAGE,
-				AresConstants.MINIMUM_POLICY_VERSION);
+				Optional.empty(), AresConstants.MINIMUM_POLICY_VERSION);
 	}
 
 	/**
@@ -1677,15 +1864,18 @@ final class FailureReportingSources {
 	 * @param messagesClass  fully qualified name of the copied {@code Messages}.
 	 * @param policyFile     the policy's file name, empty when it is not known.
 	 * @param failureMessage the policy's message for other failures.
+	 * @param timeoutLength  the strict timeout as messages show it, empty when the
+	 *                       policy sets none.
 	 * @param policyVersion  the version of the policy format, which the hints
 	 *                       follow.
 	 * @return the source text
 	 */
 	@Nonnull
 	static String jupiterHook(@Nonnull String messagesClass, @Nonnull Optional<String> policyFile,
-			@Nonnull String failureMessage, int policyVersion) {
-		return fill(JUPITER_HOOK_SOURCE, messagesClass)
+			@Nonnull String failureMessage, @Nonnull Optional<String> timeoutLength, int policyVersion) {
+		return fill(JUPITER_HOOK_SOURCE.concat(JUPITER_HOOK_COPY_SOURCE), messagesClass)
 				.replace(POLICY_FILE, policyFile.map(FailureReportingSources::javaLiteral).orElse("null"))
+				.replace(TIMEOUT_LENGTH, timeoutLength.map(FailureReportingSources::javaLiteral).orElse("null"))
 				.replace(LISTENER_RULES, String.valueOf(policyVersion >= AresConstants.NETWORK_LISTENER_POLICY_VERSION))
 				.replace(FAILURE_MESSAGE, messageExpression(failureMessage));
 	}

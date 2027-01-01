@@ -86,6 +86,25 @@ class PrecompileThreadMonitorTest {
 	}
 
 	/**
+	 * Where the system's source of random numbers cannot be read, as in a sandbox,
+	 * the JDK gathers its own with a thread. That thread needs no rule, while the
+	 * student's use of a thread is still refused.
+	 *
+	 * @param configuration the build tool and the two Ares modes
+	 * @throws Exception if a file cannot be written or a child cannot be started; a
+	 *                   failing build or launch fails an assertion instead
+	 */
+	@ParameterizedTest
+	@EnumSource(names = { "JAVA_USING_MAVEN_ARCHUNIT_AND_INSTRUMENTATION",
+			"JAVA_USING_MAVEN_WALA_AND_INSTRUMENTATION" })
+	void randomNumbersWorkWithoutTheSystemSource(ProgrammingLanguageConfiguration configuration) throws Exception {
+		String output = launch(configuration, generate(configuration, "", false), "identifier",
+				"-Djava.security.egd=file:/nonexistent");
+		assertTrue(output.contains("IDENTIFIER_MADE"), output);
+		assertRefusedRunningThread(output, "security.advice.denial.reason.no.rule.thread");
+	}
+
+	/**
 	 * With a rule allowing the archive to be read, the student lists its entries
 	 * and reads one; in instrumentation these calls run through the rewritten
 	 * archive calls.
@@ -191,12 +210,13 @@ class PrecompileThreadMonitorTest {
 	 * @param configuration the build tool and the two Ares modes
 	 * @param project       the project folder
 	 * @param exercise      which calls the launcher makes
+	 * @param options       further options of the JVM
 	 * @return the output
 	 * @throws Exception if the launcher cannot be started or its log read; a
 	 *                   failing launch fails an assertion instead
 	 */
-	private static String launch(ProgrammingLanguageConfiguration configuration, Path project, String exercise)
-			throws Exception {
+	private static String launch(ProgrammingLanguageConfiguration configuration, Path project, String exercise,
+			String... options) throws Exception {
 		List<String> command = new ArrayList<>();
 		command.add(JceGeneratedExerciseTest.javaExecutable());
 		ManagementFactory.getRuntimeMXBean().getInputArguments().stream()
@@ -206,6 +226,7 @@ class PrecompileThreadMonitorTest {
 		if (!isAspectJ(configuration)) {
 			command.add("-javaagent:" + project.resolve("agent.jar"));
 		}
+		command.addAll(List.of(options));
 		command.addAll(List.of("-cp",
 				project.resolve("compiled") + java.io.File.pathSeparator + project.resolve("src/test/resources")
 						+ java.io.File.pathSeparator + JceGeneratedExerciseTest.classpath(),
@@ -266,7 +287,7 @@ class PrecompileThreadMonitorTest {
 
 	/**
 	 * The student class: monitor calls on a plain object, on the running thread and
-	 * on a thread of its own task class, and an archive read.
+	 * on a thread of its own task class, a random identifier and an archive read.
 	 *
 	 * @return the source
 	 */
@@ -292,6 +313,13 @@ class PrecompileThreadMonitorTest {
 				            return "CURRENT_THREAD_MONITOR_RETURNED";
 				        } catch (SecurityException denied) {
 				            return "CURRENT_THREAD_MONITOR_DENIED: " + denied.getMessage();
+				        }
+				    }
+				    public static String randomIdentifier() {
+				        try {
+				            return java.util.UUID.randomUUID().toString().isEmpty() ? "IDENTIFIER_EMPTY" : "IDENTIFIER_MADE";
+				        } catch (ExceptionInInitializerError failed) {
+				            return "IDENTIFIER_FAILED: " + failed.getCause();
 				        }
 				    }
 				    public static String allowedThread() throws InterruptedException {
@@ -368,6 +396,8 @@ class PrecompileThreadMonitorTest {
 				        }
 				        if (arguments[0].equals("oneThread")) {
 				            System.out.println(example.monitor.MonitorSubject.allowedThread());
+				        } else if (arguments[0].equals("identifier")) {
+				            System.out.println(example.monitor.MonitorSubject.randomIdentifier());
 				        } else {
 				            System.out.println(example.monitor.MonitorSubject.objectMonitor());
 				        }

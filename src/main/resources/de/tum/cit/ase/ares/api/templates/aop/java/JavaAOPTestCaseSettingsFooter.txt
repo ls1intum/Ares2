@@ -1,4 +1,11 @@
     /**
+     * The policy's thread numbers as written. Creating a thread lowers a copy, so
+     * the next test can start with these again, unless the run was abandoned.
+     */
+    private static volatile int[] THREAD_NUMBERS_OF_THE_POLICY = threadNumberAllowedToBeCreated == null ? null
+            : threadNumberAllowedToBeCreated.clone();
+
+    /**
      * Pins every file permission path when the generated settings are first used,
      * never at build time, and keeps the links the overwrite, create and delete
      * lists name with the very lists they belong to. Under AspectJ it also makes
@@ -19,6 +26,39 @@
         linkEntriesAllowedToBeDeleted = linkEntriesOf(pathsAllowedToBeDeleted, deletedLinks);
         if ("ASPECTJ".equals(aopMode)) {
             pinBuiltInResolver();
+        }
+    }
+
+    /**
+     * Takes every allowance for the rest of the JVM's life, because code of a
+     * timed-out test keeps running. Nothing gives one back.
+     */
+    public static void abandonSupervision() {
+        synchronized (SETTINGS_LOCK) {
+            pathsAllowedToBeRead = null;
+            pathsAllowedToBeOverwritten = null;
+            pathsAllowedToBeCreated = null;
+            pathsAllowedToBeExecuted = null;
+            pathsAllowedToBeDeleted = null;
+            linkEntriesAllowedToBeOverwritten = null;
+            linkEntriesAllowedToBeCreated = null;
+            linkEntriesAllowedToBeDeleted = null;
+            hostsAllowedToBeConnectedTo = null;
+            portsAllowedToBeConnectedTo = null;
+            hostsAllowedToBeSentTo = null;
+            portsAllowedToBeSentTo = null;
+            hostsAllowedToBeReceivedFrom = null;
+            portsAllowedToBeReceivedFrom = null;
+            hostsAllowedToBeReached = null;
+            portsAllowedToBeReached = null;
+            portsAllowedToBeListenedOn = null;
+            sourcesAllowedToBeServed = null;
+            portsAllowedToBeServedOn = null;
+            commandsAllowedToBeExecuted = null;
+            argumentsAllowedToBePassed = null;
+            THREAD_NUMBERS_OF_THE_POLICY = null;
+            threadClassAllowedToBeCreated = null;
+            threadNumberAllowedToBeCreated = null;
         }
     }
 

@@ -153,6 +153,17 @@
 	</Match>
 
 	<!--
+		The generated hook lies in another package of the exercise and fails every test with this
+		very refusal, so the accessor has to be public and has to return it. Changing a refusal,
+		such as its stack trace, allows nothing.
+	-->
+	<Match>
+		<Class name="de.tum.cit.ase.ares.api.securitytest.java.PrecompileGuard"/>
+		<Method name="refusedCode"/>
+		<Bug pattern="MS_EXPOSE_REP"/>
+	</Match>
+
+	<!--
 		This method is a transparent replacement for one Object.wait() invocation. It must call
 		wait exactly once and return with the same semantics as the original call site; introducing
 		a condition loop in the wrapper would change application behaviour. The caller remains

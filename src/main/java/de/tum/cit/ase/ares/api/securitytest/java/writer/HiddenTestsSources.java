@@ -15,6 +15,9 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfigurat
  */
 final class HiddenTestsSources {
 
+	/** Placeholder for the statements that replace the standard streams. */
+	private static final String REPLACING_STREAMS = "@REPLACING_STREAMS@";
+
 	/** Simple name of the generated JUnit extension. */
 	static final String JUPITER_HOOK = "GeneratedHiddenTests";
 
@@ -203,6 +206,13 @@ final class HiddenTestsSources {
 				/** Gives another generated hook a hidden failure without its details. */
 				public static Throwable redactFailure(Throwable failure) {
 					return opaque(failure);
+				}
+
+				/** The result of a hidden test another generated hook does not let run. */
+				static Throwable refused(ExtensionContext context) {
+					return isHeldBack(context)
+							? new HiddenTestScheduled(@MESSAGES@.localized("test_guard.hidden_test_before_deadline_message", @SETTINGS@.@DEADLINE_TEXT@))
+							: new HiddenTestFailure();
 				}
 
 				/**
@@ -1023,8 +1033,7 @@ final class HiddenTestsSources {
 					OutputCapture(boolean install) {
 						installed = install;
 						if (install) {
-							System.setOut(sink);
-							System.setErr(sink);
+							replaceStreams(sink, sink);
 						}
 					}
 
@@ -1032,10 +1041,14 @@ final class HiddenTestsSources {
 					@Override
 					public void close() {
 						if (installed) {
-							System.setOut(previousOut);
-							System.setErr(previousErr);
+							replaceStreams(previousOut, previousErr);
 						}
 						sink.close();
+					}
+
+					/** Replaces the standard streams, unless code of a test did not stop. */
+					private static void replaceStreams(PrintStream out, PrintStream err) {
+						@REPLACING_STREAMS@
 					}
 				}
 
@@ -1324,18 +1337,20 @@ final class HiddenTestsSources {
 	/**
 	 * The JUnit extension's source.
 	 *
-	 * @param messagesClass   fully qualified name of the copied {@code Messages}.
-	 * @param exercisePackage the exercise package Ares writes its generated
-	 *                        security tests below.
-	 * @param hidden          the expression holding the hidden-test list.
-	 * @param shown           the expression holding the public-test list.
+	 * @param messagesClass    fully qualified name of the copied {@code Messages}.
+	 * @param exercisePackage  the exercise package Ares writes its generated
+	 *                         security tests below.
+	 * @param hidden           the expression holding the hidden-test list.
+	 * @param shown            the expression holding the public-test list.
+	 * @param timeoutGenerated whether the strict timeout is generated too.
 	 * @return the source text
 	 */
 	@Nonnull
 	static String jupiterHook(@Nonnull String messagesClass, @Nonnull String exercisePackage, @Nonnull String hidden,
-			@Nonnull String shown) {
+			@Nonnull String shown, boolean timeoutGenerated) {
 		return fill(JUPITER_HOOK_SOURCE.replace(HIDDEN, hidden).replace(PUBLIC, shown), messagesClass)
-				.replace(EXERCISE_PACKAGE, exercisePackage);
+				.replace(EXERCISE_PACKAGE, exercisePackage)
+				.replace(REPLACING_STREAMS, AbandonedRunSources.replacingStreams(timeoutGenerated));
 	}
 
 	/**

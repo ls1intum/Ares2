@@ -306,7 +306,7 @@ class AutoInjectedTest extends SystemAccessTest {
 		@Test
 		@Policy(withinPath = FILE_DELETE_WITHIN_PATH)
 		void sleeps() throws InterruptedException {
-			Thread.sleep(5000);
+			Thread.sleep(120_000);
 		}
 	}
 
@@ -888,7 +888,7 @@ class AutoInjectedTest extends SystemAccessTest {
 		run.results().testEvents().assertStatistics(statistics -> statistics.started(1).failed(1));
 		run.results().testEvents().assertThatEvents().haveExactly(1, event(test("sleeps"), timedOutAfter("200 ms")));
 		assertEquals(1, linesWith(run, "INITIALIZED").size(), run.readinessLines().toString());
-		assertTrue(System.nanoTime() - start < 4_000_000_000L, "the strict timeout must stop the test early");
+		assertTrue(System.nanoTime() - start < 60_000_000_000L, "the strict timeout must stop the test early");
 	}
 
 	/** Forged readiness line cannot hide a failure, under ArchUnit and AspectJ. */

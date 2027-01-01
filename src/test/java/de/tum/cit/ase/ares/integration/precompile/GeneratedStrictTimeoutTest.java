@@ -381,6 +381,22 @@ class GeneratedStrictTimeoutTest {
 	}
 
 	/**
+	 * The second use of a class whose initialiser failed keeps the JVM's own error
+	 * as its cause, since the failure reporting knows a quoted refusal by it.
+	 *
+	 * @throws Exception if the run cannot be set up
+	 */
+	@Test
+	void aLaterUseOfABrokenClassKeepsItsCause() throws Exception {
+		Throwable failure = runJupiter("ReusedClassFixture", Locale.ENGLISH).testEvents().failed().stream().findFirst()
+				.orElseThrow().getRequiredPayload(TestExecutionResult.class).getThrowable().orElseThrow();
+
+		assertThat(failure).isExactlyInstanceOf(NoClassDefFoundError.class);
+		assertThat(failure.getCause()).isExactlyInstanceOf(ExceptionInInitializerError.class)
+				.hasMessageContaining("quoted text");
+	}
+
+	/**
 	 * A failed JUnit 4 or AssertJ assumption still skips a timed test.
 	 *
 	 * @throws Exception if the run cannot be set up
@@ -609,6 +625,9 @@ class GeneratedStrictTimeoutTest {
 		fixture(folder, "AssumptionFixture", "",
 				"@Test void skips() { org.junit.Assume.assumeTrue(\"not yet\", false); }");
 		fixture(folder, "FastFixture", "", "@Test void fast() throws InterruptedException { Thread.sleep(10); }");
+		fixture(folder, "ReusedClassFixture",
+				"static class Broken { static int value = fail(); static int fail() { throw new IllegalStateException(\"quoted text\"); } }",
+				"@Test void usesItTwice() { try { Broken.value++; } catch (ExceptionInInitializerError first) { Broken.value++; } }");
 		fixture(folder, "OwnTimeoutFixture", "",
 				"@Test void fails() throws Exception { throw new java.util.concurrent.TimeoutException(\"client timeout\"); }");
 		fixture(folder, "OwnExecutionFixture", "",

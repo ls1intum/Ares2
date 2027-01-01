@@ -401,7 +401,7 @@ public final class TimeoutUtils {
 	 * @param duration the timeout.
 	 * @return its text; "0 ms" for a zero duration.
 	 */
-	static String formatDuration(Duration duration) {
+	public static String formatDuration(Duration duration) {
 		List<String> parts = new ArrayList<>();
 		long h = duration.toHours();
 		int m = duration.toMinutesPart();

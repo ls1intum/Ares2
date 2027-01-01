@@ -19,8 +19,8 @@ The build succeeds. The task list contains the policy check and the reserved-pac
 > Task :verifyAresReservedPackages
 
 > Task :test
-[Ares] readiness v1 CONFIGURED buildTool=GRADLE aresVersion=2.2.2
-[Ares] readiness v1 INITIALIZED policy=src/test/resources/SecurityPolicy.yaml sha256=… configuration=JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ aresVersion=2.2.2
+[Ares] readiness v1 CONFIGURED buildTool=GRADLE aresVersion=2.3.0
+[Ares] readiness v1 INITIALIZED policy=src/test/resources/SecurityPolicy.yaml sha256=… configuration=JAVA_USING_GRADLE_ARCHUNIT_AND_ASPECTJ aresVersion=2.3.0
 
 BUILD SUCCESSFUL
 ```

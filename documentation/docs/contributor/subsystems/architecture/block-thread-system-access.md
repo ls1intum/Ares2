@@ -734,12 +734,12 @@ The rule check is implemented in `WalaRule.check(CallGraph, Set<ClassPermission>
 
 A genuine violation raises an `AssertionError` with the localised format (`messages.properties` key `security.architecture.method.call.message`):
 ```
-'%s'\n Method <%s> calls method <%s> in (%s.java:%d) accesses <%s>
+'%s'\n Method <%s> calls method <%s> in (%s:%d) accesses <%s>
 ```
-with the arguments (rule name, caller signature, forbidden signature, declaring class of the forbidden method, line number, entry-point signature). WALA's JVM-descriptor signatures are converted to source form (`formatJvmSignature`) so the message matches ArchUnit's output format. Example:
+with the arguments (rule name, caller signature, forbidden signature, source file of the caller, line of its call, entry-point signature). WALA's JVM-descriptor signatures are converted to source form (`formatJvmSignature`) so the message matches ArchUnit's output format. Example:
 ```
 'Manipulates threads'
- Method <de.student.StudentCode.processAsync()> calls method <java.util.concurrent.ExecutorService.submit(java.lang.Runnable)> in (ExecutorService.java:15) accesses <de.student.StudentCode.processAsync()>
+ Method <de.student.StudentCode.processAsync()> calls method <java.util.concurrent.ExecutorService.submit(java.lang.Runnable)> in (StudentCode.java:15) accesses <de.student.StudentCode.processAsync()>
 ```
 
 **Example Reachability Detection:**
@@ -1057,7 +1057,7 @@ Method <de.student.StudentCode.processAsync()> calls method <java.util.concurren
 **Violation Example (raw AssertionError before conversion; format `security.architecture.method.call.message`):**
 ```
 'Manipulates threads'
- Method <de.student.StudentCode.processAsync()> calls method <java.util.concurrent.ThreadPoolExecutor.execute(java.lang.Runnable)> in (ThreadPoolExecutor.java:15) accesses <de.student.StudentCode.processAsync()>
+ Method <de.student.StudentCode.processAsync()> calls method <java.util.concurrent.ThreadPoolExecutor.execute(java.lang.Runnable)> in (StudentCode.java:15) accesses <de.student.StudentCode.processAsync()>
 ```
 
 **Best For:**
@@ -1108,7 +1108,7 @@ java.util.Collection.parallelStream()
     <dependency>
         <groupId>de.tum.cit.ase</groupId>
         <artifactId>ares</artifactId>
-        <version>2.2.2</version>
+        <version>2.3.0</version>
     </dependency>
 </dependencies>
 ```

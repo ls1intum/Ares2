@@ -269,8 +269,9 @@ public final class ReportingUtils {
 	 * the feedback level, the fixed text when the failure may hide one, and
 	 * otherwise the failure sanitised within the bound.
 	 */
-	private static Throwable inspectedReport(Throwable t, Inspection inspection, SecurityViolationFeedbackLevel level,
+	private static Throwable inspectedReport(Throwable t, Inspection found, SecurityViolationFeedbackLevel level,
 			SecurityViolationFeedback.PolicySource policy) {
+		Inspection inspection = found.shownAt(level);
 		if (inspection.violation() != null) {
 			return renderedViolation(t, inspection, level, policy);
 		}
@@ -357,7 +358,8 @@ public final class ReportingUtils {
 	 * shown at {@link #levelForABlockedAction} as {@link #renderedViolation} says,
 	 * so at {@code HIGH} it is sanitised as in a failing test.
 	 */
-	private static Throwable blockedActionReport(Throwable t, Inspection inspection, TestContext context) {
+	private static Throwable blockedActionReport(Throwable t, Inspection found, TestContext context) {
+		Inspection inspection = found.shownAt(levelForABlockedAction(context));
 		if (inspection.violation() == null) {
 			SecurityViolationFeedbackLevel level = ConfigurationUtils.getSecurityViolationFeedbackLevel(context);
 			if (inspection.mayHideAViolation(level)) {
@@ -380,15 +382,30 @@ public final class ReportingUtils {
 	 *                       action the report would later reveal, or run student
 	 *                       code when read.
 	 * @param violationStack the stack of the blocked action found, empty when none.
+	 * @param quoted         whether the blocked action is known only from a text
+	 *                       the JVM quotes it in.
 	 */
 	private record Inspection(SecurityViolationFeedback.Violation violation, boolean complete, boolean skipped,
-			List<StackTraceElement> violationStack) {
+			List<StackTraceElement> violationStack, boolean quoted) {
 
 		/** Every failure was read and none was a blocked action. */
-		static final Inspection NONE = new Inspection(null, true, false, List.of());
+		static final Inspection NONE = new Inspection(null, true, false, List.of(), false);
 
 		/** The search stopped before reading every failure. */
-		static final Inspection INCOMPLETE = new Inspection(null, false, false, List.of());
+		static final Inspection INCOMPLETE = new Inspection(null, false, false, List.of(), false);
+
+		/**
+		 * What the report at a level is based on. HIGH shows a failure that quotes a
+		 * blocked action as it is, since the quote is all the JVM kept.
+		 *
+		 * @param level the level the report is shown at.
+		 * @return this result, without the quoted blocked action at {@code HIGH}.
+		 */
+		Inspection shownAt(SecurityViolationFeedbackLevel level) {
+			return quoted && level == SecurityViolationFeedbackLevel.HIGH
+					? new Inspection(null, complete, skipped, List.of(), false)
+					: this;
+		}
 
 		/**
 		 * Whether a failure with no blocked action found may still carry one: the
@@ -667,12 +684,14 @@ public final class ReportingUtils {
 	 * Finds a blocked action in a failure or in the failures it carries, so
 	 * wrapping, suppressing or collecting a violation does not bring its full text
 	 * back at a lower feedback level. Reads at most {@link #MAX_SCANNED_FAILURES}
-	 * distinct failures, and says so when one is left unread.
+	 * distinct failures, and says so when one is left unread. A blocked action the
+	 * JVM only quotes counts when there is no other.
 	 */
 	private static Inspection violationIn(Throwable t) {
 		Set<Throwable> seen = Collections.newSetFromMap(new IdentityHashMap<>());
 		Deque<Throwable> pending = new ArrayDeque<>(List.of(t));
 		boolean skipped = false;
+		Inspection quoted = null;
 		while (!pending.isEmpty() && seen.size() < MAX_SCANNED_FAILURES) {
 			Throwable current = pending.removeFirst();
 			if (seen.add(current)) {
@@ -683,11 +702,28 @@ public final class ReportingUtils {
 							allSeen(pending, seen) && allSeen(carriedBy(current), seen),
 							skipped || hasSkippedGetter(current));
 				}
+				quoted = quoted == null ? quotedIn(current) : quoted;
 				skipped |= hasSkippedGetter(current);
 				pending.addAll(carriedBy(current));
 			}
 		}
-		return allSeen(pending, seen) ? new Inspection(null, true, skipped, List.of()) : Inspection.INCOMPLETE;
+		boolean complete = allSeen(pending, seen);
+		if (quoted != null) {
+			return new Inspection(quoted.violation(), complete, skipped, quoted.violationStack(), true);
+		}
+		return complete ? new Inspection(null, true, skipped, List.of(), false) : Inspection.INCOMPLETE;
+	}
+
+	/**
+	 * The blocked action a failure of the JVM quotes, or null when it quotes none.
+	 *
+	 * @param current the failure.
+	 * @return the result naming it.
+	 */
+	private static Inspection quotedIn(Throwable current) {
+		return SecurityViolationFeedback.quotedViolationOf(current)
+				.map(violation -> new Inspection(violation, true, false, List.of(current.getStackTrace()), true))
+				.orElse(null);
 	}
 
 	/**
@@ -708,7 +744,7 @@ public final class ReportingUtils {
 	 */
 	private static Inspection foundIn(Throwable current, SecurityViolationFeedback.Violation violation,
 			boolean nothingUnread, boolean skipped) {
-		return new Inspection(violation, nothingUnread, skipped, List.of(current.getStackTrace()));
+		return new Inspection(violation, nothingUnread, skipped, List.of(current.getStackTrace()), false);
 	}
 
 	/**

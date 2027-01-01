@@ -16,7 +16,7 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.source>17</maven.compiler.source>
         <maven.compiler.target>17</maven.compiler.target>
-        <ares.version>2.2.2</ares.version>
+        <ares.version>2.3.0</ares.version>
         <aspectj.version>1.9.27</aspectj.version>
         <!-- ajc alone compiles the main sources. javac would leave classes behind
              that ajc never rebuilds, such as the table of an enum switch. -->

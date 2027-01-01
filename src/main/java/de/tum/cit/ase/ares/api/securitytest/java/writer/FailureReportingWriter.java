@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.api.securitytest.java.writer;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -8,6 +9,7 @@ import java.util.Optional;
 import javax.annotation.Nonnull;
 
 import de.tum.cit.ase.ares.api.AresConstants;
+import de.tum.cit.ase.ares.api.internal.TimeoutUtils;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.FailureFeedbackConfiguration;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.SecurityViolationFeedbackLevel;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.TestBehaviorConfiguration;
@@ -49,7 +51,7 @@ final class FailureReportingWriter {
 	@Nonnull
 	GeneratedHookFiles.Contribution write(@Nonnull TestBehaviorConfiguration configuration, @Nonnull String packageName,
 			@Nonnull Path testFolderPath) {
-		return write(configuration, packageName, testFolderPath, Optional.empty(),
+		return write(configuration, false, packageName, testFolderPath, Optional.empty(),
 				AresConstants.MINIMUM_POLICY_VERSION);
 	}
 
@@ -57,34 +59,53 @@ final class FailureReportingWriter {
 	 * Writes or removes the failure-reporting hooks for the policy's setting.
 	 *
 	 * @param configuration  the policy's behaviour configuration.
+	 * @param byDefault      whether to write the hook, without a sentinel test,
+	 *                       even if the policy does not need it.
 	 * @param packageName    the exercise package the copied Ares classes live in.
 	 * @param testFolderPath the test source root.
 	 * @param policyFile     the policy's file name, which the DEBUG hints name;
 	 *                       empty when it is not known.
 	 * @param policyVersion  the version of the policy format, which the hints
 	 *                       follow.
-	 * @return what was written and which hook to register; nothing when the setting
-	 *         is absent or switched off
+	 * @return what was written and which hook to register; nothing when neither the
+	 *         policy nor the default asks for it
 	 */
 	@Nonnull
-	GeneratedHookFiles.Contribution write(@Nonnull TestBehaviorConfiguration configuration, @Nonnull String packageName,
-			@Nonnull Path testFolderPath, @Nonnull Optional<String> policyFile, int policyVersion) {
-		if (!contributes(configuration)) {
+	GeneratedHookFiles.Contribution write(@Nonnull TestBehaviorConfiguration configuration, boolean byDefault,
+			@Nonnull String packageName, @Nonnull Path testFolderPath, @Nonnull Optional<String> policyFile,
+			int policyVersion) {
+		if (!contributes(configuration) && !byDefault) {
 			hookFiles.deleteGenerated(testFolderPath, FailureReportingSources.JUPITER_HOOK);
 			hookFiles.deleteGenerated(testFolderPath, FailureReportingSources.JUPITER_SENTINEL);
 			return GeneratedHookFiles.Contribution.NONE;
 		}
 		requireSupported(configuration);
 		String messagesClass = packageName + ".ares.api.localization.Messages";
-		List<Path> written = List.of(
-				hookFiles.writeSource(testFolderPath, FailureReportingSources.JUPITER_HOOK,
-						FailureReportingSources.jupiterHook(messagesClass, policyFile,
-								configuration.regardingTheFailureFeedbackForTheTestCases()
-										.theFailureMessageForOtherExceptionsIs(),
-								policyVersion)),
-				hookFiles.writeSource(testFolderPath, FailureReportingSources.JUPITER_SENTINEL,
-						FailureReportingSources.jupiterSentinel(messagesClass)));
+		List<Path> written = new ArrayList<>();
+		written.add(hookFiles.writeSource(testFolderPath, FailureReportingSources.JUPITER_HOOK,
+				FailureReportingSources.jupiterHook(messagesClass, policyFile,
+						configuration.regardingTheFailureFeedbackForTheTestCases()
+								.theFailureMessageForOtherExceptionsIs(),
+						timeoutLength(configuration), policyVersion)));
+		if (contributes(configuration)) {
+			written.add(hookFiles.writeSource(testFolderPath, FailureReportingSources.JUPITER_SENTINEL,
+					FailureReportingSources.jupiterSentinel(messagesClass)));
+		} else {
+			hookFiles.deleteGenerated(testFolderPath, FailureReportingSources.JUPITER_SENTINEL);
+		}
 		return new GeneratedHookFiles.Contribution(written, List.of(FailureReportingSources.JUPITER_HOOK));
+	}
+
+	/**
+	 * The strict timeout as Ares's messages show it.
+	 *
+	 * @param configuration the policy's behaviour configuration.
+	 * @return its length, such as "2 s", or empty when the policy sets none
+	 */
+	@Nonnull
+	private static Optional<String> timeoutLength(@Nonnull TestBehaviorConfiguration configuration) {
+		return Optional.ofNullable(configuration.regardingTheStrictTimeoutForTheTestCases())
+				.map(category -> TimeoutUtils.formatDuration(category.timeout()));
 	}
 
 	/**

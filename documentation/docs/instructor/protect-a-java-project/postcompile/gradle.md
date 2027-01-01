@@ -29,7 +29,7 @@ The plugin needs Java Development Kit (JDK) 25 and Gradle 9.1 or newer, the firs
 ```gradle
 plugins {
     id 'java'
-    id 'de.tum.cit.ase.ares' version '2.2.2'
+    id 'de.tum.cit.ase.ares' version '2.3.0'
 }
 
 repositories {
@@ -121,7 +121,7 @@ With the following minimal configuration, virtually all actions are denied by de
 providing a strict postcompile sandbox for the sample test:
 
 ```yaml
-thisPolicyFileCompliesToThePolicyVersion: 1
+thisPolicyFileCompliesToThePolicyVersion: 2
 regardingTheSupervisedCode:
   theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_GRADLE_ARCHUNIT_AND_INSTRUMENTATION
   theSupervisedCodeUsesTheFollowingPackage: "org.example"
@@ -375,7 +375,7 @@ repositories {
 
 ```gradle
 ext {
-    aresVersion = '2.2.2'
+    aresVersion = '2.3.0'
     aspectjVersion = '1.9.25.1'
 }
 ```
@@ -386,7 +386,7 @@ ext {
 >
 > ```toml
 > [versions]
-> ares = "2.2.2"
+> ares = "2.3.0"
 > aspectjrt = "1.9.25.1"
 > [libraries]
 > ares = { module = "de.tum.cit.ase:ares", version.ref = "ares" }
@@ -625,7 +625,7 @@ plugins {
 }
 
 ext {
-    aresVersion = '2.2.2'
+    aresVersion = '2.3.0'
     aspectjVersion = '1.9.25.1'
 }
 
