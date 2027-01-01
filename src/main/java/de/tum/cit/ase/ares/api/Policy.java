@@ -41,9 +41,14 @@ public @interface Policy {
 	String value() default "";
 
 	/**
-	 * The path of the test-file as a String.
+	 * The folder of the compiled classes to check, relative to the build output,
+	 * such as {@code classes/org/example}. If empty, Ares takes the folder of the
+	 * supervised package and refuses compiled classes outside it. Name a folder
+	 * only if the project holds further classes on purpose: Ares then accepts them,
+	 * and <b>does not guarantee to check those outside the supervised package</b>.
+	 * Precompile ignores this value.
 	 *
-	 * @return the path of the test-file as a String.
+	 * @return the folder; empty by default.
 	 */
 	String withinPath() default "";
 

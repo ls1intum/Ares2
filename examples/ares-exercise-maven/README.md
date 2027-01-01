@@ -40,4 +40,4 @@ The AspectJ compiler prints a number of `[Xlint:adviceDidNotMatch]` warnings dur
 
 **The Surefire `argLine` starts with `@{argLine}`,** and an empty `<argLine></argLine>` property is declared. Without the first, adding JaCoCo later silently produces empty coverage; without the second, a run in which JaCoCo does not participate fails on an unresolved `@{argLine}`.
 
-`withinPath` is `classes/org/example` here. Gradle uses `classes/java/main/org/example`.
+`@Policy` names no `withinPath` here, so Ares refuses compiled classes outside `org.example`.

@@ -238,7 +238,7 @@ package org.example;
 import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 
-@Policy(value = "src/test/resources/SecurityPolicy.yaml", withinPath = "classes/org/example")
+@Policy("src/test/resources/SecurityPolicy.yaml")
 public class PenguinTest {
 
     @PublicTest
@@ -253,10 +253,12 @@ The three parameters:
 | Parameter | Meaning |
 |---|---|
 | `value` | Path to the policy file, relative to the working directory of the test run. Blank means the policy-free configuration of the step named in section 9 of this guide. From Ares 2.3.0, Ares refuses the test when a blank `value` hides an active `@Policy` naming a file on the class, an enclosing class, a superclass or an interface. Ares 2.2.2 does not check this |
-| `withinPath` | Path to the compiled student bytecode, relative to the build output directory. It must start with `classes` or `test-classes` |
+| `withinPath` | Optional. Leave it out, and Ares takes the folder of the supervised package. Name a folder only if the project holds further classes on purpose, see below. It must start with `classes` or `test-classes` |
 | `activated` | Defaults to `true`. `@Policy(activated = false)` is the explicit opt-out |
 
-`withinPath` differs by build tool, and getting it wrong is the classic "the policy seems to have no effect" symptom:
+Most exercises need no `withinPath`. Setting it switches off the refusal of
+[classes outside the supervised package](../../protect-a-java-project/policy-configuration.md#classes-outside-the-supervised-package).
+Its value differs by build tool:
 
 - **Gradle:** `classes/java/main/<package/path>`, for example `classes/java/main/org/example`
 - **Maven:** `classes/<package/path>`, for example `classes/org/example`

@@ -530,7 +530,7 @@ Step 1 is skipped entirely when the discovered source roots are not known to be 
 > - a class file under `META-INF/versions`;
 > - an output root that exists but cannot be read.
 >
-> The importer never reads `module-info.class`, so the check does not count it. This runs on the policy-free path only. With a policy, `SupervisedScopeCheck` refuses a class outside the pinned package in the same output, wherever `withinPath` may point. It refuses such a class in Gradle's further output folders too, `build/resources/main` and those of other languages, such as `build/classes/kotlin/main`. Among the resources it refuses a class of the pinned package as well, unless it equals the one in the output of Java. It leaves only Ares' own packages and exempted classes out. Only `executeTestCases()` calls it. In Precompile the copied `PrecompileGuard` checks the same through `JavaArchunitSupervisedClasses.requireEveryClassSupervised` before the first test.
+> The importer never reads `module-info.class`, so the check does not count it. This runs on the policy-free path only. With a policy, `SupervisedScopeCheck` refuses a class the analysis reads that lies outside the pinned package. If `@Policy` names a `withinPath`, it checks nothing more. Otherwise it refuses a class outside the pinned package in the same output as well. It refuses such a class in Gradle's further output folders too, `build/resources/main` and those of other languages, such as `build/classes/kotlin/main`. Among the resources it refuses a class of the pinned package as well, unless it equals the one in the output of Java. It leaves only Ares' own packages and exempted classes out. Only `executeTestCases()` calls it. In Precompile the copied `PrecompileGuard` checks the same through `JavaArchunitSupervisedClasses.requireEveryClassSupervised` before the first test.
 >
 > **An output root holding nothing passes, with a warning, and so does one holding only `package-info` or `module-info`.** There is then no supervisable class, so enforcement is vacuous rather than mis-scoped, and an exercise whose supervised package is still empty must not fail for being empty. That log line is the only signal, and a suite that analyses nothing reports success.
 >
@@ -673,8 +673,7 @@ import org.junit.jupiter.api.Test;
 
 class SecurityTest {
     @Test
-    @Policy(value = "SecurityConfiguration.yaml",
-            withinPath = "classes/java/main/com/student")
+    @Policy("SecurityConfiguration.yaml")
     void studentCodeMustNotAccessFileSystem() {
         com.student.Main.main(new String[]{});
     }

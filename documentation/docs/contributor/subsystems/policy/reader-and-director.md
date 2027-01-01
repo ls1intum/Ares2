@@ -327,8 +327,7 @@ class SecurityTest {
     // JupiterSecurityExtension. @Policy carries no @ExtendWith and activates nothing
     // on its own, so a plain @Test would run entirely unsupervised.
     @PublicTest
-    @Policy(value = "SecurityConfiguration.yaml",
-            withinPath = "classes/java/main/com/student")
+    @Policy("SecurityConfiguration.yaml")
     void studentCodeMustNotAccessFileSystem() {
         // Call the student's code, if it tries to read/write files,
         // Ares will throw a SecurityException.

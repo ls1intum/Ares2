@@ -37,7 +37,7 @@ The AspectJ compiler prints a number of `[Xlint:adviceDidNotMatch]` warnings dur
 | `src/test/resources/SecurityPolicy.yaml` | Permits exactly one file, `allowed.txt` |
 | `allowed.txt` / `secret.txt` | The permitted and the forbidden file, both created in the project directory so the exercise behaves the same on Windows, Linux and macOS |
 
-`withinPath` is `classes/java/main/org/example` here. Maven uses `classes/org/example`, because the two build tools lay their output directories out differently.
+`@Policy` names no `withinPath` here, so Ares refuses compiled classes outside `org.example`.
 
 ## Configuration cache
 

@@ -129,7 +129,7 @@ import org.junit.jupiter.api.Test;
 public class ExerciseTest {
 
     @Public
-    @Policy(value = "SecurityPolicy.yaml", withinPath = "classes/java/main/com/student")
+    @Policy("SecurityPolicy.yaml")
     @Test
     void testStudentSolution() {
         // Your test code here
@@ -143,7 +143,7 @@ The `@Policy` annotation has three parameters:
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `value` | `String` | `""` | The path to the security policy YAML file, **relative to the project root**. For example, `"SecurityPolicy.yaml"` refers to a file at the top level of your project. You can place policies in subdirectories, e.g., `"policies/FileIOPolicy.yaml"`. Ares 2 reads this file at test startup and configures all security restrictions accordingly. |
-| `withinPath` | `String` | `""` | The path to the **compiled** student bytecode, **relative to the build output directory**. This tells Ares 2 which `.class` files to monitor and restrict. The path must match the package structure of the supervised student code. See the mapping table below. |
+| `withinPath` | `String` | `""` | Optional path to the **compiled** classes to check before the tests, **relative to the build output directory**. Left empty, Ares takes the folder of the supervised package and refuses compiled classes outside it. If it is set, Ares accepts classes outside the folder, see [Classes outside the supervised package](/instructor/protect-a-java-project/policy-configuration#classes-outside-the-supervised-package). See the mapping table below. |
 | `activated` | `boolean` | `true` | Whether the policy is active. Set to `false` to run in **unprotected mode** (AOP settings are reset and policy enforcement is skipped). |
 
 > **Note:** `JupiterSecurityExtension` evaluates `activated`. Setting `@Policy(activated = false)` is the only way to disable enforcement for a supervised test.
@@ -968,7 +968,7 @@ Ares Security Error (Reason: Student-Code; Stage: Execution): com.student.Main.r
 | Mistake | Symptom | Fix |
 |---------|---------|-----|
 | Using **tabs** instead of spaces in YAML | YAML parse error | Use spaces only (2-space indentation recommended) |
-| Wrong `withinPath` for Gradle vs. Maven | Ares analyses or instruments the wrong bytecode path, which can produce missing-class/import errors, fail-closed WALA entry-point errors, or missing runtime coverage for the intended classes | Gradle: `classes/java/main/...`, Maven: `classes/...` |
+| Wrong `withinPath` for Gradle vs. Maven | Ares analyses or instruments the wrong bytecode path, which can produce missing-class/import errors, fail-closed WALA entry-point errors, or missing static checks for the intended classes, since Ares accepts classes outside the named folder | Leave `withinPath` out. If you need it, Gradle: `classes/java/main/...`, Maven: `classes/...` |
 | Empty lists `[]` vs. missing field | Varying behaviour | Always include all six `regarding*` lists explicitly, even if empty |
 | Agent not loaded (`-javaagent` missing) | Static analysis works but runtime enforcement does not | See the [Maven](/instructor/protect-a-java-project/postcompile/maven) or [Gradle](/instructor/protect-a-java-project/postcompile/gradle) walkthrough |
 | Expecting method-level and class-level `@Policy` to combine | Only the method-level policy applies | A class-level `@Policy` applies to all test methods in the class; a method-level `@Policy` takes precedence over (does not merge with) the class-level one |
@@ -1022,7 +1022,7 @@ java.lang.SecurityException: Ares Security Error (Reason: Student-Code; Stage: E
 | **Security Policy** | A YAML configuration file that declares which operations student code is allowed to perform. Everything not explicitly listed is forbidden (default-deny). |
 | **`@Policy` Annotation** | A JUnit annotation (`@Target({TYPE, METHOD, ANNOTATION_TYPE})`) that links a test method to a security policy YAML file and bytecode scope. Has three parameters: `value` (policy file path), `withinPath` (bytecode path), and `activated` (enable/disable; default `true`). |
 | **Default-Deny** | The security model where all operations are forbidden unless explicitly permitted by the policy. |
-| **`withinPath`** | The path to the compiled student bytecode, relative to the build output directory. Tells Ares which `.class` files to monitor. |
+| **`withinPath`** | Optional path to the compiled classes to check before the tests, relative to the build output directory. If it is set, Ares accepts compiled classes outside that folder. |
 | **`ProgrammingLanguageConfiguration`** | An enum encoding the combination of build tool (Maven/Gradle), static analysis framework (ArchUnit/WALA), and runtime enforcement mechanism (AspectJ/Instrumentation). |
 | **`SupervisedCode`** | The top-level record in the policy YAML that groups the language configuration, package name, main class, test classes, and permitted resource accesses. |
 | **`ResourceAccesses`** | The record listing all six permission categories: file system, network, commands, threads, package imports, and timeouts. |

@@ -66,8 +66,20 @@ class SupervisedScopeCheckTest {
 	 * @param packageName     the supervised package
 	 */
 	private void check(List<String> scopeClassNames, Path scope, String packageName) {
+		check(scopeClassNames, scope, packageName, false);
+	}
+
+	/**
+	 * Runs the check with the test class exempted.
+	 *
+	 * @param scopeClassNames the classes found in the scope
+	 * @param scope           the scope folder
+	 * @param packageName     the supervised package
+	 * @param scopeWasNamed   whether the policy names the scope
+	 */
+	private void check(List<String> scopeClassNames, Path scope, String packageName, boolean scopeWasNamed) {
 		SupervisedScopeCheck.requireScopeToMatchPackage(scopeClassNames, scope, classes, packageName,
-				List.of("org.example.PenguinTest"));
+				List.of("org.example.PenguinTest"), scopeWasNamed);
 	}
 
 	/**
@@ -143,6 +155,33 @@ class SupervisedScopeCheckTest {
 	}
 
 	/**
+	 * A named scope accepts classes outside it: beside the package, in the rest of
+	 * it, and in Gradle's further outputs.
+	 *
+	 * @param project the project folder
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	void namedScopeAcceptsClassesOutsideIt(@TempDir Path project) throws IOException {
+		touch(classes.resolve("org/evil/Evil.class"));
+		assertDoesNotThrow(
+				() -> check(List.of("org.example.sub.Sub"), classes.resolve("org/example/sub"), "org.example", true));
+		Path javaOutput = project.resolve("build/classes/java/main");
+		touch(javaOutput.resolve("org/example/Penguin.class"));
+		touch(project.resolve("build/classes/kotlin/main/org/evil/Evil.class"));
+		touch(project.resolve("build/resources/main/org/example/Inside.class"));
+		assertDoesNotThrow(() -> SupervisedScopeCheck.requireScopeToMatchPackage(List.of("org.example.Penguin"),
+				javaOutput.resolve("org/example"), javaOutput, "org.example", List.of(), true));
+	}
+
+	/** A named scope still has to lie in the supervised package. */
+	@Test
+	void namedScopeOutsideThePackageIsRefused() {
+		assertThrows(SecurityException.class,
+				() -> check(List.of("org.example.Penguin"), classes.resolve("org/example"), "org.exmaple", true));
+	}
+
+	/**
 	 * Descriptors, files that are no classes and an exempted class are no
 	 * unsupervised student classes.
 	 *
@@ -157,7 +196,7 @@ class SupervisedScopeCheckTest {
 		touch(classes.resolve("META-INF/exercise.kotlin_module"));
 		assertDoesNotThrow(() -> SupervisedScopeCheck.requireScopeToMatchPackage(
 				List.of("org.example.Penguin", "org.example.sub.Sub"), classes.resolve("org/example"), classes,
-				"org.example", List.of("org.checks.PenguinTest")));
+				"org.example", List.of("org.checks.PenguinTest"), false));
 	}
 
 	/**
@@ -201,7 +240,7 @@ class SupervisedScopeCheckTest {
 		touch(output.resolveSibling("test").resolve("org/example/Other.class"));
 		touch(javaOutput.resolveSibling("integration").resolve("org/example/Other.class"));
 		Executable check = () -> SupervisedScopeCheck.requireScopeToMatchPackage(List.of("org.example.Penguin"),
-				javaOutput.resolve("org/example"), javaOutput, "org.example", List.of());
+				javaOutput.resolve("org/example"), javaOutput, "org.example", List.of(), false);
 		assertDoesNotThrow(check);
 		touch(output.resolve(className + ".class"));
 		SecurityException refusal = assertThrows(SecurityException.class, check);
@@ -225,7 +264,8 @@ class SupervisedScopeCheckTest {
 		touch(resources.resolve("org/example/PenguinTest.class"));
 		touch(resources.resolve("de/tum/cit/ase/ares/api/Policy.class"));
 		Executable check = () -> SupervisedScopeCheck.requireScopeToMatchPackage(List.of("org.example.Penguin"),
-				javaOutput.resolve("org/example"), javaOutput, "org.example", List.of("org.example.PenguinTest"));
+				javaOutput.resolve("org/example"), javaOutput, "org.example", List.of("org.example.PenguinTest"),
+				false);
 		assertDoesNotThrow(check);
 		Files.writeString(resources.resolve("org/example/Penguin.class"), "different");
 		SecurityException refusal = assertThrows(SecurityException.class, check);
@@ -238,6 +278,6 @@ class SupervisedScopeCheckTest {
 		Path aresClasses = classes.resolveSibling("ares-classes");
 		touch(aresClasses.resolve("de/tum/cit/ase/ares/api/Policy.class"));
 		assertDoesNotThrow(() -> SupervisedScopeCheck.requireScopeToMatchPackage(List.of("de.tum.cit.ase.ares.Main"),
-				testClasses, aresClasses, "de.tum.cit.ase.ares", List.of()));
+				testClasses, aresClasses, "de.tum.cit.ase.ares", List.of(), false));
 	}
 }

@@ -26,8 +26,8 @@ import de.tum.cit.ase.ares.testutilities.JavacFixtures;
 
 /**
  * Student code in a package beside the supervised one would run unchecked, so
- * Ares refuses the project before its first test, although {@code withinPath}
- * names only the folder of the supervised package. Each case is a small Maven
+ * Ares refuses the project before its first test, unless {@code withinPath}
+ * names the folder of the supervised package. Each case is a small Maven
  * project of its own, checked in a fresh JVM, since one of them ends the JVM.
  */
 class ForeignPackageTest {
@@ -96,6 +96,22 @@ class ForeignPackageTest {
 			"WALA_AND_INSTRUMENTATION" })
 	void aHelperBelowTheSupervisedPackageRuns(String mode, @TempDir Path folder) throws Exception {
 		String output = run("below", BelowCase.class, mode, folder);
+		assertTrue(output.contains("RESULT SUCCESSFUL"), output);
+	}
+
+	/**
+	 * A class beside the supervised package is accepted when {@code withinPath}
+	 * names the folder of that package, so the project runs.
+	 *
+	 * @param mode   the mode of the policy
+	 * @param folder the project folder
+	 * @throws Exception if the project cannot be run
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "ARCHUNIT_AND_ASPECTJ", "ARCHUNIT_AND_INSTRUMENTATION", "WALA_AND_ASPECTJ",
+			"WALA_AND_INSTRUMENTATION" })
+	void aNamedFolderAcceptsAClassBesideIt(String mode, @TempDir Path folder) throws Exception {
+		String output = run("beside", BesideCase.class, mode, folder);
 		assertTrue(output.contains("RESULT SUCCESSFUL"), output);
 	}
 
@@ -247,7 +263,7 @@ class ForeignPackageTest {
 	}
 
 	/** The project whose other package starts a thread. */
-	@Policy(value = POLICY, withinPath = WITHIN + "thread/student")
+	@Policy(POLICY)
 	static class ThreadCase {
 
 		/** Runs the student code. */
@@ -259,7 +275,7 @@ class ForeignPackageTest {
 	}
 
 	/** The project whose other package has a static initialiser. */
-	@Policy(value = POLICY, withinPath = WITHIN + "initialiser/student")
+	@Policy(POLICY)
 	static class InitialiserCase {
 
 		/** Runs the student code. */
@@ -272,7 +288,7 @@ class ForeignPackageTest {
 	}
 
 	/** The project whose other package ends the JVM. */
-	@Policy(value = POLICY, withinPath = WITHIN + "exit/student")
+	@Policy(POLICY)
 	static class ExitCase {
 
 		/** Runs the student code. */
@@ -284,7 +300,7 @@ class ForeignPackageTest {
 	}
 
 	/** The project whose helper lies below the supervised package. */
-	@Policy(value = POLICY, withinPath = WITHIN + "below/student")
+	@Policy(POLICY)
 	static class BelowCase {
 
 		/** Runs the student code. */
@@ -292,6 +308,18 @@ class ForeignPackageTest {
 		void runsTheStudentCode() {
 			assertEquals("hello",
 					de.tum.cit.ase.ares.integration.aop.forbidden.subject.foreignPackage.below.student.Student.run());
+		}
+	}
+
+	/** The project whose policy names the folder of the supervised package. */
+	@Policy(value = POLICY, withinPath = WITHIN + "beside/student")
+	static class BesideCase {
+
+		/** Runs the student code. */
+		@PublicTest
+		void runsTheStudentCode() {
+			assertEquals("hello",
+					de.tum.cit.ase.ares.integration.aop.forbidden.subject.foreignPackage.beside.student.Student.run());
 		}
 	}
 }

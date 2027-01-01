@@ -15,7 +15,7 @@ import de.tum.cit.ase.ares.api.jupiter.PublicTest;
  * rejection. A failed build is not the expected outcome.
  * </p>
  */
-@Policy(value = "src/test/resources/SecurityPolicy.yaml", withinPath = "classes/java/main/org/example")
+@Policy("src/test/resources/SecurityPolicy.yaml")
 public class PenguinTest {
 
 	@PublicTest

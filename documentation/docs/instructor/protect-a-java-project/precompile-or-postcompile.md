@@ -107,7 +107,7 @@ trusts and be trusted along with it.
 | **Aspect path** | The set of JARs `ajc` reads binary aspects from. Distinct from the compile classpath: a JAR on the classpath alone contributes no aspects. |
 | **`CommandLineArgumentProvider`** | The Gradle interface used here to compute test JVM arguments when the task runs rather than when the build is configured, which keeps dependency resolution out of the configuration phase and the build configuration-cache compatible. |
 | **`--add-opens` / `--add-exports`** | JVM flags that grant access to internal Java modules. Required by Ares to introspect intercepted Java Development Kit (JDK) objects. |
-| **`withinPath`** | The path to compiled student bytecode, relative to the build output directory. Differs between Gradle (`classes/java/main/...`) and Maven (`classes/...`). |
+| **`withinPath`** | Optional path to the compiled classes to check, relative to the build output directory. Differs between Gradle (`classes/java/main/...`) and Maven (`classes/...`). If it is set, Ares accepts compiled classes outside that folder. Only Postcompile reads it. |
 | **`ProgrammingLanguageConfiguration`** | An enum encoding the combination of build tool, static analysis framework and runtime enforcement mechanism. |
 | **Classifier (`:agent`)** | A Maven/Gradle coordinate qualifier selecting a variant of an artefact. The `:agent` classifier selects the agent JAR, which carries the `Premain-Class` manifest entry and needs no repackaging. |
 | **Reserved package** | A package prefix that student code may not declare, because Ares trusts that identity by name. Enforced by the build, see the reserved-package step. |
