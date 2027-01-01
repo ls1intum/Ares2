@@ -185,7 +185,7 @@ overrides:
   serialize-javascript: 7.1.7
   uuid: 14.0.3
   tinypool: 2.2.0
-  minimatch@11: 11.0.29
+  minimatch@11: 11.0.30
   '@svgr/plugin-svgo>deepmerge': '-'
   websocket-driver: 0.8.3
   css-what: 8.1.0
@@ -4509,8 +4509,8 @@ packages:
   minimalistic-assert@1.0.1:
     resolution: {integrity: sha512-UtJcAD4yEaGtjPezWuO9wC4nwUnVH/8/Im3yEHQP4b67cXlD/Qr9hdITCU1xDbSEXg2XKNaP8jsReV7vQd00/A==}
 
-  minimatch@11.0.29:
-    resolution: {integrity: sha512-sFRjYONExg+IASitKuTR1whjxXyMrAr2ikNo05t48VXeu0r+IkgWqu1Mhmf3JczxGnDcOnCIp1vc5RlsubdL5w==}
+  minimatch@11.0.30:
+    resolution: {integrity: sha512-7jF/p7FDA/FuNluiP75H1ZBHTpJLQNAVOv4GLorK2Dua+jONERuMawbEJ3Za5UHmK4RxIe4Nth/44zpMQDD+uw==}
     engines: {node: 20 || >=22}
 
   minimatch@3.1.5:
@@ -8443,7 +8443,7 @@ snapshots:
     dependencies:
       '@eslint/object-schema': 3.0.5
       debug: 4.4.3(supports-color@8.1.1)
-      minimatch: 11.0.29
+      minimatch: 11.0.30
     transitivePeerDependencies:
       - supports-color
 
@@ -9452,7 +9452,7 @@ snapshots:
       '@typescript-eslint/types': 8.75.0
       '@typescript-eslint/visitor-keys': 8.75.0
       debug: 4.4.3(supports-color@8.1.1)
-      minimatch: 11.0.29
+      minimatch: 11.0.30
       semver: 7.8.6
       tinyglobby: 0.2.17
       ts-api-utils: 2.5.0(typescript@6.0.3)
@@ -10474,7 +10474,7 @@ snapshots:
       imurmurhash: 0.1.4
       is-glob: 4.0.3
       json-stable-stringify-without-jsonify: 1.0.1
-      minimatch: 11.0.29
+      minimatch: 11.0.30
       natural-compare: 1.4.0
       optionator: 0.9.4
     optionalDependencies:
@@ -11953,7 +11953,7 @@ snapshots:
 
   minimalistic-assert@1.0.1: {}
 
-  minimatch@11.0.29:
+  minimatch@11.0.30:
     dependencies:
       '@isaacs/nonrecursive-glob-match': 1.1.14
       brace-expansion: 5.1.6
