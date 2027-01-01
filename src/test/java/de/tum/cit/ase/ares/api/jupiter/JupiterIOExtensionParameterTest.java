@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -36,6 +37,7 @@ import de.tum.cit.ase.ares.api.io.IOTester;
 import de.tum.cit.ase.ares.api.io.IOTesterManager;
 import de.tum.cit.ase.ares.api.localization.AdviceActionWording;
 import de.tum.cit.ase.ares.api.localization.Messages;
+import de.tum.cit.ase.ares.testutilities.MockStores;
 
 /**
  * Checks which test parameters {@link JupiterIOExtension} claims and how it
@@ -357,7 +359,8 @@ public class JupiterIOExtensionParameterTest {
 	}
 
 	/**
-	 * Builds a JUnit context for a fixture method, without a parent.
+	 * Builds a JUnit context for a fixture method, without a parent, in a run no
+	 * build plugin started.
 	 *
 	 * @param method the fixture method
 	 * @return the context
@@ -370,6 +373,9 @@ public class JupiterIOExtensionParameterTest {
 		when(context.getTestInstance()).thenReturn(Optional.empty());
 		when(context.getParent()).thenReturn(Optional.empty());
 		when(context.getDisplayName()).thenReturn(method.getName());
+		ExtensionContext.Store store = MockStores.workingStore();
+		when(context.getRoot()).thenReturn(context);
+		when(context.getStore(any())).thenReturn(store);
 		return context;
 	}
 

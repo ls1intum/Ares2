@@ -35,7 +35,8 @@ import de.tum.cit.ase.ares.api.io.IOTester;
 
 /**
  * This class' main purpose is to guard the {@link HiddenTest}s execution and
- * evaluate the {@link Deadline}.
+ * evaluate the {@link Deadline}. While a build plugin switched Ares off for the
+ * exercise, it holds nothing back and hides nothing.
  *
  * @author Christian Femers
  */
@@ -56,19 +57,33 @@ public final class JupiterTestGuard implements UnifiedInvocationInterceptor, Bef
 	 * Checks the policy's visibility entries once for a class that carries an Ares
 	 * annotation itself, so a refused entry fails the class once, before any of its
 	 * tests run, instead of every test. Runs only where JUnit registers the guard
-	 * on the class: {@code @Public} or {@code @Hidden} on the class. A policy that
-	 * cannot be read is left to the tests. Fixes the class's scheduling time.
+	 * on the class: {@code @Public}, {@code @Hidden} or a build plugin's mark. A
+	 * policy that cannot be read is left to the tests. Fixes the class's scheduling
+	 * time. Under a plugin it refuses an Ares extension in a static field.
 	 */
 	@Override
 	public void beforeAll(ExtensionContext context) {
+		if (switchedOff(context)) {
+			return;
+		}
+		if (AresAutoInjectionSettings.of(context).supervising()) {
+			OwnAresRegistrations.refuseInStaticFields(context);
+		}
 		decisionTime(context);
 		ConfigurationUtils.requireVisibilityEntriesMatch(JupiterContext.of(context));
 	}
 
-	/** Starts capture before I/O managers and other test callbacks run. */
+	/**
+	 * Starts capture before I/O managers and other test callbacks run. Under a
+	 * build plugin it first refuses an Ares extension the test registers in a field
+	 * of its own.
+	 */
 	@Override
 	public void beforeEach(ExtensionContext context) {
-		if (isHidden(context)) {
+		if (AresAutoInjectionSettings.of(context).supervising()) {
+			OwnAresRegistrations.refuseInInstanceFields(context);
+		}
+		if (!switchedOff(context) && isHidden(context)) {
 			context.getStore(CAPTURE_NAMESPACE).put(CAPTURE_KEY, HiddenOutputCapture.start());
 		}
 	}
@@ -96,12 +111,13 @@ public final class JupiterTestGuard implements UnifiedInvocationInterceptor, Bef
 
 	/**
 	 * Makes the calling thread collect the refusals of a test from now on, in each
-	 * of its phases. A context without a test method collects none.
+	 * of its phases. A context without a test method collects none, and neither
+	 * does one of an exercise that switched Ares off.
 	 *
 	 * @param context the context of the test
 	 */
 	static void collectRefusals(ExtensionContext context) {
-		if (JupiterContext.of(context).testMethod().isPresent()) {
+		if (!switchedOff(context) && JupiterContext.of(context).testMethod().isPresent()) {
 			context.getStore(CAPTURE_NAMESPACE)
 					.computeIfAbsent(REFUSALS_KEY + context.getUniqueId(),
 							key -> new CollectedRefusals(context, new RefusalSink()), CollectedRefusals.class)
@@ -150,7 +166,7 @@ public final class JupiterTestGuard implements UnifiedInvocationInterceptor, Bef
 	 */
 	@Override
 	public boolean supportsTestTemplate(ExtensionContext context) {
-		if (isHidden(context)) {
+		if (!switchedOff(context) && isHidden(context)) {
 			holdBackUntilScheduled(context);
 			context.getStore(CAPTURE_NAMESPACE).put(TEMPLATE_CAPTURE_KEY, new TemplateCapture());
 		}
@@ -171,6 +187,9 @@ public final class JupiterTestGuard implements UnifiedInvocationInterceptor, Bef
 	 */
 	@Override
 	public boolean supportsClassTemplate(ExtensionContext context) {
+		if (switchedOff(context)) {
+			return false;
+		}
 		Optional<RuntimeException> heldBack = sharedPhaseDecision(context);
 		if (heldBack.isPresent()) {
 			throw heldBack.get();
@@ -273,6 +292,9 @@ public final class JupiterTestGuard implements UnifiedInvocationInterceptor, Bef
 	public <T> T interceptTestClassConstructor(Invocation<T> invocation,
 			ReflectiveInvocationContext<Constructor<T>> invocationContext, ExtensionContext extensionContext)
 			throws Throwable {
+		if (switchedOff(extensionContext)) {
+			return invocation.proceed();
+		}
 		decisionTime(extensionContext);
 		boolean shared = extensionContext.getTestMethod().isEmpty();
 		if (!shared && isHidden(extensionContext)) {
@@ -336,10 +358,14 @@ public final class JupiterTestGuard implements UnifiedInvocationInterceptor, Bef
 	/**
 	 * Reports a failure while JUnit reads the tests of a factory as it reports one
 	 * of the factory itself, since JUnit reads them after the factory returned.
+	 * With Ares switched off it changes nothing.
 	 */
 	@Override
 	public <T> T interceptTestFactoryMethod(Invocation<T> invocation,
 			ReflectiveInvocationContext<Method> invocationContext, ExtensionContext extensionContext) throws Throwable {
+		if (switchedOff(extensionContext)) {
+			return invocation.proceed();
+		}
 		T tests = interceptGenericInvocation(invocation, extensionContext, Optional.of(invocationContext));
 		JupiterContext jupiterContext = JupiterContext.of(extensionContext);
 		return TimedFactoryTests.of(tests, new TimedFactoryTests.Timer() {
@@ -354,6 +380,9 @@ public final class JupiterTestGuard implements UnifiedInvocationInterceptor, Bef
 	@Override
 	public <T> T interceptGenericInvocation(Invocation<T> invocation, ExtensionContext extensionContext,
 			Optional<ReflectiveInvocationContext<?>> invocationContext) throws Throwable {
+		if (switchedOff(extensionContext)) {
+			return invocation.proceed();
+		}
 		JupiterContext jupiterContext = JupiterContext.of(extensionContext);
 		checkForHidden(jupiterContext, decisionTime(extensionContext));
 		return doProceedAndPostProcess(invocation, jupiterContext);
@@ -366,6 +395,9 @@ public final class JupiterTestGuard implements UnifiedInvocationInterceptor, Bef
 	 */
 	private static <T> T proceedWithLifecycleCapture(Invocation<T> invocation, ExtensionContext context, boolean shared)
 			throws Throwable {
+		if (switchedOff(context)) {
+			return invocation.proceed();
+		}
 		boolean hidden = isHidden(context);
 		if (!hidden && !(shared && containsHiddenTest(context))) {
 			return invocation.proceed();
@@ -399,6 +431,10 @@ public final class JupiterTestGuard implements UnifiedInvocationInterceptor, Bef
 	 * @throws Throwable the failure of the phase, unchanged
 	 */
 	static void runBeforeSharedPhases(ExtensionContext context, Executable phase) throws Throwable {
+		if (switchedOff(context)) {
+			phase.execute();
+			return;
+		}
 		if (sharedPhaseDecision(context).isPresent()) {
 			return;
 		}
@@ -424,11 +460,27 @@ public final class JupiterTestGuard implements UnifiedInvocationInterceptor, Bef
 	 * @throws Throwable the phase's failure, redacted when hidden.
 	 */
 	private static void proceedWithSharedPhase(Invocation<Void> invocation, ExtensionContext context) throws Throwable {
+		if (switchedOff(context)) {
+			invocation.proceed();
+			return;
+		}
 		if (sharedPhaseDecision(context).isPresent()) {
 			invocation.skip();
 			return;
 		}
 		proceedWithLifecycleCapture(invocation, context, true);
+	}
+
+	/**
+	 * Whether a build plugin switched Ares off for this exercise, so the guard
+	 * schedules, hides and checks nothing, as if the test carried no Ares
+	 * annotation.
+	 *
+	 * @param context any context of the run
+	 * @return whether Ares stands down
+	 */
+	private static boolean switchedOff(ExtensionContext context) {
+		return AresAutoInjectionSettings.of(context).switchedOff();
 	}
 
 	/**
@@ -601,7 +653,7 @@ public final class JupiterTestGuard implements UnifiedInvocationInterceptor, Bef
 	 * @param candidate the class.
 	 * @return whether JUnit runs it inside the class around it
 	 */
-	private static boolean isNestedClassJUnitRuns(Class<?> candidate) {
+	static boolean isNestedClassJUnitRuns(Class<?> candidate) {
 		return AnnotationSupport.isAnnotated(candidate, Nested.class) && candidate.isMemberClass()
 				&& ModifierSupport.isNotStatic(candidate) && ModifierSupport.isNotPrivate(candidate)
 				&& ModifierSupport.isNotAbstract(candidate);

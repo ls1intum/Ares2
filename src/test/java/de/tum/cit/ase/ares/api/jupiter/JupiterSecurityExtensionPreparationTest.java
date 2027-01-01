@@ -1,9 +1,12 @@
 package de.tum.cit.ase.ares.api.jupiter;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -19,6 +22,7 @@ import java.util.Optional;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.DynamicTest;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
@@ -33,6 +37,7 @@ import de.tum.cit.ase.ares.api.Policy;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationAdviceAbstractToolbox;
 import de.tum.cit.ase.ares.api.internal.AbandonedRun;
 import de.tum.cit.ase.ares.api.policy.SecurityPolicyReaderAndDirector;
+import de.tum.cit.ase.ares.testutilities.MockStores;
 
 /**
  * Checks how the security extension reads the policy annotation of a test and
@@ -103,6 +108,101 @@ class JupiterSecurityExtensionPreparationTest {
 		@Policy(withinPath = "classes/example")
 		void withoutFile() {
 		}
+	}
+
+	/**
+	 * A class whose own tests all carry a policy, with {@code @Nested} classes
+	 * JUnit does not run (static, private and abstract), each holding a plain test.
+	 */
+	static class OwnPoliciesWithIneligibleNested {
+		/** Carries its own policy. */
+		@Test
+		@Policy(EXISTING_POLICY)
+		void annotated() {
+		}
+
+		/** Is static, so JUnit does not run it as nested. */
+		@Nested
+		static class StaticNested {
+			/** Has no policy. */
+			@Test
+			void plain() {
+			}
+		}
+
+		/** Is private, so JUnit does not run it. */
+		@Nested
+		private final class PrivateNested {
+			/** Has no policy. */
+			@Test
+			void plain() {
+			}
+		}
+
+		/** Is abstract, so JUnit does not run it. */
+		@Nested
+		abstract class AbstractNested {
+			/** Has no policy. */
+			@Test
+			void plain() {
+			}
+		}
+	}
+
+	/**
+	 * A class whose own tests all carry a policy, with a nested class JUnit runs.
+	 */
+	static class OwnPoliciesWithEligibleNested {
+		/** Carries its own policy. */
+		@Test
+		@Policy(EXISTING_POLICY)
+		void annotated() {
+		}
+
+		/** An inner class JUnit runs, with a plain test. */
+		@Nested
+		class InnerNested {
+			/** Has no policy. */
+			@Test
+			void plain() {
+			}
+		}
+	}
+
+	/** One test with its own policy, next to annotated methods JUnit never runs. */
+	static class OwnPolicyWithIneligibleMethods {
+		/** Never runs, since it is private. */
+		@Test
+		private void hiddenAway() {
+		}
+
+		/** Never runs, since it is static. */
+		@Test
+		static void shared() {
+		}
+
+		/** The only test JUnit runs. */
+		@Test
+		@Policy(activated = false)
+		void own() {
+			hiddenAway();
+		}
+	}
+
+	/** Methods JUnit never runs as tests do not call for the built-in policy. */
+	@Test
+	void onlyMethodsJUnitRunsNeedTheBuiltInPolicy() {
+		assertFalse(JupiterSecurityExtension.hasATestWithoutItsOwnPolicy(OwnPolicyWithIneligibleMethods.class));
+	}
+
+	/**
+	 * Only {@code @Nested} classes JUnit runs count when deciding whether a class
+	 * phase needs the built-in policy.
+	 */
+	@Test
+	void onlyNestedClassesJUnitRunsNeedTheBuiltInPolicy() {
+		assertFalse(JupiterSecurityExtension.hasATestWithoutItsOwnPolicy(OwnPoliciesWithIneligibleNested.class));
+		assertTrue(JupiterSecurityExtension.hasATestWithoutItsOwnPolicy(OwnPoliciesWithEligibleNested.class));
 	}
 
 	/** A switched-off policy reads nothing. */
@@ -354,7 +454,9 @@ class JupiterSecurityExtensionPreparationTest {
 	}
 
 	/**
-	 * Builds a context for the given test class and method without a parent.
+	 * Builds a context for the given test class and method without a parent. It is
+	 * its own root, with a working store and no configuration parameters, so no
+	 * build plugin is active.
 	 *
 	 * @param testClass  the test class
 	 * @param testMethod the test method, or {@code null} for none
@@ -362,10 +464,13 @@ class JupiterSecurityExtensionPreparationTest {
 	 */
 	private static ExtensionContext context(Class<?> testClass, Method testMethod) {
 		ExtensionContext context = mock(ExtensionContext.class);
+		ExtensionContext.Store store = MockStores.workingStore();
 		when(context.getTestClass()).thenReturn(Optional.of(testClass));
 		when(context.getTestMethod()).thenReturn(Optional.ofNullable(testMethod));
 		when(context.getParent()).thenReturn(Optional.empty());
-		when(context.getStore(any())).thenReturn(mock(ExtensionContext.Store.class));
+		when(context.getRoot()).thenReturn(context);
+		when(context.getStore(any())).thenReturn(store);
+		when(context.getConfigurationParameter(anyString())).thenReturn(Optional.empty());
 		return context;
 	}
 }

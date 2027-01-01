@@ -14,6 +14,8 @@ beforehand, for a school whose office keeps its records in Maven.
 The generator steps are the same for both build tools, so this page refers to the Gradle page for
 them and gives the Maven side in full.
 
+The Precompile setup stays manual. The [Ares Maven plugin](../postcompile/maven.md) sets up Postcompile only and cannot tell the two workflows apart, so do not declare it in a Precompile exercise.
+
 :::warning[Supported configurations]
 This page sets up the two `JAVA_USING_MAVEN_*_AND_INSTRUMENTATION` configurations. It gives no
 build wiring for the `_ASPECTJ` ones, for the reason the Gradle page gives. An `_ASPECTJ` exercise
@@ -277,7 +279,7 @@ Three parts differ from a Postcompile `pom.xml`:
 
 **This section is required**, exactly as in Postcompile. Copy the shipped
 `MavenReservedPackages.xml` into the `<plugins>` of `pom.xml`, as the
-[Maven Postcompile page](../postcompile/maven.md#reject-student-classes-in-reserved-packages)
+[Maven Postcompile page](../postcompile/maven.md#apply-the-reserved-package-boundary)
 describes. Precompile does not generate it.
 
 The copied Ares classes live in `org.example.ares.api`, inside the student's own package, which

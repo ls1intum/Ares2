@@ -1,0 +1,17 @@
+# Ares reserved resources of the build boundary
+# boundary-version=3
+# A pattern ending in /** reserves every file below that folder of the output,
+# one starting with **/ that file name in any folder, any other one that file
+# at the root of the output. Names are compared ignoring letter case.
+META-INF/services/**
+archunit.properties
+archunit_ignore_patterns.txt
+junit-platform.properties
+logback.xml
+logback-test.xml
+logback.groovy
+logback.scmo
+logback-test.scmo
+mockito-extensions/**
+jacoco-agent.properties
+**/module-info.class
