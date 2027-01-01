@@ -1,8 +1,10 @@
 package de.tum.cit.ase.ares.api.phobos;
 
 import java.util.*;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
 
@@ -12,6 +14,8 @@ import de.tum.cit.ase.ares.api.aop.resourceLimits.java.JavaResourceLimitsExtract
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.phobos.java.JavaPhobosTestCaseSupported;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.FilePermission;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.NetworkConnectionPermission;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.NetworkListenerPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.NetworkPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ResourceLimitsPermission;
 
@@ -60,39 +64,52 @@ public class JavaPhobosTestCase extends PhobosTestCase {
 		this.resourceAccessSupplier = resourceAccessSupplier;
 	}
 
+	/**
+	 * Writes the Phobos configuration of a policy of version 1.
+	 *
+	 * @param filePermissions           the permitted file operations.
+	 * @param networkPermissions        the permitted network operations.
+	 * @param resourceLimitsPermissions the limits.
+	 * @return the configuration
+	 */
 	@Nonnull
 	public static String writePhobosSecurityTestCaseFile(@Nonnull List<FilePermission> filePermissions,
 			@Nonnull List<NetworkPermission> networkPermissions,
 			@Nonnull List<ResourceLimitsPermission> resourceLimitsPermissions) {
-		JavaFileSystemExtractor fileSystemExtractor = new JavaFileSystemExtractor(supplier(filePermissions));
-		JavaNetworkSystemExtractor networkConnectionExtractor = new JavaNetworkSystemExtractor(
-				supplier(networkPermissions));
-		JavaResourceLimitsExtractor resourceLimitsExtractor = new JavaResourceLimitsExtractor(
-				supplier(resourceLimitsPermissions));
-
-		Set<String> readOnlyPaths = collectReadOnlyPaths(fileSystemExtractor);
-		Set<String> writePaths = collectWritePaths(fileSystemExtractor);
-		Set<String> allowHostsAndPorts = collectAllowHostsAndPorts(networkConnectionExtractor);
-		Map<String, Long> resourceLimits = resourceLimitsExtractor.collectResourceLimits();
-
-		StringBuilder cfg = new StringBuilder();
-		appendFilesystemSection(cfg, "readonly", readOnlyPaths);
-		appendFilesystemSection(cfg, "write", writePaths);
-		appendNetworkSection(cfg, "network", allowHostsAndPorts);
-		appendLimitsSection(cfg, "limits", resourceLimits);
-
-		return cfg.toString();
+		return writePhobosConfiguration(filePermissions, networkPermissions, resourceLimitsPermissions);
 	}
 
 	/**
-	 * Creates a supplier that returns a list of the specified type.
+	 * Writes the Phobos configuration, one section per kind of permission and none
+	 * without an entry. Phobos refuses a section name it does not know.
 	 *
-	 * @param list the list to be supplied, must not be null.
-	 * @param <T>  the type of elements in the list.
-	 * @return a supplier that returns the provided list.
+	 * @param files    the permitted file operations.
+	 * @param networks the network entries of both policy versions.
+	 * @param limits   the limits.
+	 * @return the configuration
 	 */
-	private static <T> Supplier<List<?>> supplier(List<T> list) {
-		return () -> (List<?>) list;
+	@Nonnull
+	static String writePhobosConfiguration(@Nonnull List<FilePermission> files, @Nonnull List<?> networks,
+			@Nonnull List<ResourceLimitsPermission> limits) {
+		List<NetworkListenerPermission> listeners = JavaNetworkSystemExtractor.entriesOf(networks,
+				NetworkListenerPermission.class);
+		StringBuilder cfg = new StringBuilder();
+		appendFilesystemSection(cfg, "read", files, FilePermission::readAllFiles);
+		appendFilesystemSection(cfg, "execute", files, FilePermission::executeAllFiles);
+		appendFilesystemSection(cfg, "write", files, FilePermission::overwriteAllFiles);
+		appendFilesystemSection(cfg, "create", files, FilePermission::createAllFiles);
+		appendFilesystemSection(cfg, "create-symlink", files, FilePermission::createAllFiles);
+		appendFilesystemSection(cfg, "delete", files, FilePermission::deleteAllFiles);
+		appendFilesystemSection(cfg, "restructure", files, file -> file.createAllFiles() && file.deleteAllFiles());
+		appendSection(cfg, "connect", bothTransports(targets(networks)));
+		appendSection(cfg, "bind", bothTransports(
+				listeners.stream().map(NetworkListenerPermission::listenOnThePort).sorted().map(String::valueOf)));
+		appendSection(cfg, "accept",
+				listeners.stream().filter(listener -> listener.exposeOnThePort() != null)
+						.map(listener -> "expose " + listener.exposeOnThePort() + " to " + listener.listenOnThePort()
+								+ " from " + String.join(", ", listener.acceptConnectionsFrom())));
+		appendLimitsSection(cfg, "limits", new JavaResourceLimitsExtractor(() -> limits).collectResourceLimits());
+		return cfg.toString();
 	}
 
 	/**
@@ -103,59 +120,85 @@ public class JavaPhobosTestCase extends PhobosTestCase {
 	}
 
 	/**
-	 * Collects read-only file paths from the provided JavaFileSystemExtractor.
+	 * Appends a section with the paths of every entry that grants one right. The
+	 * path for every file is the root folder in Phobos.
 	 *
-	 * @param fs the JavaFileSystemExtractor to extract paths from, must not be
-	 *           null.
-	 * @return a set of read-only file paths.
+	 * @param out    the text to append to.
+	 * @param header the section's name.
+	 * @param files  the permitted file operations.
+	 * @param grants whether an entry grants the right.
 	 */
-	private static Set<String> collectReadOnlyPaths(JavaFileSystemExtractor fs) {
-		Set<String> ro = new LinkedHashSet<>(fs.getPermittedFilePaths("read"));
-		ro.addAll(fs.getPermittedFilePaths("execute"));
-		ro.removeAll(fs.getPermittedFilePaths("overwrite"));
-		ro.removeAll(fs.getPermittedFilePaths("create"));
-		ro.removeAll(fs.getPermittedFilePaths("delete"));
-		return ro;
+	private static void appendFilesystemSection(StringBuilder out, String header, List<FilePermission> files,
+			Predicate<FilePermission> grants) {
+		appendSection(out, header,
+				files.stream().filter(grants).map(FilePermission::onThisPathAndAllPathsBelow)
+						.map(path -> "*".equals(path) ? "/" : path).sorted()
+						.map(path -> requirePathSurvivesTheParser(header, path)));
 	}
 
 	/**
-	 * Collects write file paths from the provided JavaFileSystemExtractor.
+	 * Appends a section with its lines, or nothing without a line. A repeated line
+	 * is written once.
 	 *
-	 * @param fs the JavaFileSystemExtractor to extract paths from, must not be
-	 *           null.
-	 * @return a set of write file paths.
+	 * @param out    the text to append to.
+	 * @param header the section's name.
+	 * @param lines  its lines.
 	 */
-	private static Set<String> collectWritePaths(JavaFileSystemExtractor fs) {
-		Set<String> rw = new LinkedHashSet<>(fs.getPermittedFilePaths("overwrite"));
-		rw.addAll(fs.getPermittedFilePaths("create"));
-		rw.addAll(fs.getPermittedFilePaths("delete"));
-		return rw;
-	}
-
-	/**
-	 * Appends and formats a section for filesystem paths to the provided
-	 * StringBuilder. e.g. [readonly] /path/to/file1 /path/to/file2
-	 *
-	 * @param out    the StringBuilder to append to, must not be null.
-	 * @param header the header for the section, must not be null.
-	 * @param paths  the set of paths to append, must not be null.
-	 */
-	private static void appendFilesystemSection(StringBuilder out, String header, Set<String> paths) {
-		if (paths.isEmpty()) {
+	private static void appendSection(StringBuilder out, String header, Stream<String> lines) {
+		List<String> written = lines.distinct().toList();
+		if (written.isEmpty()) {
 			return;
 		}
 		out.append('[').append(header).append("]\n");
-
-		List<String> sortedPaths = paths.stream().sorted().toList();
-		sortedPaths.forEach(p -> out.append(requirePathSurvivesTheParser(header, p)).append('\n'));
+		written.forEach(line -> out.append(line).append('\n'));
 		out.append('\n');
 	}
 
 	/**
+	 * The rules that allow a target for streams and for datagrams, since a policy
+	 * does not tell the two apart and Phobos does.
+	 *
+	 * @param targets the targets.
+	 * @return two rules for each
+	 */
+	private static Stream<String> bothTransports(Stream<String> targets) {
+		return targets.flatMap(target -> Stream.of("allow " + target, "allow " + target + " udp"));
+	}
+
+	/**
+	 * The computers a policy permits, sorted, as Phobos names them. Phobos knows no
+	 * separate right to send or receive, so any of the three rights of version 1
+	 * opens the connection, and Ares keeps the finer rule inside the JVM.
+	 *
+	 * @param networks the network entries of both policy versions.
+	 * @return each as {@code host:port}
+	 */
+	private static Stream<String> targets(List<?> networks) {
+		Stream<String> versionOne = JavaNetworkSystemExtractor.entriesOf(networks, NetworkPermission.class).stream()
+				.filter(entry -> entry.openConnections() || entry.sendData() || entry.receiveData())
+				.map(entry -> target(entry.onTheHost(), entry.onThePort()));
+		Stream<String> versionTwo = JavaNetworkSystemExtractor.entriesOf(networks, NetworkConnectionPermission.class)
+				.stream().map(entry -> target(entry.onTheHost(), entry.onThePort()));
+		return Stream.concat(versionOne, versionTwo).sorted();
+	}
+
+	/**
+	 * One computer as Phobos names it: an IPv6 address in brackets, and a star for
+	 * every port, which a policy writes as 0.
+	 *
+	 * @param host the host.
+	 * @param port the port.
+	 * @return the host and the port
+	 */
+	private static String target(String host, int port) {
+		return (host.contains(":") ? "[" + host + "]" : host) + ":" + (port == 0 ? "*" : port);
+	}
+
+	/**
 	 * Returns a path, or refuses one the Phobos reader might read as another path,
-	 * would refuse for a carriage return, or would take for a section header, since
-	 * each changes what the policy means. Checking here also catches an expanded
-	 * {@code ${PROJECT_ROOT}}.
+	 * would refuse for a carriage return or a wildcard, or would take for a section
+	 * header, since each changes what the policy means. Checking here also catches
+	 * an expanded {@code ${PROJECT_ROOT}}.
 	 *
 	 * @param header the section written, named in the failure
 	 * @param path   the path about to be written
@@ -168,6 +211,9 @@ public class JavaPhobosTestCase extends PhobosTestCase {
 		}
 		if (PARSER_SECTION_HEADER.matcher(path).matches()) {
 			throw new SecurityException(Messages.localized("security.phobos.path.section.header", header, path));
+		}
+		if (path.indexOf('[') >= 0 || path.indexOf('?') >= 0) {
+			throw new SecurityException(Messages.localized("security.phobos.path.wildcard", header, path));
 		}
 		return path;
 	}
@@ -225,74 +271,6 @@ public class JavaPhobosTestCase extends PhobosTestCase {
 	}
 
 	/**
-	 * Lists every permitted network host with its port, in policy order:
-	 * {@code "host"} for port 0, otherwise {@code "host:port"}.
-	 *
-	 * @param net the network extractor; must not be {@code null}
-	 * @return the ordered {@code host[:port]} entries
-	 * @throws SecurityException    if the host and port lists differ in length
-	 * @throws NullPointerException if {@code net} is {@code null}
-	 */
-	private static Set<String> collectAllowHostsAndPorts(JavaNetworkSystemExtractor net) {
-		Objects.requireNonNull(net, "extractor must not be null");
-
-		Set<String> allowed = new LinkedHashSet<>();
-
-		for (String verb : List.of("connect", "send", "receive")) {
-			List<String> hosts = net.getPermittedNetworkHosts(verb);
-			List<Integer> ports = net.getPermittedNetworkPorts(verb);
-
-			if (hosts.size() != ports.size()) {
-				throw new SecurityException(
-						Messages.localized("security.phobos.network.allowed.size", verb, hosts.size(), ports.size()));
-			}
-
-			for (int i = 0; i < hosts.size(); i++) {
-				String host = hosts.get(i);
-				int port = ports.get(i);
-				allowed.add(port == 0 ? host : host + ':' + port);
-			}
-		}
-
-		return allowed;
-	}
-
-	/**
-	 * Appends a formatted “[network…]” policy section to {@code out}. The
-	 * {@code hostsAndPorts} set must already contain fully formatted
-	 * {@code host[:port]} strings (exactly what {@link #collectAllowHostsAndPorts}
-	 * returns). Example output:
-	 * 
-	 * <pre>
-	 * [network]
-	 * deny *
-	 * allow example1.com
-	 * allow example2.com:444
-	 * </pre>
-	 *
-	 * @param out           StringBuilder to append to, must not be {@code null}
-	 * @param header        section header (without brackets), e.g.
-	 *                      {@code "network"}, must not be {@code null}
-	 * @param hostsAndPorts ordered set of {@code host[:port]} strings, must not be
-	 *                      {@code null}
-	 */
-	private static void appendNetworkSection(StringBuilder out, String header, Set<String> hostsAndPorts) {
-		Objects.requireNonNull(out, "out must not be null");
-		Objects.requireNonNull(header, "header must not be null");
-		Objects.requireNonNull(hostsAndPorts, "hostsAndPorts must not be null");
-
-		if (hostsAndPorts.isEmpty()) {
-			return;
-		}
-
-		out.append('[').append(header).append("]\n").append("deny *\n");
-
-		hostsAndPorts.stream().sorted().forEach(hp -> out.append("allow ").append(hp).append('\n'));
-
-		out.append('\n');
-	}
-
-	/**
 	 * Appends and formats a section for resource limits to the provided
 	 * StringBuilder. e.g. [limits] memory=1024 cpu=2
 	 *
@@ -340,17 +318,16 @@ public class JavaPhobosTestCase extends PhobosTestCase {
 	public String writePhobosTestCase() {
 		List<?> permissions = resourceAccessSupplier.get();
 		List<FilePermission> files = List.of();
-		List<NetworkPermission> networks = List.of();
+		List<?> networks = List.of();
 		List<ResourceLimitsPermission> limits = List.of();
 		switch ((JavaPhobosTestCaseSupported) phobosTestCaseSupported) {
 		case FILESYSTEM_INTERACTION -> files = permissions.stream().map(FilePermission.class::cast).toList();
-		case NETWORK_CONNECTION -> networks = JavaNetworkSystemExtractor.entriesOf(permissions,
-				NetworkPermission.class);
+		case NETWORK_CONNECTION -> networks = permissions;
 		case TIMEOUT -> limits = permissions.stream().map(ResourceLimitsPermission.class::cast).toList();
 		default -> throw new SecurityException(
 				Messages.localized("security.phobos.testcase.unsupported", phobosTestCaseSupported));
 		}
-		return writePhobosSecurityTestCaseFile(files, networks, limits);
+		return writePhobosConfiguration(files, networks, limits);
 	}
 
 	public static class Builder {

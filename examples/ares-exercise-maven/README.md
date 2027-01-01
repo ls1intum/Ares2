@@ -15,13 +15,13 @@ Requires JDK 25 and Maven 3.9; the Ares Maven plugin also runs on JDK 17 with Ma
 The build succeeds. The policy check runs before anything is compiled, the reserved-package validation after the classes are compiled, and the log carries the two readiness lines, one from the plugin and one from Ares:
 
 ```
-[INFO] --- ares:2.2.2:check-policy (ares-check-policy) @ ares-exercise-maven ---
+[INFO] --- ares:2.3.0:check-policy (ares-check-policy) @ ares-exercise-maven ---
 ...
-[INFO] --- ares:2.2.2:verify-reserved-packages (ares-verify-reserved-packages) @ ares-exercise-maven ---
-[INFO] --- ares:2.2.2:readiness (ares-readiness) @ ares-exercise-maven ---
-[INFO] [Ares] readiness v1 CONFIGURED buildTool=MAVEN aresVersion=2.2.2
+[INFO] --- ares:2.3.0:verify-reserved-packages (ares-verify-reserved-packages) @ ares-exercise-maven ---
+[INFO] --- ares:2.3.0:readiness (ares-readiness) @ ares-exercise-maven ---
+[INFO] [Ares] readiness v1 CONFIGURED buildTool=MAVEN aresVersion=2.3.0
 ...
-[Ares] readiness v1 INITIALIZED policy=src/test/resources/SecurityPolicy.yaml sha256=… configuration=JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ aresVersion=2.2.2
+[Ares] readiness v1 INITIALIZED policy=src/test/resources/SecurityPolicy.yaml sha256=… configuration=JAVA_USING_MAVEN_ARCHUNIT_AND_ASPECTJ aresVersion=2.3.0
 ...
 [INFO] BUILD SUCCESS
 ```

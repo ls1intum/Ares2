@@ -893,13 +893,13 @@ class StudentCode {
 
 // WALA detects: 
 // StudentCode.processData → Lambda$1.run → StudentCode.readConfig → FileInputStream.<init>
-// Reports the nearest student caller, the forbidden sink, its source line and the entry point
+// Reports the nearest student caller, the forbidden sink, the file and line of that caller's call and the entry point
 ```
 
-**Violation Example** (message format from `messages.properties`, key `security.architecture.method.call.message`: `'%s'\n Method <%s> calls method <%s> in (%s.java:%d) accesses <%s>`; signatures are converted from WALA's JVM-descriptor form to source form, and the line number comes from `getSourcePosition`):
+**Violation Example** (message format from `messages.properties`, key `security.architecture.method.call.message`: `'%s'\n Method <%s> calls method <%s> in (%s:%d) accesses <%s>`; signatures are converted from WALA's JVM-descriptor form to source form, and the file and line are those of the call in the nearest student method):
 ```
 'Accesses file system'
- Method <de.student.StudentCode.readConfig()> calls method <java.io.FileInputStream.<init>(java.lang.String)> in (FileInputStream.java:42) accesses <de.student.StudentCode.processData()>
+ Method <de.student.StudentCode.readConfig()> calls method <java.io.FileInputStream.<init>(java.lang.String)> in (StudentCode.java:12) accesses <de.student.StudentCode.processData()>
 ```
 
 **Best For:**
@@ -987,7 +987,7 @@ evaluateSink(cg, sink, allowedClasses, entryReachable);
 // 4. evaluatePath classifies the reconstructed entry->...->sink path with
 //    WalaPathClassification (nearestStudentFrame, isFalsePositiveTransitivePath),
 //    applies the allowedClasses exemption, and returns the AssertionError to
-//    throw for a genuine violation (source line via getSourcePosition).
+//    throw for a genuine violation (file and line of the student's call via the call site).
 ```
 
 **Legacy depth-first search (DFS) path finding (`ReachabilityChecker` / `CustomDFSPathFinder`):**

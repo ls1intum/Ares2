@@ -39,7 +39,7 @@ The plugin needs Java Development Kit (JDK) 25 and Maven 3.9. It runs on JDK 17 
         <plugin>
             <groupId>de.tum.cit.ase</groupId>
             <artifactId>ares-maven-plugin</artifactId>
-            <version>2.2.2</version>
+            <version>2.3.0</version>
             <extensions>true</extensions>
         </plugin>
     </plugins>
@@ -136,7 +136,7 @@ With the following minimal configuration, virtually all actions are denied by de
 providing a strict postcompile sandbox for the sample test:
 
 ```yaml
-thisPolicyFileCompliesToThePolicyVersion: 1
+thisPolicyFileCompliesToThePolicyVersion: 2
 regardingTheSupervisedCode:
   theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_ARCHUNIT_AND_INSTRUMENTATION
   theSupervisedCodeUsesTheFollowingPackage: "org.example"
@@ -352,7 +352,7 @@ There is no repository step for Maven: the super-POM already defines Central at 
 <properties>
     <maven.compiler.source>17</maven.compiler.source>
     <maven.compiler.target>17</maven.compiler.target>
-    <ares.version>2.2.2</ares.version>
+    <ares.version>2.3.0</ares.version>
     <aspectj.version>1.9.25.1</aspectj.version>
     <!-- ajc alone compiles the main sources, see the AspectJ step. -->
     <maven.main.skip>true</maven.main.skip>
@@ -568,7 +568,7 @@ The working version of this file is [`examples/ares-exercise-maven`](https://git
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.source>17</maven.compiler.source>
         <maven.compiler.target>17</maven.compiler.target>
-        <ares.version>2.2.2</ares.version>
+        <ares.version>2.3.0</ares.version>
         <aspectj.version>1.9.25.1</aspectj.version>
         <!-- ajc alone compiles the main sources, see the AspectJ step. -->
         <maven.main.skip>true</maven.main.skip>

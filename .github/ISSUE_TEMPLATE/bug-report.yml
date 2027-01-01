@@ -98,7 +98,7 @@ body:
     id: version
     attributes:
       label: Which version of Ares are you seeing the problem on?
-      placeholder: e.g. 2.2.2
+      placeholder: e.g. 2.3.0
     validations:
       required: true
 

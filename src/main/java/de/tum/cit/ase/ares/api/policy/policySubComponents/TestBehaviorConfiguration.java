@@ -101,6 +101,20 @@ public record TestBehaviorConfiguration(@Nullable StrictTimeoutConfiguration reg
 	public static final String VISIBILITY_UNLISTED_HIDDEN_FIELD_NAME = "REGARDING_THE_VISIBILITY_AND_SCHEDULE_TESTS_NOT_LISTED_HERE_ARE_HIDDEN";
 
 	/**
+	 * The same configuration with a category for the failure feedback: its own, or
+	 * one with every default when it has none.
+	 *
+	 * @return the configuration whose failure feedback is never missing
+	 */
+	@Nonnull
+	public TestBehaviorConfiguration withFailureFeedback() {
+		return regardingTheFailureFeedbackForTheTestCases != null ? this
+				: new TestBehaviorConfiguration(regardingTheStrictTimeoutForTheTestCases,
+						regardingTheOutputOfTheTestCases, FailureFeedbackConfiguration.builder().build(),
+						regardingTheVisibilityAndScheduleOfTheTestCases);
+	}
+
+	/**
 	 * Literal field assignments every configured category contributes, one entry
 	 * per field, each already formatted by {@code JavaAOPTestCaseToolbox}'s
 	 * public-static-final assignment helpers, defaults applied and durations in

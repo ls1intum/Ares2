@@ -701,6 +701,38 @@ class GeneratedHookFilesTest {
 		Path projectRoot;
 
 		/**
+		 * Hooks the policy does not ask for need a build that leaves nothing open: a
+		 * JUnit version Ares can read, none older than 5.12, no old Java version and no
+		 * JUnit setting of the instructor against them. Otherwise the answer is no,
+		 * never a refusal.
+		 *
+		 * @param expected  whether the hooks are allowed.
+		 * @param buildFile the build file's name.
+		 * @param text      the build file's text.
+		 * @throws IOException if the build file cannot be written
+		 */
+		@ParameterizedTest
+		@CsvSource(delimiter = '|', value = {
+				"true|pom.xml|<properties><v>6.1.3</v></properties><artifactId>junit-jupiter</artifactId><version>${v}</version>",
+				"true|build.gradle|ext { ver = [ junit : '6.1.3', other: '1.0' ] }; testImplementation \"org.junit.jupiter:junit-jupiter:${ver.junit}\"",
+				"true|build.gradle|testImplementation 'org.junit.jupiter:junit-jupiter:5.12.0'",
+				"false|build.gradle|testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'",
+				"false|build.gradle|ext { ver = [ junit : '5.11.4' ] }; testImplementation \"org.junit.jupiter:junit-jupiter:${ver.junit}\"",
+				"false|build.gradle|testImplementation \"org.junit.jupiter:junit-jupiter:${unknown}\"",
+				"false|build.gradle|testImplementation 'org.junit.jupiter:junit-jupiter:[5.12,6)'",
+				"false|build.gradle|testImplementation 'org.junit.jupiter:junit-jupiter:5.+'",
+				"false|build.gradle|testImplementation 'org.junit.jupiter:junit-jupiter'",
+				"false|build.gradle|sourceCompatibility = 11; testImplementation 'org.junit.jupiter:junit-jupiter:6.1.3'",
+				"false|build.gradle|systemProperty 'junit.jupiter.extensions.autodetection.enabled', 'false'; testImplementation 'org.junit.jupiter:junit-jupiter:6.1.3'",
+				"false|pom.xml|<project/>" })
+		void hooksByDefaultNeedACertainBuild(boolean expected, String buildFile, String text) throws IOException {
+			write(buildFile, text);
+
+			assertThat(new GeneratedHookFiles(projectRoot, null, UnaryOperator.identity())
+					.allowsHooksByDefault(projectRoot.resolve("src/test/resources"))).isEqualTo(expected);
+		}
+
+		/**
 		 * A Maven or Gradle build naming JUnit below 5.12 is refused, naming the
 		 * version; at 5.12 and above it is accepted.
 		 *
@@ -1178,8 +1210,9 @@ class GeneratedHookFilesTest {
 					.doesNotThrowAnyException();
 			String messages = "com.example.ares.api.localization.Messages";
 			for (String source : new String[] { StrictTimeoutSources.jupiterHook(messages, true),
-					OutputMirroringSources.jupiterHook(messages, true), FailureReportingSources.jupiterHook(messages),
-					HiddenTestsSources.jupiterHook(messages, "com.example", "\"\"", "\"\"") }) {
+					OutputMirroringSources.jupiterHook(messages, true, true),
+					FailureReportingSources.jupiterHook(messages),
+					HiddenTestsSources.jupiterHook(messages, "com.example", "\"\"", "\"\"", true) }) {
 				assertThat(source).contains("requireSupportedJUnitEngine(loadedJUnitEngineVersion());")
 						.doesNotContain(ExerciseJUnitVersion.ENGINE_CHECK);
 			}
@@ -1541,7 +1574,7 @@ class GeneratedHookFilesTest {
 					.regardingTheFailureFeedbackForTheTestCases(FailureFeedbackConfiguration.builder()
 							.theSecurityViolationFeedbackLevelIs(SecurityViolationFeedbackLevel.DEBUG).build())
 					.build();
-			writer(null).write(debug, PACKAGE, testFolder, Optional.of("Exercise.yaml"), 1);
+			writer(null).write(debug, false, PACKAGE, testFolder, Optional.of("Exercise.yaml"), 1);
 			assertThat(Files.readString(source(FailureReportingSources.JUPITER_HOOK)))
 					.contains("String file = \"Exercise.yaml\";").doesNotContain("@POLICY_FILE@");
 			writer(null).write(debug, PACKAGE, testFolder);

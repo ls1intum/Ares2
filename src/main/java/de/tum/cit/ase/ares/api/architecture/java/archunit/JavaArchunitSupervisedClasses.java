@@ -1,11 +1,16 @@
 package de.tum.cit.ase.ares.api.architecture.java.archunit;
 
 //<editor-fold desc="Imports">
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -96,6 +101,15 @@ public final class JavaArchunitSupervisedClasses {
 	 */
 	private static final Pattern PACKAGE_PATTERN = Pattern
 			.compile("^" + JAVA_IDENTIFIER + "(?:\\." + JAVA_IDENTIFIER + ")*$");
+
+	/** The ending of a compiled class file. */
+	private static final String CLASS_SUFFIX = ".class";
+
+	/** Where Gradle puts the compiled output of Java, below its build folder. */
+	private static final Path GRADLE_JAVA_OUTPUT = Path.of("classes", "java", "main");
+
+	/** Where Gradle puts the resources, below its build folder. */
+	private static final Path RESOURCES_OUTPUT = Path.of("resources", "main");
 	// </editor-fold>
 
 	// <editor-fold desc="Constructor">
@@ -142,6 +156,44 @@ public final class JavaArchunitSupervisedClasses {
 	 */
 	public static JavaClasses pinned(String supervisedPackage) {
 		return CACHE.computeIfAbsent("pinned|" + supervisedPackage, key -> importProduction(supervisedPackage, false));
+	}
+
+	/**
+	 * Refuses a compiled production class outside the supervised package, which
+	 * neither the generated checks nor the runtime checks would look at. It reads
+	 * the names of the class files only, by the rules Postcompile uses, in every
+	 * output folder the build puts on the class path.
+	 *
+	 * @param supervisedPackage the supervised scope
+	 * @param exempted          the test classes and Ares classes, by exact name
+	 * @throws SecurityException naming the first such class, or the folder that
+	 *                           cannot be read
+	 */
+	public static void requireEveryClassSupervised(String supervisedPackage, Collection<String> exempted) {
+		if (supervisedPackage == null || supervisedPackage.isBlank()) {
+			return;
+		}
+		requireEveryClassSupervised(productionOutputRoot(), supervisedPackage, exempted);
+	}
+
+	/**
+	 * {@link #requireEveryClassSupervised(String, Collection)} with the compiled
+	 * output of Java passed in, so it can be checked outside an exercise.
+	 *
+	 * @param javaOutput        the compiled output of Java
+	 * @param supervisedPackage the supervised scope
+	 * @param exempted          the exempted classes, by exact name
+	 * @throws SecurityException naming the first class outside the scope
+	 */
+	static void requireEveryClassSupervised(Path javaOutput, String supervisedPackage, Collection<String> exempted) {
+		Set<String> exemptedNames = Set.copyOf(exempted);
+		classNamesIn(javaOutput).stream()
+				.filter(name -> isChecked(name, exemptedNames) && !isClassWithinScope(name, supervisedPackage))
+				.findFirst().ifPresent(name -> refuseUnsupervised(name, supervisedPackage));
+		if (javaOutput.endsWith(GRADLE_JAVA_OUTPUT)) {
+			furtherGradleOutputs(javaOutput)
+					.forEach(output -> requireNoClassOfItsOwn(output, javaOutput, supervisedPackage, exemptedNames));
+		}
 	}
 
 	/**
@@ -314,13 +366,24 @@ public final class JavaArchunitSupervisedClasses {
 	 * @throws SecurityException if its package lies in a trusted namespace
 	 */
 	private static void requireNotReserved(JavaClass javaClass, Path outputRoot) {
-		String declared = javaClass.getPackageName();
+		requireNotReserved(javaClass.getName(), javaClass.getPackageName(), outputRoot);
+	}
+
+	/**
+	 * Refuses a class in a trusted namespace, given by its names.
+	 *
+	 * @param className  the compiled class
+	 * @param declared   its package
+	 * @param outputRoot the folder it was read from, named in the refusal
+	 * @throws SecurityException if the package lies in a trusted namespace
+	 */
+	private static void requireNotReserved(String className, String declared, Path outputRoot) {
 		String reserved = reservedPrefixOf(declared);
 		if (reserved != null) {
 			throw new SecurityException("Ares Security Error (Reason: Student-Code; Stage: Execution): "
-					+ "The compiled class " + javaClass.getName() + " under " + outputRoot
-					+ " declares the reserved package " + declared + ", which lies inside the trusted " + "namespace "
-					+ reserved + ". Supervised code may not be placed in a trusted "
+					+ "The compiled class " + className + " under " + outputRoot + " declares the reserved package "
+					+ declared + ", which lies inside the trusted " + "namespace " + reserved
+					+ ". Supervised code may not be placed in a trusted "
 					+ "namespace, because the analysers and the runtime both treat those frames as the "
 					+ "framework's own.");
 		}
@@ -371,6 +434,185 @@ public final class JavaArchunitSupervisedClasses {
 					+ "architecture rules should be checked against cannot be identified.");
 		}
 		return Path.of(maven ? "target/classes" : "build/classes/java/main").toAbsolutePath();
+	}
+
+	/**
+	 * The folders Gradle puts on the class path beside the output of Java: that of
+	 * each other language, such as {@code build/classes/kotlin/main}, and
+	 * {@code build/resources/main}.
+	 *
+	 * @param javaOutput the compiled output of Java
+	 * @return the folders, which may be missing
+	 * @throws SecurityException if the folder of the languages cannot be read
+	 */
+	private static List<Path> furtherGradleOutputs(Path javaOutput) {
+		Path languages = javaOutput.resolve("../..").normalize();
+		Path resources = languages.resolveSibling(RESOURCES_OUTPUT);
+		if (!Files.isDirectory(languages)) {
+			return List.of(resources);
+		}
+		try (Stream<Path> folders = Files.list(languages)) {
+			return Stream.concat(folders.map(language -> language.resolve("main")).sorted(), Stream.of(resources))
+					.filter(output -> !output.equals(javaOutput)).toList();
+		} catch (IOException | UncheckedIOException unreadable) {
+			throw unreadableOutput(languages, unreadable);
+		}
+	}
+
+	/**
+	 * Refuses a class in one of Gradle's further output folders: outside the
+	 * supervised package or in a trusted namespace in each one, and among the
+	 * resources, which hold no source code, one of the package as well. An equal
+	 * copy of a class in the output of Java passes.
+	 *
+	 * @param output            the further output folder
+	 * @param javaOutput        the compiled output of Java
+	 * @param supervisedPackage the supervised scope
+	 * @param exempted          the exempted classes
+	 * @throws SecurityException if the folder holds such a class or is unreadable
+	 */
+	private static void requireNoClassOfItsOwn(Path output, Path javaOutput, String supervisedPackage,
+			Set<String> exempted) {
+		for (String name : classNamesIn(output)) {
+			if (!isChecked(name, exempted) || isCopyInJavaOutput(name, output, javaOutput)) {
+				continue;
+			}
+			if (!isClassWithinScope(name, supervisedPackage)) {
+				refuseUnsupervised(name, supervisedPackage);
+			}
+			requireNotReserved(name, packageOf(name), output);
+			if (output.endsWith(RESOURCES_OUTPUT)) {
+				throw new SecurityException(Messages.localized("security.policy.scope.class.further.output", name,
+						supervisedPackage, output));
+			}
+		}
+	}
+
+	/**
+	 * Whether a class file equals the one the output of Java holds, byte by byte.
+	 *
+	 * @param className  the class
+	 * @param output     the folder it was found in
+	 * @param javaOutput the compiled output of Java
+	 * @return whether both exist and are equal
+	 * @throws SecurityException if one cannot be read
+	 */
+	private static boolean isCopyInJavaOutput(String className, Path output, Path javaOutput) {
+		String file = className.replace('.', '/') + CLASS_SUFFIX;
+		Path original = javaOutput.resolve(file);
+		try {
+			return Files.isRegularFile(original) && Files.mismatch(original, output.resolve(file)) == -1;
+		} catch (IOException unreadable) {
+			throw unreadableOutput(output, unreadable);
+		}
+	}
+
+	/**
+	 * The classes whose files lie in an output folder, in name order. A link inside
+	 * it may lead to classes elsewhere, so the folder then counts as unreadable.
+	 *
+	 * @param output the output folder, which may be missing
+	 * @return their binary names
+	 * @throws SecurityException if the folder cannot be read
+	 */
+	private static List<String> classNamesIn(Path output) {
+		if (Files.notExists(output, LinkOption.NOFOLLOW_LINKS)) {
+			return List.of();
+		}
+		try {
+			Path root = output.toRealPath();
+			try (Stream<Path> walked = Files.walk(root)) {
+				List<Path> files = walked.toList();
+				if (files.stream().anyMatch(Files::isSymbolicLink)) {
+					throw unreadableOutput(output, null);
+				}
+				return files.stream().filter(JavaArchunitSupervisedClasses::isClassFile)
+						.map(file -> binaryNameOf(root, file)).sorted().toList();
+			}
+		} catch (IOException | UncheckedIOException unreadable) {
+			throw unreadableOutput(output, unreadable);
+		}
+	}
+
+	/**
+	 * Whether a file is a class file by its ending, in either letter case, since
+	 * some file systems do not tell them apart.
+	 *
+	 * @param file the file
+	 * @return whether the JVM may load it as a class
+	 */
+	private static boolean isClassFile(Path file) {
+		return file.toString().toLowerCase(Locale.ROOT).endsWith(CLASS_SUFFIX);
+	}
+
+	/**
+	 * Turns a class file's path below an output folder into its binary class name.
+	 *
+	 * @param root the output folder
+	 * @param file a class file below it
+	 * @return the binary class name
+	 */
+	private static String binaryNameOf(Path root, Path file) {
+		String relative = root.relativize(file).toString().replace('\\', '/');
+		return relative.substring(0, relative.length() - CLASS_SUFFIX.length()).replace('/', '.');
+	}
+
+	/**
+	 * Whether a class takes part in the comparison with the scope: not exempted and
+	 * not a package or module descriptor, which cannot run.
+	 *
+	 * @param className the binary class name
+	 * @param exempted  the exempted classes
+	 * @return whether the class is compared
+	 */
+	private static boolean isChecked(String className, Set<String> exempted) {
+		return !exempted.contains(className) && !isCompilationMetadata(className);
+	}
+
+	/**
+	 * Whether a class lies in the supervised scope. A class in the default package
+	 * never does.
+	 *
+	 * @param className         the binary class name
+	 * @param supervisedPackage the supervised scope
+	 * @return whether the scope covers it
+	 */
+	private static boolean isClassWithinScope(String className, String supervisedPackage) {
+		return className.startsWith(supervisedPackage + ".");
+	}
+
+	/**
+	 * The package of a binary class name.
+	 *
+	 * @param className the binary class name
+	 * @return its package, empty for the default package
+	 */
+	private static String packageOf(String className) {
+		int lastDot = className.lastIndexOf('.');
+		return lastDot < 0 ? "" : className.substring(0, lastDot);
+	}
+
+	/**
+	 * Refuses a class outside the supervised package.
+	 *
+	 * @param className         the class
+	 * @param supervisedPackage the supervised scope
+	 * @throws SecurityException always
+	 */
+	private static void refuseUnsupervised(String className, String supervisedPackage) {
+		throw new SecurityException(
+				Messages.localized("security.policy.scope.class.unsupervised", className, supervisedPackage));
+	}
+
+	/**
+	 * Builds the refusal for an output folder Ares cannot read completely.
+	 *
+	 * @param output the folder
+	 * @param cause  what went wrong underneath, or null
+	 * @return the refusal to throw
+	 */
+	private static SecurityException unreadableOutput(Path output, Exception cause) {
+		return new SecurityException(Messages.localized("security.scope.output.unreadable", output), cause);
 	}
 
 	/**
@@ -441,7 +683,16 @@ public final class JavaArchunitSupervisedClasses {
 	}
 
 	private static boolean isCompilationMetadata(JavaClass javaClass) {
-		String name = javaClass.getName();
+		return isCompilationMetadata(javaClass.getName());
+	}
+
+	/**
+	 * Whether a class is only a package or module descriptor.
+	 *
+	 * @param name the binary class name
+	 * @return whether it holds no code that can run
+	 */
+	private static boolean isCompilationMetadata(String name) {
 		String simpleName = name.substring(name.lastIndexOf('.') + 1);
 		return "package-info".equals(simpleName) || "module-info".equals(simpleName);
 	}

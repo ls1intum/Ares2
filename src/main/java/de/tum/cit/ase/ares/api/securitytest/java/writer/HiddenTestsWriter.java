@@ -89,7 +89,8 @@ final class HiddenTestsWriter {
 				hookFiles.writeSource(testFolderPath, HiddenTestsSources.JUPITER_HOOK,
 						HiddenTestsSources.jupiterHook(messagesClass, packageName,
 								TestBehaviorConfiguration.listLiteral(hiddenTests.theFollowingTestsAreHidden()),
-								TestBehaviorConfiguration.listLiteral(hiddenTests.theFollowingTestsArePublic()))),
+								TestBehaviorConfiguration.listLiteral(hiddenTests.theFollowingTestsArePublic()),
+								StrictTimeoutWriter.contributes(configuration))),
 				hookFiles.writeSource(testFolderPath, HiddenTestsSources.JUPITER_SENTINEL,
 						HiddenTestsSources.jupiterSentinel(messagesClass)));
 		return new GeneratedHookFiles.Contribution(written, List.of(HiddenTestsSources.JUPITER_HOOK));

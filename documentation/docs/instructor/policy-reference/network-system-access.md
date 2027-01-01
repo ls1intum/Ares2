@@ -24,7 +24,7 @@ The section documented on this page is marked in red. Every page in this section
 same example file, so reading them in order walks it from top to bottom.
 
 ```yaml title="security-policy.yaml"
-thisPolicyFileCompliesToThePolicyVersion: 1
+thisPolicyFileCompliesToThePolicyVersion: 2
 regardingTheSupervisedCode:
   theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_WALA_AND_ASPECTJ
   theSupervisedCodeUsesTheFollowingPackage: "org.example"
@@ -47,9 +47,6 @@ regardingTheSupervisedCode:
     regardingNetworkConnections:
       - onTheHost: "www.example.com"
         onThePort: 80
-        openConnections: true
-        sendData: true
-        receiveData: true
 # policy-focus-end
 
     regardingCommandExecutions:
@@ -187,7 +184,8 @@ version 1 file and build on it.
   usually `::1` with the argument `-Djava.net.preferIPv6Addresses=true`. This needs the resolver
   described below. An entry for `localhost` covers all its addresses.
 - Looking up a host name sends the name to a name service, so Ares refuses to look up a host that no
-  entry names. It does not matter what the entry permits there. The port plays no part. This covers
+  entry names. The entry must permit at least one thing there. It does not matter which one, but an entry
+  with all three flags set to `false` does not count. The port plays no part. This covers
   `InetAddress.getByName`, `getAllByName`, `getLocalHost`, `isReachable`, `getHostName` and
   `getCanonicalHostName`, and the constructor `InetSocketAddress(String, int)`. A complete
   address such as `127.0.0.1` and the name `localhost` need no question and pass. A shortened address

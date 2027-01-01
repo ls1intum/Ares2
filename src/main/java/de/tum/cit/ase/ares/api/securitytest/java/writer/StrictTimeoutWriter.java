@@ -54,6 +54,10 @@ final class StrictTimeoutWriter {
 		List<Path> written = new ArrayList<>();
 		written.add(hookFiles.writeSource(testFolderPath, StrictTimeoutSources.JUPITER_HOOK,
 				StrictTimeoutSources.jupiterHook(messagesClass, HiddenTestsWriter.contributes(configuration))));
+		written.add(
+				hookFiles.writeSource(testFolderPath, AbandonedRunSources.RUN, AbandonedRunSources.run(packageName)));
+		written.add(hookFiles.writeSource(testFolderPath, AbandonedRunSources.THREADS,
+				AbandonedRunSources.threads(packageName)));
 		written.add(hookFiles.writeSource(testFolderPath, StrictTimeoutSources.JUPITER_SENTINEL,
 				StrictTimeoutSources.jupiterSentinel(messagesClass)));
 		return new GeneratedHookFiles.Contribution(written, List.of(StrictTimeoutSources.JUPITER_HOOK));
@@ -66,6 +70,8 @@ final class StrictTimeoutWriter {
 	 */
 	private void removeAll(@Nonnull Path testFolderPath) {
 		hookFiles.deleteGenerated(testFolderPath, StrictTimeoutSources.JUPITER_HOOK);
+		hookFiles.deleteGenerated(testFolderPath, AbandonedRunSources.RUN);
+		hookFiles.deleteGenerated(testFolderPath, AbandonedRunSources.THREADS);
 		hookFiles.deleteGenerated(testFolderPath, StrictTimeoutSources.JUPITER_SENTINEL);
 	}
 

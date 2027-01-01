@@ -68,6 +68,18 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	private static final String UNRESOLVED_THREAD_CLASS = "<unresolved-thread-class>";
 
 	/**
+	 * The generated hook that prepares every test, the only class that may renew
+	 * the thread numbers. The name is split so the copy step does not rewrite it.
+	 */
+	private static final String GENERATED_TEST_GATE = "de.tum.cit." + "ase.ares.generated.GeneratedTestGate";
+
+	/**
+	 * The generated class that ends the test JVM when code of a timed-out test
+	 * keeps running. Its own threads are exempt. The name is split like the others.
+	 */
+	private static final String GENERATED_ABANDONED_RUN = "de.tum.cit." + "ase.ares.generated.GeneratedAbandonedRun";
+
+	/**
 	 * The generated precompile timeout, whose worker thread is exempt like
 	 * {@code TimeoutUtils}'s. Split so precompile copying, which rewrites every
 	 * "de.tum.cit.ase" in this file to the exercise package, leaves it intact.
@@ -1517,6 +1529,23 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	}
 
 	/**
+	 * Tells whether a worker's pool wants another worker while the first looks for
+	 * tasks or ends. A worker class may override {@code run()}, so supervised code
+	 * can be further down the call stack without asking for anything. A refusal
+	 * would end the worker, and the task it has just taken would be lost.
+	 *
+	 * @param methodName the method that starts the thread
+	 * @param instance   the thread, or {@code null}
+	 * @return whether only the pool asks
+	 */
+	private static boolean isWantedFromInsideAWorker(@Nonnull String methodName, @Nullable Object instance) {
+		return isStartOfAThread(methodName, instance) && instance instanceof ForkJoinWorkerThread worker
+				&& isStartedByItsPool(CREATE_WORKER) && Thread.currentThread() instanceof ForkJoinWorkerThread asking
+				&& poolOf(asking) == startingPoolOf(worker)
+				&& (isStartedByItsPool("runWorker") || isStartedByItsPool("deregisterWorker"));
+	}
+
+	/**
 	 * Limits the pool of a worker that needs no unit, since the task handed over
 	 * with {@code submit} or {@code execute} was counted for it. This holds only if
 	 * the policy names a thread class it belongs to, and then says how many more
@@ -2120,6 +2149,93 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	}
 
 	/**
+	 * The JDK class that gathers random numbers with a thread of its own where the
+	 * system's source of them cannot be read.
+	 */
+	private static final String JDK_SEED_GENERATOR_CLASS = "sun.security.provider.SeedGenerator$ThreadedSeedGenerator";
+
+	/**
+	 * Tells whether the JDK starts its thread that gathers random numbers, with
+	 * only JDK code between that start and this check. The first random number a
+	 * student asks for may trigger it, but the thread is the JDK's own.
+	 *
+	 * @return whether the JDK's random number set-up acts
+	 */
+	private static boolean isJdkSeedGeneratorSetUp() {
+		return CLASS_STACK_WALKER.walk(frames -> Boolean.valueOf(isJdkSeedGeneratorSetUp(frames.iterator())));
+	}
+
+	/**
+	 * Reads a call stack, newest frame first, as that set-up: after Ares' own
+	 * frames, JDK frames only, up to a frame of {@link #JDK_SEED_GENERATOR_CLASS}.
+	 *
+	 * @param frames the stack, newest first
+	 * @return {@code true} for exactly that shape
+	 */
+	static boolean isJdkSeedGeneratorSetUp(@Nonnull java.util.Iterator<java.lang.StackWalker.StackFrame> frames) {
+		return isBelowJdkFramesOnly(frames, false, frame -> JDK_SEED_GENERATOR_CLASS.equals(frame.getClassName()));
+	}
+
+	/**
+	 * The methods of the JDK's channel providers that set up the one group of
+	 * threads all asynchronous channels without a group share, on Linux and macOS
+	 * and on Windows.
+	 */
+	@Nonnull
+	private static final Set<String> JDK_CHANNEL_GROUP_METHODS = Set.of("defaultEventPort", "defaultIocp");
+
+	/**
+	 * Tells whether the JDK sets up its shared group of channel threads, with only
+	 * JDK code between that set-up and this check. The first asynchronous channel a
+	 * student opens triggers it. A thread must also run only the JDK's work, since
+	 * the JVM can be told to take the threads from a factory of the student.
+	 *
+	 * @param instance the object the checked call is made on, or {@code null}
+	 * @return whether the JDK's channel set-up acts
+	 */
+	private static boolean isJdkChannelGroupSetUp(@Nullable Object instance) {
+		return CLASS_STACK_WALKER.walk(frames -> Boolean.valueOf(isJdkChannelGroupSetUp(frames.iterator())))
+				&& (!(instance instanceof Thread thread) || runsJdkChannelWork(thread));
+	}
+
+	/**
+	 * Reads a call stack, newest frame first, as that set-up: after Ares' own
+	 * frames, JDK frames only, up to one of {@link #JDK_CHANNEL_GROUP_METHODS} of a
+	 * channel provider.
+	 *
+	 * @param frames the stack, newest first
+	 * @return {@code true} for exactly that shape
+	 */
+	static boolean isJdkChannelGroupSetUp(@Nonnull java.util.Iterator<java.lang.StackWalker.StackFrame> frames) {
+		return isBelowJdkFramesOnly(frames, false,
+				frame -> frame.getClassName().startsWith("sun.nio.ch.")
+						&& frame.getClassName().endsWith("AsynchronousChannelProvider")
+						&& JDK_CHANNEL_GROUP_METHODS.contains(frame.getMethodName()));
+	}
+
+	/**
+	 * Tells whether a thread is of a JDK class, possibly one of its own subclasses,
+	 * and its task is a pool's worker or one of the JDK's own channel classes.
+	 * Student code cannot create the latter, and a worker runs only tasks handed to
+	 * its pool, which are checked there.
+	 *
+	 * @param thread the thread about to start
+	 * @return whether it runs only the JDK's channel work
+	 */
+	private static boolean runsJdkChannelWork(@Nonnull Thread thread) {
+		if (thread.getClass().getClassLoader() != null) {
+			return false;
+		}
+		try {
+			Object task = readThreadTask(thread);
+			return isPoolWorkerTask(task) || task != null && task.getClass().getClassLoader() == null
+					&& task.getClass().getName().startsWith("sun.nio.ch.");
+		} catch (SecurityException unreadable) {
+			return false;
+		}
+	}
+
+	/**
 	 * Tells whether a class name belongs to the JDK.
 	 *
 	 * @param className the binary class name
@@ -2262,11 +2378,26 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	private static void acceptRegistration(@Nullable Class<?> hook, @Nonnull Class<?> caller,
 			@Nonnull String copiedChecksPrefix) {
 		if (hook != null && hook == caller && hook.getClassLoader() != null
-				&& hook.getName().equals(generatedHookOf(hook.getName()))
+				&& (GENERATED_TEST_GATE.equals(hook.getName())
+						|| hook.getName().equals(generatedHookOf(hook.getName())))
 				&& isTheGeneratedHook(hook, hook.getName(), copiedChecksPrefix, hook.getClassLoader())
 				&& !GENERATED_HOOK_LOADER.compareAndSet(null, hook.getClassLoader())
 				&& GENERATED_HOOK_LOADER.get() != hook.getClassLoader()) {
 			CONFLICTING_HOOK_REGISTRATION.set(true);
+		}
+	}
+
+	/**
+	 * Gives the next test the policy's thread numbers again. Only the generated
+	 * hook that prepares the tests may ask, from its own code; any other caller
+	 * changes nothing.
+	 */
+	public static void renewThreadNumbersForTheNextTest() {
+		Class<?> caller = java.lang.StackWalker.getInstance(java.lang.StackWalker.Option.RETAIN_CLASS_REFERENCE)
+				.getCallerClass();
+		if (GENERATED_TEST_GATE.equals(caller.getName())
+				&& isTheGeneratedHook(caller, GENERATED_TEST_GATE, copiedChecksPrefix(), trustedLoader())) {
+			renewThreadNumbers();
 		}
 	}
 
@@ -2299,15 +2430,17 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	}
 
 	/**
-	 * The generated hook a class is, or is nested in, by name: the timeout or the
-	 * failure reporting, the only two whose worker threads are exempt.
+	 * The generated class a class is, or is nested in, by name: the timeout, the
+	 * failure reporting or the abandoned run, the only ones whose threads are
+	 * exempt.
 	 *
 	 * @param className the class on the stack.
 	 * @return the hook's name, or null for any other class
 	 */
 	@Nullable
 	private static String generatedHookOf(@Nonnull String className) {
-		for (String hook : new String[] { GENERATED_STRICT_TIMEOUT, GENERATED_FAILURE_REPORTING }) {
+		for (String hook : new String[] { GENERATED_STRICT_TIMEOUT, GENERATED_FAILURE_REPORTING,
+				GENERATED_ABANDONED_RUN }) {
 			if (hook.equals(className) || className.startsWith(hook + "$")) {
 				return hook;
 			}
@@ -2323,6 +2456,9 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 */
 	@Nonnull
 	private static String workerMethodOf(@Nonnull String hook) {
+		if (GENERATED_ABANDONED_RUN.equals(hook)) {
+			return "startOwnThread";
+		}
 		return GENERATED_STRICT_TIMEOUT.equals(hook) ? "executeWithTimeout" : "bounded";
 	}
 
@@ -3251,7 +3387,8 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		if (isThreadCreationFromCommandExecution() || isThreadCreationFromAresTimeout(restrictedPackage)
 				|| isJdkShellFolderHandOffWithoutStudentCode()
 				|| isHttpClientOwnThreadOperation() && !isHttpClientOwnThread(instance) || isJdkImageDisposerSetUp()
-				|| isJdkHttpKeepAliveSetUp() || isInsideVirtualThreadCode()
+				|| isJdkHttpKeepAliveSetUp() || isJdkSeedGeneratorSetUp() || isJdkChannelGroupSetUp(instance)
+				|| isInsideVirtualThreadCode()
 				|| isWorkerOfAnAllowedParallelStream(instance, threadClassAllowedToBeCreated)) {
 			return;
 		}
@@ -3283,7 +3420,7 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 		@Nullable
 		String threadSystemMethodToCheck = (restrictedPackage == null) ? null
 				: checkIfCallstackCriteriaIsViolated(restrictedPackage, allowedClasses, declaringTypeName, methodName);
-		if (threadSystemMethodToCheck == null) {
+		if (threadSystemMethodToCheck == null || isWantedFromInsideAWorker(methodName, instance)) {
 			limitAWorkerThePoolWants(methodName, instance, threadClassAllowedToBeCreated,
 					threadNumberAllowedToBeCreated);
 			return;

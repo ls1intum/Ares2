@@ -22,7 +22,7 @@ The section documented on this page is marked in red. Every page in this section
 same example file, so reading them in order walks it from top to bottom.
 
 ```yaml title="security-policy.yaml"
-thisPolicyFileCompliesToThePolicyVersion: 1
+thisPolicyFileCompliesToThePolicyVersion: 2
 regardingTheSupervisedCode:
   theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_WALA_AND_ASPECTJ
   theSupervisedCodeUsesTheFollowingPackage: "org.example"
@@ -44,9 +44,6 @@ regardingTheSupervisedCode:
     regardingNetworkConnections:
       - onTheHost: "www.example.com"
         onThePort: 80
-        openConnections: true
-        sendData: true
-        receiveData: true
 
     regardingCommandExecutions:
       - executeTheCommand: "ls"
@@ -85,8 +82,16 @@ thread. While the list is empty, the architecture check refuses it. The token fo
 
 `Lambda-Expression` covers a thread body supplied as a lambda, which has no nameable class.
 
-In Postcompile each test starts with the full number. In Precompile the number holds for all tests
-that run in the same Java Virtual Machine (JVM) together, so add up what they need.
+An entry for a class covers its subclasses too, and one for an interface covers the classes that implement
+it. `java.lang.Thread`, for example, covers each class that extends it. An entry for the student's
+own class permits less: only that class and its subclasses.
+
+Each test starts with the full number. In Precompile, this needs the generated extension
+`GeneratedTestGate`; without it, the number holds for all tests of the run together. The generator
+writes it when the policy sets test behaviour, or when the build file names JUnit 5.12 or newer and
+Java 16 or newer. Three limits remain with it. Tests that run at the same time share one number, so add up what they need. A thread an
+earlier test left running can use up the number of the test that runs now. An argument source that
+gives its values one by one uses the number of the test that reads them.
 
 A task handed to an executor counts against the class of the task, in both runtime modes.
 `runAsync`, `supplyAsync`, `thenApplyAsync` and `thenCombineAsync` count in both runtime modes. The pool threads that then run it are not counted again.

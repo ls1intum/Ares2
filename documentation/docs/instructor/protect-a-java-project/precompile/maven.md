@@ -291,6 +291,6 @@ the run before the first test.
 Use the sample exercise and the paired controls from the
 [Gradle page](./gradle.md#verify-your-setup) and run `mvn test`. With the files above the run is
 green: the 13 generated checks pass, the permitted read succeeds and the forbidden read is
-rejected. A failed generated check, a missing agent or a student class in `org.example.ares.api`
-stops the run before the first test, and Surefire reports `There was an error in the forked
+rejected. A failed generated check, a missing agent, a student class in `org.example.ares.api` or a class
+outside the supervised package stops the run before the first test, and Surefire reports `There was an error in the forked
 process` followed by the Ares message.

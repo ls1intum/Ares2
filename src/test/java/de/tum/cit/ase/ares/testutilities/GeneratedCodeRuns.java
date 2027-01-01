@@ -69,11 +69,36 @@ public final class GeneratedCodeRuns {
 			}
 		}
 		Stream.of(singleFiles).map(Path::toString).forEach(arguments::add);
+		standInGuard(arguments).ifPresent(arguments::add);
 		JavaCompiler compiler = Optional.ofNullable(ToolProvider.getSystemJavaCompiler())
 				.orElseThrow(() -> new IllegalStateException("No Java compiler available"));
 		if (compiler.run(null, null, null, arguments.toArray(String[]::new)) != 0) {
 			throw new IOException("Compiling the generated code failed");
 		}
+	}
+
+	/**
+	 * Writes a stand-in for the copied guard, which accepts the student's code,
+	 * when the sources hold the generated hook asking it but not the guard itself.
+	 *
+	 * @param sources the source files among the compiler arguments.
+	 * @return the stand-in's file, or empty when none is needed
+	 * @throws IOException if a file cannot be read or written
+	 */
+	private static Optional<String> standInGuard(List<String> sources) throws IOException {
+		Optional<String> gate = sources.stream().filter(file -> file.endsWith("GeneratedTestGate.java")).findFirst();
+		if (gate.isEmpty() || sources.stream().anyMatch(file -> file.endsWith("PrecompileGuard.java"))) {
+			return Optional.empty();
+		}
+		java.util.regex.Matcher guard = java.util.regex.Pattern.compile("([\\w.]+)\\.PrecompileGuard\\.refusedCode")
+				.matcher(Files.readString(Path.of(gate.get())));
+		if (!guard.find()) {
+			return Optional.empty();
+		}
+		Path file = Files.createTempDirectory("guard").resolve("PrecompileGuard.java");
+		Files.writeString(file, "package " + guard.group(1) + ";\npublic final class PrecompileGuard {\n"
+				+ "\tpublic static SecurityException refusedCode() {\n\t\treturn null;\n\t}\n}\n");
+		return Optional.of(file.toString());
 	}
 
 	/**

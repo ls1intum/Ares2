@@ -73,7 +73,7 @@ With the following minimal configuration, virtually all actions are denied by de
 providing a strict precompile sandbox for the sample test:
 
 ```yaml
-thisPolicyFileCompliesToThePolicyVersion: 1
+thisPolicyFileCompliesToThePolicyVersion: 2
 regardingTheSupervisedCode:
   theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_GRADLE_ARCHUNIT_AND_INSTRUMENTATION
   theSupervisedCodeUsesTheFollowingPackage: "org.example"
@@ -224,13 +224,21 @@ those checks load. The file `org.junit.platform.launcher.LauncherSessionListener
 The build puts it at the root of the test class path, where ArchUnit looks for it. An existing file
 of that name keeps its lines and its values, and gains only the settings it does not name.
 
+The generator writes the JUnit extension `GeneratedTestGate` to
+`de/tum/cit/ase/ares/generated`. Without test behaviour in the policy it does so only when the build
+file certainly names JUnit 5.12 or newer and Java 16 or newer. The extension gives every test the full number of threads. If a generated
+architecture check refuses the student's code, it makes each test fail with the reason before any
+code of the test runs. The [troubleshooting page](../../troubleshooting.md#every-precompile-test-fails-with-the-same-refusal)
+names what that looks like.
+
 When the policy sets test behaviour under
-`theFollowingTestBehaviorIsConfigured`, the generator writes `de/tum/cit/ase/ares/generated`:
+`theFollowingTestBehaviorIsConfigured`, the generator adds to that folder
 the settings, one JUnit extension per setting, and a sentinel test for each. The extension for
-`regardingTheStrictTimeoutForTheTestCases` times every test. The one for
+`regardingTheStrictTimeoutForTheTestCases` times every test. Two more classes beside it,
+`GeneratedAbandonedRun` and `GeneratedLiveThreads`, end the test run if a test's code does not stop. The one for
 `regardingTheOutputOfTheTestCases` limits and, if asked, echoes each test's console output. With `theInputAndOutputAreManagedBy: NONE` the generator writes none. `CUSTOM` stops the generator, because a
 precompile exercise has no Ares dependency to run a custom manager with. The one for
-`regardingTheFailureFeedbackForTheTestCases` replaces failure text and shortens blocked actions, and the generator writes it only when privileged-only reporting is on or the feedback level is not `HIGH`. The one
+`regardingTheFailureFeedbackForTheTestCases` replaces failure text and shortens blocked actions. At the default level `HIGH` the same condition applies as for `GeneratedTestGate`, and the extension names the blocked action first. The one
 for `regardingTheVisibilityAndScheduleOfTheTestCases` holds back the tests the policy makes hidden
 until the deadline, except before the date `theHiddenTestsAreRunBefore` sets, when they run, and hides why they failed. Three extensions need an exercise that compiles its tests for Java 16 or newer: those for the strict timeout, the failure feedback and the visibility and schedule. For an older exercise, the generator stops before it writes anything. JUnit loads the extensions through the file
 `org.junit.jupiter.api.extension.Extension` under `META-INF/services`, and `junit-platform.properties` switches JUnit's automatic loading on for
@@ -537,13 +545,16 @@ Prove enforcement with the paired controls from the two controls above, then bre
 ### Run the tests
 
 Run the test task as usual, for example `./gradlew test`. Before the first test starts, the
-copied `PrecompileGuard` checks that the agent is attached and runs every generated architecture
-check once. If any of that fails, no test runs at all and the build stops with a message such as:
+copied `PrecompileGuard` checks that every production class lies in the supervised package and that
+the agent is attached, and runs every generated architecture check once. If any of that fails, no test runs at all and the build stops with a message such as:
 
 ```text
 Ares Security Error (Reason: Student-Code; Stage: Execution): Ares runs no test of this exercise,
 because the generated check reflectionShouldNotBeAccessed failed before the first test started: …
 ```
+
+If the policy sets the feedback level to `MEDIUM` or `LOW`, a failed check shows only the fixed text
+of that level, without the name of the check.
 
 This is how Precompile matches Postcompile, where a failed architecture check fails every test
 before student code runs. Without it, a submission that breaks a static rule would fail one

@@ -91,11 +91,11 @@ export default function Home(): ReactNode {
                             {`<dependency>
     <groupId>de.tum.cit.ase</groupId>
     <artifactId>ares</artifactId>
-    <version>2.2.2</version>
+    <version>2.3.0</version>
 </dependency>`}
                         </CodeBlock>
                         <CodeBlock language="groovy" title="build.gradle">
-                            {`implementation("de.tum.cit.ase:ares:2.2.2")`}
+                            {`implementation("de.tum.cit.ase:ares:2.3.0")`}
                         </CodeBlock>
                     </div>
                 </div>
