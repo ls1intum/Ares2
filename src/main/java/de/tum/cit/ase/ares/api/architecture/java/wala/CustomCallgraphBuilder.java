@@ -456,10 +456,16 @@ public class CustomCallgraphBuilder {
 	/**
 	 * Discovers conventional Maven and Gradle class-output roots in the current
 	 * reactor/project. Roots are resolution candidates only: they enter WALA's
-	 * scope when a class is actually reachable from the supervised package.
+	 * scope when a class is actually reachable from the supervised package. Each
+	 * project is searched once, however many entries lie in it.
+	 *
+	 * @param classpathEntries the class path entries or class files to start from
+	 * @return the class output folders
+	 * @throws SecurityException if a project folder cannot be read
 	 */
 	private static Set<Path> discoverProjectClassRoots(Set<String> classpathEntries) {
 		LinkedHashSet<Path> roots = new LinkedHashSet<>();
+		Set<Path> searchedProjects = new HashSet<>();
 		for (String entry : classpathEntries) {
 			Path supplied = Path.of(entry).toAbsolutePath().normalize();
 			Path outputRoot = outputRootOf(supplied);
@@ -468,6 +474,9 @@ public class CustomCallgraphBuilder {
 			}
 			roots.add(outputRoot);
 			Path projectRoot = containingProjectRoot(outputRoot);
+			if (!searchedProjects.add(projectRoot)) {
+				continue;
+			}
 			try (Stream<Path> candidates = Files.walk(projectRoot, 8)) {
 				candidates.filter(Files::isDirectory).filter(CustomCallgraphBuilder::isConventionalClassRoot)
 						.map(Path::toAbsolutePath).map(Path::normalize).forEach(roots::add);

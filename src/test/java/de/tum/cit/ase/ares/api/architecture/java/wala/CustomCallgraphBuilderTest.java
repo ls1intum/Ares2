@@ -886,6 +886,49 @@ public class CustomCallgraphBuilderTest {
 	}
 
 	/**
+	 * A project is searched once, however many of its classes are given.
+	 *
+	 * @throws Throwable if the project cannot be written or the helper fails
+	 */
+	@Test
+	void severalClassesOfOneProjectSearchItOnce() throws Throwable {
+		Path project = Files.createDirectory(temporaryDirectory.resolve("project")).toAbsolutePath().normalize();
+		Files.writeString(project.resolve("pom.xml"), "<project/>");
+		Path classes = Files.createDirectories(project.resolve("target/classes"));
+		Path testClasses = Files.createDirectories(project.resolve("target/test-classes"));
+		String[] entries = { classes.resolve("A.class").toString(), classes.resolve("B.class").toString(),
+				testClasses.resolve("ATest.class").toString() };
+
+		try (org.mockito.MockedStatic<Files> files = org.mockito.Mockito.mockStatic(Files.class,
+				org.mockito.Mockito.CALLS_REAL_METHODS)) {
+			Assertions.assertEquals(Set.of(classes, testClasses), classRoots(entries));
+			files.verify(() -> Files.walk(project, 8));
+		}
+	}
+
+	/**
+	 * Every project around the given classes is searched, and a named output folder
+	 * stays in the result even before it exists.
+	 *
+	 * @throws Throwable if the projects cannot be written or the helper fails
+	 */
+	@Test
+	void searchesEveryProjectAndKeepsAMissingOutput() throws Throwable {
+		Set<Path> expected = new java.util.HashSet<>();
+		List<String> entries = new java.util.ArrayList<>();
+		for (String name : List.of("first", "second")) {
+			Path project = Files.createDirectory(temporaryDirectory.resolve(name)).toAbsolutePath().normalize();
+			Files.writeString(project.resolve("pom.xml"), "<project/>");
+			Path classes = Files.createDirectories(project.resolve("target/classes"));
+			Path missing = project.resolve("target/test-classes");
+			expected.addAll(List.of(classes, missing, Files.createDirectories(project.resolve("mod/target/classes"))));
+			entries.addAll(List.of(classes.toString(), missing.toString()));
+		}
+
+		Assertions.assertEquals(expected, classRoots(entries.toArray(String[]::new)));
+	}
+
+	/**
 	 * A project folder that cannot be listed stops the search with a security error
 	 * naming it.
 	 *
