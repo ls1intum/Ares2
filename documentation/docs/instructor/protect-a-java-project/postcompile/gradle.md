@@ -473,6 +473,10 @@ copies the values the test JVM started with when it first needs them, so setting
 property does not change them. Code that tampers with the JVM's internals before that copy is
 outside this protection.
 
+The snippet further lets you change the output folder of `main`. Without it, keep the folders Gradle
+uses by default, see
+[Keep the output folders](../policy-configuration.md#keep-the-output-folders).
+
 The exempt test classes are the ones Ares recognises across the reported test source set,
 whatever `--tests`, includes or tags select for the run.
 

@@ -214,6 +214,27 @@ Precompile does not read `withinPath` and always refuses such classes.
 `theFollowingClassesAreTestClasses` is no way out for such a class, because Ares looks for the
 classes listed there in the compiled test output.
 
+## Keep the output folders
+
+Before the first test, Ares reads the compiled production classes: in `target/classes` for Maven and
+in `build/classes/java/main` for Gradle. A build can write its classes elsewhere. If the tests
+take classes from a folder of the project Ares does not know, Ares cannot check them. It then refuses
+the run, with and without a policy, and the message names both folders.
+
+- **Maven:** keep the default output folders. If you remove a setting that moved them, run
+  `mvn clean test` once, so that no class of an earlier build stays behind.
+- **Gradle:** keep the default output folders, or apply `GradleSourceRoots.gradle`, which tells Ares
+  the folders in use. See
+  [Report the source folders](./postcompile/gradle.md#report-the-source-folders-for-tests-without-a-policy).
+- **Precompile:** always keep the default output folders.
+
+Further Gradle source sets, such as `integrationTest`, can stay on the class path of the tests. So can
+another module of the build, if it is on the class path as a JAR or its folder lies outside the project.
+
+Ares still runs your tests on an empty submission, because students can hand in an empty repository
+and still need feedback. In Postcompile with Gradle, this needs `GradleSourceRoots.gradle`, and with a
+policy the default output folders as well.
+
 ## Supported programming language configurations
 
 Ares 2 currently supports eight Java-based configurations, formed by combining three

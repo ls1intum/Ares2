@@ -212,6 +212,7 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 	 * @param architectureChecks the architecture cases to analyse, possibly none
 	 */
 	private void executeTestCases(@Nonnull List<JavaArchitectureTestCase> architectureChecks) {
+		javaCreator.requireKnownOutputFolders();
 		javaCreator.requireSupervisedClasses(buildMode);
 		if (supervisedScopeWasDerived) {
 			javaProjectScanner.requireDerivedScopeToCoverTheProject(packageName);

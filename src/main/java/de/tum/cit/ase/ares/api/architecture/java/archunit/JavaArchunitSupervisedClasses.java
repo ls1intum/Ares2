@@ -419,7 +419,7 @@ public final class JavaArchunitSupervisedClasses {
 	 *
 	 * @return the production output root
 	 */
-	private static Path productionOutputRoot() {
+	public static Path productionOutputRoot() {
 		boolean maven = Files.isRegularFile(Path.of("pom.xml"));
 		boolean gradle = Files.isRegularFile(Path.of("build.gradle"))
 				|| Files.isRegularFile(Path.of("build.gradle.kts"));

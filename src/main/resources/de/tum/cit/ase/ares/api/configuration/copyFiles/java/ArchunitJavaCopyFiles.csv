@@ -17,4 +17,5 @@ architecture/java/ForbiddenMethodMatcher.java,3,ares/api/architecture/java/Forbi
 policy/policySubComponents/ClassPermission.java,2,ares/api/policy/policySubComponents/ClassPermission.java
 util/YamlPlaceholderResolver.java,2,ares/api/util/YamlPlaceholderResolver.java
 securitytest/java/PrecompileEarlyTestCode.java,2,ares/api/securitytest/java/PrecompileEarlyTestCode.java
+securitytest/java/OutputFolderCheck.java,3,ares/api/securitytest/java/OutputFolderCheck.java
 securitytest/java/PrecompileGuard.java,9,ares/api/securitytest/java/PrecompileGuard.java

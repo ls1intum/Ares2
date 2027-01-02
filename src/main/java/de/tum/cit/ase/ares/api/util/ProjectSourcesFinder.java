@@ -356,16 +356,19 @@ public final class ProjectSourcesFinder {
 	 * {@code srcDirs +=} add to it, and {@code srcDirs =} replaces whatever came
 	 * before. Applying them in order is what makes {@code srcDirs += ['generated']}
 	 * mean the conventional root <em>and</em> the generated one, rather than the
-	 * generated one alone. <b>Known gaps, deliberately not covered:</b> Kotlin's
-	 * {@code setSrcDirs(…)}, receiver chains such as {@code sourceSets.main.java {
-	 * … }}, and any computed value. None is silent: a declaration this reader
-	 * cannot resolve, and one it resolves to a directory the project does not
-	 * contain, both mark the source set incomplete, and that travels to the
-	 * consumer through {@link BuildToolConfiguration#productionRootsComplete()}, so
-	 * the roots are still offered but no longer as the whole project. That matters
-	 * because {@code srcDirs =} clears the conventional root before its operand is
-	 * read, so a value that is unresolvable or absent leaves the source set empty
-	 * and indistinguishable from a project declaring no sources. {@code srcDirs =
+	 * generated one alone. <b>Known gaps, deliberately not covered:</b> a receiver
+	 * chain such as {@code sourceSets.main.java.srcDirs = …},
+	 * {@code setSrcDirs(…)}, {@code srcDirs -=} and {@code srcDirs 'x'} are skipped
+	 * without a notice. That does not weaken a check: with a policy Ares checks the
+	 * compiled classes, and without one it requires the folders Gradle reports. A
+	 * recognised declaration with a value this reader cannot resolve, or one it
+	 * resolves to a directory the project does not contain, marks the source set
+	 * incomplete, and that travels to the consumer through
+	 * {@link BuildToolConfiguration#productionRootsComplete()}, so the roots are
+	 * still offered but no longer as the whole project. That matters because
+	 * {@code srcDirs =} clears the conventional root before its operand is read, so
+	 * a value that is unresolvable or absent leaves the source set empty and
+	 * indistinguishable from a project declaring no sources. {@code srcDirs =
 	 * []} stays what it says: known, complete and empty. Properties are read from
 	 * the mask so an assignment inside a comment or a string cannot define one, and
 	 * taken from the original at the same offsets, which works because masking

@@ -634,8 +634,8 @@ public class JavaProjectScanner implements ProjectScanner {
 	 * <p>
 	 * Every class file in the output root must yield a class of its own, and every
 	 * executable class must declare a non-reserved package equal to the scope or
-	 * below it. Nothing executable passes with a warning. Only this root is read,
-	 * and only a root proven absent counts as empty.
+	 * below it. Nothing executable only logs a warning: students may hand in an
+	 * empty repository and should still get feedback.
 	 *
 	 * @param derivedPackage the derived scope
 	 * @throws SecurityException when the output contradicts it
