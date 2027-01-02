@@ -168,6 +168,42 @@ and a phrase for a section, gives a limit that is not a whole number of at least
 fits in an `int`, or gives a phrase of whitespace, which is neither a phrase nor the empty
 string that says there is none.
 
+**Sharing the check with the other SCORE repositories.** `phobos`, `Python-Ares`,
+`SCOREReproducibilityPackage` and `SCORE-Autograder-Benchmark` ask for the same sections with the
+same limits and phrases. Only the limit of section 4 differs. This repository holds the one
+version to maintain, and another repository runs it instead of a copy:
+
+```yaml
+on:
+  pull_request:
+    branches: [ "main" ]
+    types: [ opened, edited, reopened, ready_for_review, synchronize ]
+permissions: {}
+jobs:
+  pr-template:
+    permissions:
+      contents: read
+    uses: ls1intum/Ares2/.github/workflows/pullrequest-template.yml@<commit of Ares2>
+    with:
+      testing-manual-limit: "5000"
+```
+
+The calling workflow sets no `concurrency` of its own, because the called one already does. Each
+repository keeps its own template. A change to `SECTIONS` therefore reaches the others when they
+move to a newer commit, and their templates have to change in the same pull request.
+
+## Files every SCORE repository has
+
+The five repositories named above, this one included, follow one convention:
+
+- `AGENTS.md` holds the rules, for people and for every tool.
+- `CLAUDE.md` imports it with `@AGENTS.md` and adds orientation. Where it repeats a rule as a short
+  reminder, `AGENTS.md` decides.
+- `.editorconfig` states indentation, line endings and encoding. Its values differ, because the
+  languages do.
+
+Anything else in the root is up to the repository.
+
 ## Adding a CI job
 
 This repository runs at most ten jobs at a time, over all pull requests together.
