@@ -19,6 +19,7 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.net.URLConnection;
+import java.net.URLDecoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.nio.channels.AsynchronousServerSocketChannel;
@@ -28,6 +29,7 @@ import java.nio.channels.DatagramChannel;
 import java.nio.channels.NetworkChannel;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.channels.SocketChannel;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -43,6 +45,7 @@ import java.util.concurrent.Future;
 
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
+import javax.imageio.ImageIO;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.SAXParser;
 
@@ -2716,7 +2719,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		for (int i = 0; i < candidates.size(); i++) {
 			try {
 				checkConnection(candidates.get(i), true);
-			} catch (SecurityException refusal) {
+			} catch (Exception refusal) {
 				if (i == 0) {
 					throw refusal;
 				}
@@ -2825,10 +2828,137 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		}
 	}
 
+	/** The JDK's thread that loads images for whoever asked for one. */
+	@Nonnull
+	private static final String IMAGE_THREAD = "sun.awt.image.ImageFetcher";
+
+	/**
+	 * Tells whether this is the JDK's thread that loads images. What it connects to
+	 * counts as a connection of the student code, also after a redirect.
+	 *
+	 * @return {@code true} on that thread
+	 */
+	private static boolean isOnImageThread() {
+		Class<?> type = Thread.currentThread().getClass();
+		return IMAGE_THREAD.equals(type.getName()) && !isFromOutsideTheJdk(type);
+	}
+
+	/**
+	 * Turns a refusal on the image thread into a failed connection, which the JDK
+	 * reports as an image it could not load. With any other exception the code
+	 * would wait for the image for ever. Ares has noted the refusal already.
+	 *
+	 * @param <T>     hides the exception from the compiler
+	 * @param refusal the refusal
+	 * @throws T the failed connection, on the image thread only
+	 */
+	@SuppressWarnings("unchecked")
+	private static <T extends Throwable> void failTheImage(@Nonnull SecurityException refusal) throws T {
+		if (isOnImageThread()) {
+			throw (T) new IOException(refusal.getMessage(), refusal);
+		}
+	}
+
+	/**
+	 * Checks whether a URL names something on this machine rather than a host:
+	 * {@code jrt}, {@code file} without a host other than {@code localhost} or
+	 * {@code ~}, as the JDK reads it, and {@code jar} when its archive is such a
+	 * URL. Ares leaves a file to the file check; a remote file or archive stays a
+	 * network target.
+	 *
+	 * @param scheme             the scheme, or {@code null}
+	 * @param schemeSpecificPart the rest of the URL after the scheme
+	 * @return {@code true} for such a local URL
+	 */
+	private static boolean isLocalUrl(@Nullable String scheme, @Nullable String schemeSpecificPart) {
+		if ("jrt".equalsIgnoreCase(scheme)) {
+			return true;
+		}
+		if ("file".equalsIgnoreCase(scheme)) {
+			return hasLocalFileAuthority(schemeSpecificPart);
+		}
+		if (!"jar".equalsIgnoreCase(scheme) || schemeSpecificPart == null) {
+			return false;
+		}
+		int colon = schemeSpecificPart.indexOf(':');
+		return colon > 0 && isLocalUrl(schemeSpecificPart.substring(0, colon), schemeSpecificPart.substring(colon + 1));
+	}
+
+	/**
+	 * Checks whether the rest of a {@code file} URL names no host, or one the JDK
+	 * reads as this machine, and a path that is no share such as {@code //host/x}.
+	 * Any other host makes the JDK reach out to it, on Windows as a network share,
+	 * before a file check could see it.
+	 *
+	 * @param schemeSpecificPart the rest of the URL after {@code file:}, or
+	 *                           {@code null}
+	 * @return {@code true} without a remote host
+	 */
+	private static boolean hasLocalFileAuthority(@Nullable String schemeSpecificPart) {
+		if (schemeSpecificPart == null) {
+			return false;
+		}
+		if (!schemeSpecificPart.startsWith("//")) {
+			return !isSharePath(schemeSpecificPart);
+		}
+		int end = schemeSpecificPart.indexOf('/', 2);
+		String host = end < 0 ? schemeSpecificPart.substring(2) : schemeSpecificPart.substring(2, end);
+		boolean localHost = host.isEmpty() || "localhost".equalsIgnoreCase(host) || "~".equals(host);
+		return localHost && (end < 0 || !isSharePath(schemeSpecificPart.substring(end)));
+	}
+
+	/**
+	 * Checks whether a path names a network share, {@code //host/x} or
+	 * {@code \\host\x}, once its escapes such as {@code %2f} are decoded as the JDK
+	 * decodes them before it opens the file, on Windows by contacting that host. A
+	 * path whose escapes cannot be decoded counts as a share.
+	 *
+	 * @param path the path of a {@code file} URL, still encoded
+	 * @return {@code true} for such a path
+	 */
+	private static boolean isSharePath(@Nonnull String path) {
+		String decoded;
+		try {
+			decoded = URLDecoder.decode(path.replace("+", "%2B"), StandardCharsets.UTF_8);
+		} catch (IllegalArgumentException malformed) {
+			return true;
+		}
+		return decoded.replace('\\', '/').startsWith("//");
+	}
+
+	/**
+	 * Checks the address of an image like the request that will load it. Only the
+	 * first argument is an address, a second one describes the image. A file on
+	 * this machine is left to the file check.
+	 *
+	 * @param thisJoinPoint the call that asks for the image
+	 * @throws SecurityException if the policy does not allow it
+	 */
+	static void checkImageAddress(@Nonnull JoinPoint thisJoinPoint) {
+		String restrictedPackage = getValueFromSettings("restrictedPackage");
+		if (!"ASPECTJ".equals(getValueFromSettings("aopMode")) || restrictedPackage == null
+				|| restrictedPackage.isEmpty() || !enterAdvice()) {
+			return;
+		}
+		try {
+			String studentMethod = checkIfCallstackCriteriaIsViolated(restrictedPackage,
+					getValueFromSettings("allowedListedClasses"), "", "");
+			URL address = (URL) thisJoinPoint.getArgs()[0];
+			if (studentMethod != null && address != null && !isLocalUrl(address.getProtocol(),
+					address.toExternalForm().substring(address.getProtocol().length() + 1))) {
+				refuseForbiddenConnection(address,
+						describeDeniedCall(thisJoinPoint, formatSignature(thisJoinPoint.getSignature())), studentMethod,
+						findFirstMethodOutsideOfRestrictedPackage(restrictedPackage));
+			}
+		} finally {
+			exitAdvice();
+		}
+	}
+
 	/**
 	 * Checks a connection the JDK is about to make for the student code. The woven
-	 * aspects see the address of each one themselves, except where an XML parser
-	 * connects, but never the proxy.
+	 * aspects see the address of each one themselves, except where an XML parser or
+	 * an image connects, but never the proxy.
 	 *
 	 * @param endpoint where the connection leads, a {@code URI} or a proxy
 	 * @param isProxy  whether it is a proxy
@@ -2841,14 +2971,21 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 			return;
 		}
 		try {
-			String call = jdkCallAboveStudentCode(restrictedPackage, !isProxy);
+			boolean loadsImage = isOnImageThread() && !isUncheckedOutsideASupervisedTest();
+			String call = jdkCallAboveStudentCode(restrictedPackage, !isProxy && !loadsImage);
 			String studentMethod = call == null ? null
 					: checkIfCallstackCriteriaIsViolated(restrictedPackage,
 							getValueFromSettings("allowedListedClasses"), "", "");
+			if (studentMethod == null && loadsImage) {
+				studentMethod = IMAGE_THREAD + ".run";
+			}
 			if (studentMethod != null) {
 				refuseForbiddenConnection(endpoint, describeSignature(call), studentMethod,
 						findFirstMethodOutsideOfRestrictedPackage(restrictedPackage));
 			}
+		} catch (SecurityException refusal) {
+			JavaAspectJNetworkSystemAdviceDefinitions.<RuntimeException>failTheImage(refusal);
+			throw refusal;
 		} finally {
 			exitAdvice();
 		}
@@ -2858,16 +2995,18 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	 * Finds the JDK call that the student code made and that is now connecting.
 	 *
 	 * @param restrictedPackage the package holding the student code
-	 * @param onlyXmlParsers    whether only the call of an XML parser counts
+	 * @param onlyUnseen        whether only a call counts whose connections the
+	 *                          aspects do not see, of an XML parser or for an image
 	 * @return the call with its parameter types, or {@code null} if the newest
 	 *         student frame made no such call
 	 */
 	@Nullable
-	private static String jdkCallAboveStudentCode(@Nonnull String restrictedPackage, boolean onlyXmlParsers) {
+	private static String jdkCallAboveStudentCode(@Nonnull String restrictedPackage, boolean onlyUnseen) {
 		return CLASS_WALKER.walk(frames -> frames
 				.takeWhile(frame -> !isStudentFrame(frame.getClassName(), restrictedPackage))
-				.filter(frame -> !onlyXmlParsers
-						|| "parse".equals(frame.getMethodName()) && isXmlParser(frame.getDeclaringClass()))
+				.filter(frame -> !onlyUnseen
+						|| "parse".equals(frame.getMethodName()) && isXmlParser(frame.getDeclaringClass())
+						|| "read".equals(frame.getMethodName()) && frame.getDeclaringClass() == ImageIO.class)
 				.reduce((newer, older) -> older)
 				.map(frame -> frame.getClassName() + "." + frame.getMethodName() + "(" + String.join(",",
 						frame.getMethodType().parameterList().stream().map(Class::getName).toList()) + ")")
@@ -2921,6 +3060,22 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	before():
 			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJNetworkSystemPointcutDefinitions.networkXmlParsingMethods() {
 		watchProxies();
+	}
+
+	/**
+	 * Any call into the JDK's graphics may load an image, such as one a text names.
+	 * Ares checks that connection when the JDK asks for a proxy.
+	 */
+	before():
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJNetworkSystemPointcutDefinitions.networkImageMethods()
+					|| (call(* java.awt..*+.*(..)) || call(java.awt..*+.new(..)) || call(* javax.swing..*+.*(..))
+							|| call(javax.swing..*+.new(..))) && !within(de.tum.cit.ase.ares.api..*) {
+		watchProxies();
+	}
+
+	before():
+			de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut.JavaAspectJNetworkSystemPointcutDefinitions.networkImageMethods() {
+		checkImageAddress(thisJoinPoint);
 	}
 
 	/** Puts the selector of Ares before the one the code chose for a client. */

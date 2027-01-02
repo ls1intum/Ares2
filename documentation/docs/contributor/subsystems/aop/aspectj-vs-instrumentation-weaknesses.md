@@ -88,6 +88,13 @@ layer AspectJ did not weave escapes enforcement:
   The JDK opens the files a document names. For these the file aspect
   puts a checking `EntityResolver` around the one the code chose.
   For a filter or `SAXParser` the code wrote, Ares stands before the JDK reader inside it.
+- The JDK loads an image from a web address inside itself, mostly on its own thread
+  `sun.awt.image.ImageFetcher`. The network aspect checks the address where the code asks for the
+  image. The same `ProxySelector` checks every later connection for it, such as one after a redirect.
+  On that thread a refusal becomes an `IOException`, since the JDK waits for ever for the image after
+  any other exception. Instrumentation has the same rule for that thread.
+- `UIDefaults.ProxyLazyValue` creates an object of any class by its name inside the JDK. The
+  static analysis therefore counts it as reflection, which no policy can allow.
 - Any helper that the build does not run through the AspectJ weaver is a blind
   spot.
 - A method reference such as `thread::start` compiles to a dynamic call, and

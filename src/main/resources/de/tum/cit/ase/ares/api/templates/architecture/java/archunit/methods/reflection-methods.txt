@@ -45,6 +45,7 @@ java.io.ObjectStreamClass.forClass()
 java.io.ObjectStreamField.getType()
 java.lang.Class.getNestMembers()
 java.lang.Class.newInstance()
+javax.swing.UIDefaults$ProxyLazyValue.<init>
 java.lang.Class.getDeclaredFields()
 java.lang.Class.getField(java.lang.String)
 java.lang.Class.getConstructors()

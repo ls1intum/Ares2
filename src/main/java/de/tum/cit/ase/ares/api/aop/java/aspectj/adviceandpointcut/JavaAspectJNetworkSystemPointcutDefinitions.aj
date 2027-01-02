@@ -111,6 +111,15 @@ package de.tum.cit.ase.ares.api.aop.java.aspectj.adviceandpointcut;
             call(* org.xml.sax.Parser+.parse(..))
             );
 
+    // The JDK loads an image from such an address itself, where AspectJ does not see
+    // it, so Ares checks the address here.
+    pointcut networkImageMethods(): (
+            call(* java.awt.Toolkit+.createImage(java.net.URL)) ||
+            call(* java.awt.Toolkit+.getImage(java.net.URL)) ||
+            call(* javax.imageio.ImageIO.read(java.net.URL)) ||
+            call(javax.swing.ImageIcon+.new(java.net.URL, ..))
+            );
+
     // These choose the proxies of later connections. A new HttpClient keeps the
     // default selector it finds.
     pointcut networkProxyChoices(): (
