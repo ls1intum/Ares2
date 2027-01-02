@@ -406,9 +406,9 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 
 	/**
 	 * Names the files that supervised code may not change while the tests run, even
-	 * where the policy allows changing them. Ares re-reads the policy file before
-	 * every test, so a test that could rewrite it would choose the rules of the
-	 * tests after it.
+	 * where the policy allows changing them. Ares reads a policy file before the
+	 * first test that uses it, so a test that could rewrite it earlier would choose
+	 * the rules of that test.
 	 *
 	 * @param paths the real paths to protect; must not be null
 	 * @return this factory

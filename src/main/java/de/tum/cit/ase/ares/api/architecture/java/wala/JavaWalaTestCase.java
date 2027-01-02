@@ -300,9 +300,8 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 	 * Builds the key of a cached verdict from what can change it: the runtime,
 	 * Ares's own classes, the rule, the call targets and bytecode of the checked
 	 * classes, the exempt and test classes, the method lists, the given fingerprint
-	 * and, for package imports only, the permitted packages, which no other rule
-	 * reads. Whether the dependencies are still the same is for the caller to make
-	 * sure.
+	 * and, for package imports only, the permitted packages. The caller makes sure
+	 * that the dependencies are still the same.
 	 *
 	 * @param dependencyFingerprint the fingerprint of the dependencies, empty for
 	 *                              package imports
