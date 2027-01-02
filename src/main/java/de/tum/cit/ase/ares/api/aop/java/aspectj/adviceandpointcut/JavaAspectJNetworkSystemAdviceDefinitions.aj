@@ -2041,7 +2041,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 			throw AresSecurityViolation.create("network", "connect", target.host(),
 					localize("security.advice.illegal.network.execution", networkSystemMethodToCheck,
 							localizeAction("connect"), target.host(),
-							describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
+							describeDeniedCallWithCaller(thisJoinPoint, fullMethodSignature, studentCalledMethod),
 							targetDenialReason(target, "connect", hosts, anyPort, hosts.length + reachedCount == 0)));
 		}
 	}
@@ -2171,8 +2171,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 					networkSystemMethodToCheck,
 					localizeAction(action),
 					targetFromParameters.toDisplayString(),
-					describeDeniedCall(thisJoinPoint, fullMethodSignature)
-							+ describeCaller(studentCalledMethod),
+					describeDeniedCallWithCaller(thisJoinPoint, fullMethodSignature, studentCalledMethod),
 							targetDenialReason(targetFromParameters, action, allowedHosts, allowedPorts,
 									noAllowRuleConfigured)
 			));
@@ -2203,8 +2202,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 					networkSystemMethodToCheck,
 					localizeAction(action),
 					networkIllegallyInteractedThroughParameter,
-					describeDeniedCall(thisJoinPoint, fullMethodSignature)
-							+ describeCaller(studentCalledMethod),
+					describeDeniedCallWithCaller(thisJoinPoint, fullMethodSignature, studentCalledMethod),
 							buildDenialReason("network", action, noAllowRuleConfigured)
 			));
 		}
@@ -2223,8 +2221,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 					networkSystemMethodToCheck,
 					localizeAction(action),
 					networkIllegallyInteractedThroughReceiver,
-					describeDeniedCall(thisJoinPoint, fullMethodSignature)
-							+ describeCaller(studentCalledMethod),
+					describeDeniedCallWithCaller(thisJoinPoint, fullMethodSignature, studentCalledMethod),
 							connectionDenialReason(instance, action, noAllowRuleConfigured)
 			));
 		}
@@ -2245,14 +2242,13 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 					networkSystemMethodToCheck,
 					localizeAction(action),
 					networkIllegallyInteractedThroughAttribute,
-					describeDeniedCall(thisJoinPoint, fullMethodSignature)
-							+ describeCaller(studentCalledMethod),
+					describeDeniedCallWithCaller(thisJoinPoint, fullMethodSignature, studentCalledMethod),
 							connectionDenialReason(instance, action, noAllowRuleConfigured)
 			));
 		}
 		// </editor-fold>
 		refuseUnboundedRedirects(action, methodName, instance, allowedHosts, allowedPorts, networkSystemMethodToCheck,
-				describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod));
+				describeDeniedCallWithCaller(thisJoinPoint, fullMethodSignature, studentCalledMethod));
 		rememberAnsweringPeer(action, instance, targetFromParameters);
 	}
 

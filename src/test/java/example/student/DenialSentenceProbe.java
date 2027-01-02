@@ -27,6 +27,17 @@ public final class DenialSentenceProbe {
 	}
 
 	/**
+	 * Runs a call from a method of this class, which a denial then names as the
+	 * caller.
+	 *
+	 * @param call the call
+	 * @throws SecurityException if the backend denies the call
+	 */
+	public static void callFromHere(Runnable call) {
+		call.run();
+	}
+
+	/**
 	 * Judges {@code Runtime.exec(String[])} with the given command line.
 	 *
 	 * @param mode        the backend

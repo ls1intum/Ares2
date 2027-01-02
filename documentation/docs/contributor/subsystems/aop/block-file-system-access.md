@@ -1517,8 +1517,8 @@ throw new SecurityException(localize(
     localizeAction(messageAction),                             // "read" (the reported verb; "create" is aliased to
                                                                // "overwrite" for truncating writers, see below)
     shownPath(illegallyInteractedThroughParameter),            // "/etc/passwd"
-    describeDeniedCall(thisJoinPoint, fullMethodSignature)     // "java.nio.file.Files.readString(java.nio.file.Path)"
-        + describeCaller(studentCalledMethod),                 // " (called by org.junit.TestClass.testStudent)"
+    // "java.nio.file.Files.readString(java.nio.file.Path) (called by org.junit.TestClass.testStudent)"
+    describeDeniedCallWithCaller(thisJoinPoint, fullMethodSignature, studentCalledMethod),
     buildDenialReason("file", actionToCheck, noAllowRuleConfigured)
 ));
 ```

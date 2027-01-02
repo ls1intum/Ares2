@@ -896,8 +896,8 @@ throw new SecurityException(localize(
     commandSystemMethodToCheck,                                  // de.student.StudentCode.exploit
     localizeAction(action),                                      // "execute", worded in the active language
     quoteCommand(commandIllegallyExecutedThroughParameter),      // "\"rm -rf /\""
-    describeDeniedCall(thisJoinPoint, fullMethodSignature)       // "java.lang.Runtime.exec(java.lang.String)"
-        + describeCaller(studentCalledMethod),                   // " (called by org.junit.TestClass.testStudent)"
+    // "java.lang.Runtime.exec(java.lang.String) (called by org.junit.TestClass.testStudent)"
+    describeDeniedCallWithCaller(thisJoinPoint, fullMethodSignature, studentCalledMethod),
     buildDenialReason("command", action, noAllowRuleConfigured)  // "no rule in the policy allows this command"
 ));
 ```

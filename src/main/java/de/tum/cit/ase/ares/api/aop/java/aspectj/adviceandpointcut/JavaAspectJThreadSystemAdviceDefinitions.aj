@@ -2709,7 +2709,7 @@ public aspect JavaAspectJThreadSystemAdviceDefinitions extends JavaAspectJAbstra
 				throw AresSecurityViolation.create("thread", action, threadClassName, localize(
 						"security.advice.illegal.thread.execution", systemMethodToCheck, localizeAction(action),
 						describeThreadTarget(threadClassName, systemMethodToCheck),
-						describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
+						describeDeniedCallWithCaller(thisJoinPoint, fullMethodSignature, studentCalledMethod),
 						denialReasonOf(threadClassName, action, allowedThreadClasses, allowedThreadNumbers,
 								noAllowRuleConfigured)));
 			}
