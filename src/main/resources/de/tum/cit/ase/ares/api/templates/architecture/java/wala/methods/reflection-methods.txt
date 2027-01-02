@@ -14,5 +14,6 @@ java.lang.Class.getField
 java.lang.Class.getDeclaredConstructor
 java.lang.Class.getConstructor
 java.lang.Class.newInstance
+javax.swing.UIDefaults$ProxyLazyValue.<init>
 java.lang.constant
 java.lang.Enum$EnumDesc.resolveConstantDesc

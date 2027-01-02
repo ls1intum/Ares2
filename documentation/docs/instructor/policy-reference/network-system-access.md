@@ -203,6 +203,13 @@ version 1 file and build on it.
   `HttpClient.Redirect.NEVER` and request the new address in the code.
 - An `HttpURLConnection` follows redirects by default. With AspectJ, Ares checks only the address the
   code named. Instrumentation checks the connections the Java runtime opens on the same thread as well.
+- An image from a web address, such as `new ImageIcon(url)`, `Toolkit.getImage(url)` or `ImageIO.read(url)`, opens a
+  connection, sends and receives, so in version 1 the host needs all three. In both modes, Ares checks every
+  address a redirect leads to. The Java runtime loads most images on a thread of its own, `sun.awt.image.ImageFetcher`.
+  A redirect to an address without an entry then looks like an image that cannot be loaded, without a message from
+  Ares. Ares cannot see who asked that thread for an image. During a test with a policy, an image the test itself
+  loads from the web therefore needs an entry too. The thread can run on for a few seconds after that test, and Ares
+  can then refuse an image that other test code loads. An image from a `file:` address stays a file access.
 - A proxy passes the data on, so Ares checks it as well as the address behind it. Its host and port need
   an entry, in version 1 with `openConnections`, `sendData` and `receiveData`. This holds for a proxy the
   code names in a call, for one from a `ProxySelector`, and for one that arguments of the Java runtime such

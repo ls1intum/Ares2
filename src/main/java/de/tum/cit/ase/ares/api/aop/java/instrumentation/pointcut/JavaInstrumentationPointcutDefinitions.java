@@ -1027,6 +1027,11 @@ public final class JavaInstrumentationPointcutDefinitions {
 			// engine without false positives. This matches the AspectJ pointcuts.
 			Map.entry("java.net.URL", List.of("openConnection", "openStream")),
 			Map.entry("java.net.URLConnection", List.of("connect")),
+			// Every image the JDK loads from an address starts here, on the thread that
+			// asks for it.
+			Map.entry("sun.awt.image.URLImageSource", List.of("<init>")),
+			// The JDK swallows a refusal inside this method, so Ares checks it as well.
+			Map.entry("java.awt.Toolkit", List.of("getImage")),
 			// Looking up a host or an address asks a name service, and reaching one asks
 			// the host itself.
 			Map.entry("java.net.InetAddress", List.of("getByName", "getAllByName", "getLocalHost", "getHostName",

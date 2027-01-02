@@ -1,0 +1,41 @@
+thisPolicyFileCompliesToThePolicyVersion: 1
+regardingTheSupervisedCode:
+  theFollowingProgrammingLanguageConfigurationIsUsed: JAVA_USING_MAVEN_WALA_AND_ASPECTJ
+  theSupervisedCodeUsesTheFollowingPackage: "de.tum.cit.ase.ares"
+  theMainClassInsideThisPackageIs: "Main"
+  theFollowingClassesAreTestClasses:
+    - "de.tum.cit.ase.ares.integration.aop.forbidden.ImageAddressTest"
+    - "de.tum.cit.ase.ares.integration.architecture.forbidden.LazyImageStaticTest"
+  theFollowingResourceAccessesArePermitted:
+    regardingFileSystemInteractions:
+      - onThisPathAndAllPathsBelow: "src/test/resources/de/tum/cit/ase/ares/integration/testuser/images"
+        readAllFiles: true
+        overwriteAllFiles: false
+        createAllFiles: false
+        executeAllFiles: false
+        deleteAllFiles: false
+    regardingNetworkConnections:
+      - onTheHost: "127.0.0.1"
+        onThePort: 47131
+        openConnections: true
+        sendData: true
+        receiveData: true
+      - onTheHost: "127.0.0.1"
+        onThePort: 47133
+        openConnections: true
+        sendData: false
+        receiveData: false
+    regardingCommandExecutions: [ ]
+    regardingThreadCreations:
+      - createTheFollowingNumberOfThreads: 100
+        ofThisClass: "*"
+    regardingPackageImports:
+      - importTheFollowingPackage: "java.awt"
+      - importTheFollowingPackage: "java.awt.image"
+      - importTheFollowingPackage: "java.net"
+      - importTheFollowingPackage: "java.util"
+      - importTheFollowingPackage: "java.util.function"
+      - importTheFollowingPackage: "javax.imageio"
+      - importTheFollowingPackage: "javax.swing"
+    regardingTimeouts:
+      - timeout: 10000

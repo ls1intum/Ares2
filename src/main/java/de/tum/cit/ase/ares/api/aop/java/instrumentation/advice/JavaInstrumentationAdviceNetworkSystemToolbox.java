@@ -2542,8 +2542,59 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 		try {
 			checkNetworkSystemInteractionImpl(action, declaringTypeName, methodName, methodSignature, attributes,
 					parameters, instance);
+		} catch (SecurityException refusal) {
+			JavaInstrumentationAdviceNetworkSystemToolbox.<RuntimeException>failTheImage(refusal);
+			throw refusal;
 		} finally {
 			exitAdvice();
+		}
+	}
+
+	/**
+	 * The JDK's thread that loads images. It works for whoever asked for an image,
+	 * but no method of that code is on its call stack.
+	 */
+	@Nonnull
+	private static final String IMAGE_THREAD = "sun.awt.image.ImageFetcher";
+
+	/**
+	 * The JDK's class for an image from an address. Ares checks a new one like the
+	 * request that will load it.
+	 */
+	@Nonnull
+	private static final String IMAGE_FROM_ADDRESS = "sun.awt.image.URLImageSource";
+
+	/**
+	 * The method of {@code Toolkit} that loads an image. Ares checks it only for an
+	 * address, since a text names a file there.
+	 */
+	@Nonnull
+	private static final String GET_IMAGE = "getImage";
+
+	/**
+	 * Tells whether this is the JDK's thread that loads images. What it connects to
+	 * counts as a connection of the student code, also after a redirect.
+	 *
+	 * @return {@code true} on that thread
+	 */
+	private static boolean isOnImageThread() {
+		Class<?> type = Thread.currentThread().getClass();
+		return IMAGE_THREAD.equals(type.getName()) && jdkModuleName(type) != null;
+	}
+
+	/**
+	 * Turns a refusal on the image thread into a failed connection, which the JDK
+	 * reports as an image it could not load. With any other exception the code
+	 * would wait for the image for ever. The test report does not name the refusal.
+	 *
+	 * @param <T>     hides the exception from the compiler
+	 * @param refusal the refusal
+	 * @throws T the failed connection, on the image thread only
+	 */
+	@SuppressWarnings("unchecked")
+	private static <T extends Throwable> void failTheImage(@Nonnull SecurityException refusal) throws T {
+		if (isOnImageThread()) {
+			throw (T) new IOException(refusal.getMessage(), refusal);
 		}
 	}
 
@@ -2579,7 +2630,7 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 			try {
 				checkNetworkSystemInteraction("connect", "java.net.ProxySelector", "select", "(java.net.URI)", null,
 						new Object[] { candidates.get(i) }, null);
-			} catch (SecurityException refusal) {
+			} catch (Exception refusal) {
 				if (i == 0) {
 					throw refusal;
 				}
@@ -2691,6 +2742,10 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 		if ("sendUrgentData".equals(methodName) && !hasVersionTwoRules()) {
 			return;
 		}
+		if (GET_IMAGE.equals(methodName)
+				&& !(parameters != null && parameters.length > 0 && parameters[0] instanceof URL)) {
+			return;
+		}
 		// <editor-fold desc="Get information from settings">
 		@Nullable
 		final String aopMode = getValueFromSettings("aopMode");
@@ -2715,6 +2770,9 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 		@Nullable
 		String networkSystemMethodToCheck = (restrictedPackage == null) ? null
 				: checkIfCallstackCriteriaIsViolated(restrictedPackage, allowedClasses, declaringTypeName, methodName);
+		if (networkSystemMethodToCheck == null && isOnImageThread()) {
+			networkSystemMethodToCheck = IMAGE_THREAD + ".run";
+		}
 		if (networkSystemMethodToCheck == null) {
 			return;
 		}
@@ -2737,7 +2795,10 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 			return;
 		}
 		boolean onlyMovesBytes = onlyMovesBytes(action, instance);
-		List<Map.Entry<String, Boolean>> actionsToValidate = deriveActionChecks(action, methodName, instance);
+		List<Map.Entry<String, Boolean>> actionsToValidate = IMAGE_FROM_ADDRESS.equals(declaringTypeName)
+				|| GET_IMAGE.equals(methodName)
+						? List.of(Map.entry("connect", false), Map.entry("receive", false), Map.entry("send", false))
+						: deriveActionChecks(action, methodName, instance);
 		for (Map.Entry<String, Boolean> actionCheck : actionsToValidate) {
 			checkNetworkSystemInteractionForAction(actionCheck.getKey(), declaringTypeName, methodName,
 					onlyMovesBytes ? null : attributes, onlyMovesBytes ? null : parameters, instance,
