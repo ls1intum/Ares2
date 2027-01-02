@@ -17,6 +17,8 @@ import java.util.function.Supplier;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mockito;
 
 import com.ibm.wala.ipa.callgraph.CallGraph;
@@ -135,7 +137,7 @@ class JavaWalaTestCaseCacheTest {
 			Locale.setDefault(Locale.JAPANESE);
 			String changedLocale = JavaWalaTestCase.environmentFingerprint();
 
-			Assertions.assertEquals("5", JavaWalaTestCase.CACHE_SCHEMA_VERSION);
+			Assertions.assertEquals("6", JavaWalaTestCase.CACHE_SCHEMA_VERSION);
 			Assertions.assertNotEquals(original, changedJdk);
 			Assertions.assertNotEquals(changedJdk, changedLocale);
 		} finally {
@@ -157,14 +159,28 @@ class JavaWalaTestCaseCacheTest {
 	 * @return the cache key
 	 */
 	private static String cacheKeyFor(Set<String> packages, Set<String> classes) throws Exception {
+		return cacheKeyFor(JavaArchitectureTestCaseSupported.PACKAGE_IMPORT, packages, classes);
+	}
+
+	/**
+	 * Returns the cache key of a WALA test case of the given category over the
+	 * given permissions.
+	 *
+	 * @param supported the category
+	 * @param packages  the permitted package names
+	 * @param classes   the exempted class names
+	 * @return the cache key
+	 */
+	private static String cacheKeyFor(JavaArchitectureTestCaseSupported supported, Set<String> packages,
+			Set<String> classes) throws Exception {
 		Set<PackagePermission> allowedPackages = new HashSet<>();
 		packages.forEach(name -> allowedPackages.add(new PackagePermission(name)));
 		Set<ClassPermission> allowedClasses = new HashSet<>();
 		classes.forEach(name -> allowedClasses.add(new ClassPermission(name)));
 		JavaWalaTestCase testCase = JavaWalaTestCase.walaBuilder()
-				.javaArchitectureTestCaseSupported(JavaArchitectureTestCaseSupported.PACKAGE_IMPORT)
-				.allowedPackages(allowedPackages).allowedClasses(allowedClasses).javaClasses(SHARED_CLASSES)
-				.callGraph(Mockito.mock(CallGraph.class)).build();
+				.javaArchitectureTestCaseSupported(supported).allowedPackages(allowedPackages)
+				.allowedClasses(allowedClasses).javaClasses(SHARED_CLASSES).callGraph(Mockito.mock(CallGraph.class))
+				.build();
 		Method cacheKey = JavaWalaTestCase.class.getDeclaredMethod("cacheKey");
 		cacheKey.setAccessible(true);
 		return (String) cacheKey.invoke(testCase);
@@ -271,6 +287,24 @@ class JavaWalaTestCaseCacheTest {
 				() -> runPackageImport(ExemptionSecondFixture.class, Set.of(), Set.of(fixture + ",x.Other")));
 		Assertions.assertDoesNotThrow(
 				() -> runPackageImport(ExemptionSecondFixture.class, Set.of(), Set.of(fixture, "x.Other")));
+	}
+
+	/**
+	 * Policies that permit different packages share every verdict but the one on
+	 * package imports, while an exempted class keeps all of them apart.
+	 *
+	 * @param supported the category
+	 * @throws Exception if a key cannot be made
+	 */
+	@ParameterizedTest
+	@EnumSource(JavaArchitectureTestCaseSupported.class)
+	void onlyThePackageImportKeyHoldsThePermittedPackages(JavaArchitectureTestCaseSupported supported)
+			throws Exception {
+		String key = cacheKeyFor(supported, Set.of("a"), Set.of());
+
+		Assertions.assertEquals(supported != JavaArchitectureTestCaseSupported.PACKAGE_IMPORT,
+				key.equals(cacheKeyFor(supported, Set.of("b"), Set.of())));
+		Assertions.assertNotEquals(key, cacheKeyFor(supported, Set.of("a"), Set.of("x.A")));
 	}
 
 	/**

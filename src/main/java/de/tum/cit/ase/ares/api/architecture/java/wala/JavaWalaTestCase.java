@@ -87,7 +87,8 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 	@Nonnull
 	private static final ConcurrentHashMap<String, FutureTask<CachedOutcome>> RULE_EVALUATIONS = new ConcurrentHashMap<>();
 
-	static final String CACHE_SCHEMA_VERSION = "5";
+	/** The format of the cache keys; raised when what a key holds changes. */
+	static final String CACHE_SCHEMA_VERSION = "6";
 
 	/**
 	 * Per-user private cache directory (POSIX 0700) under the system temp dir, so a
@@ -298,9 +299,10 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 	/**
 	 * Builds the key of a cached verdict from what can change it: the runtime,
 	 * Ares's own classes, the rule, the call targets and bytecode of the checked
-	 * classes, the permitted packages, the exempt and test classes, the method
-	 * lists and the given fingerprint. Whether the dependencies are still the same
-	 * is for the caller to make sure.
+	 * classes, the exempt and test classes, the method lists, the given fingerprint
+	 * and, for package imports only, the permitted packages, which no other rule
+	 * reads. Whether the dependencies are still the same is for the caller to make
+	 * sure.
 	 *
 	 * @param dependencyFingerprint the fingerprint of the dependencies, empty for
 	 *                              package imports
@@ -317,8 +319,9 @@ public class JavaWalaTestCase extends JavaArchitectureTestCase {
 		String bytecodeFingerprint = javaClasses.stream()
 				.map(javaClass -> javaClass.getFullName() + "#" + classBytecodeHash(javaClass)).sorted()
 				.collect(Collectors.joining(";"));
-		String allowedPackagesFingerprint = unambiguousSignature(
-				allowedPackages.stream().map(PackagePermission::importTheFollowingPackage));
+		String allowedPackagesFingerprint = supported == JavaArchitectureTestCaseSupported.PACKAGE_IMPORT
+				? unambiguousSignature(allowedPackages.stream().map(PackagePermission::importTheFollowingPackage))
+				: "";
 		String allowedClassesFingerprint = unambiguousSignature(
 				getAllowedClasses().stream().map(ClassPermission::className));
 		String testClassesFingerprint = unambiguousSignature(getTestClassNames().stream());

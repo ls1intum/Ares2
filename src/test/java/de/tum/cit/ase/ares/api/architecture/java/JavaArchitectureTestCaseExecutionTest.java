@@ -23,6 +23,7 @@ import com.tngtech.archunit.core.importer.ClassFileImporter;
 import de.tum.cit.ase.ares.api.architecture.java.wala.JavaWalaTestCaseCollection;
 import de.tum.cit.ase.ares.api.architecture.java.wala.WalaRule;
 import de.tum.cit.ase.ares.api.localization.Messages;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.ClassPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.PackagePermission;
 
 /**
@@ -54,11 +55,13 @@ class JavaArchitectureTestCaseExecutionTest {
 	}
 
 	/**
-	 * Returns a package permission no other test case has used, so no cached
-	 * verdict applies.
+	 * Returns an exemption of a class that does not exist and that no other test
+	 * case has used, so no cached verdict applies.
+	 *
+	 * @return a fresh exemption
 	 */
-	private static PackagePermission uniquePermission() {
-		return new PackagePermission("unique" + UUID.randomUUID().toString().replace("-", ""));
+	private static ClassPermission uniqueExemption() {
+		return new ClassPermission("unique" + UUID.randomUUID().toString().replace("-", ""));
 	}
 
 	/**
@@ -79,11 +82,11 @@ class JavaArchitectureTestCaseExecutionTest {
 	 * {@code useSupplier} is true, the call graph is handed on through a supplier,
 	 * otherwise directly.
 	 */
-	private static JavaArchitectureTestCase fileSystemCase(JavaClasses classes, Set<PackagePermission> allowed,
+	private static JavaArchitectureTestCase fileSystemCase(JavaClasses classes, Set<ClassPermission> exempted,
 			CallGraph graph, boolean useSupplier) {
 		JavaArchitectureTestCase.Builder builder = JavaArchitectureTestCase.builder()
 				.javaArchitectureTestCaseSupported(JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION)
-				.allowedPackages(allowed).javaClasses(classes);
+				.allowedPackages(Set.of()).allowedClasses(exempted).javaClasses(classes);
 		if (useSupplier) {
 			builder.callGraphSupplier(() -> graph);
 		} else {
@@ -113,7 +116,7 @@ class JavaArchitectureTestCaseExecutionTest {
 		CallGraph graph = Mockito.mock(CallGraph.class);
 
 		SecurityException thrown = assertThrows(SecurityException.class,
-				() -> fileSystemCase(clean, Set.of(uniquePermission()), graph, true).executeArchitectureTestCase("WALA",
+				() -> fileSystemCase(clean, Set.of(uniqueExemption()), graph, true).executeArchitectureTestCase("WALA",
 						""));
 
 		assertEquals(
@@ -130,7 +133,7 @@ class JavaArchitectureTestCaseExecutionTest {
 		CallGraph graph = Mockito.mock(CallGraph.class);
 
 		SecurityException thrown = assertThrows(SecurityException.class,
-				() -> fileSystemCase(clean, Set.of(uniquePermission()), graph, false)
+				() -> fileSystemCase(clean, Set.of(uniqueExemption()), graph, false)
 						.executeArchitectureTestCase("WALA", ""));
 
 		assertEquals(

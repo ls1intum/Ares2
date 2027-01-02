@@ -26,7 +26,7 @@ import com.tngtech.archunit.core.importer.ClassFileImporter;
 
 import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCaseSupported;
 import de.tum.cit.ase.ares.api.localization.Messages;
-import de.tum.cit.ase.ares.api.policy.policySubComponents.PackagePermission;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.ClassPermission;
 
 /**
  * Checks when the rules of one check share what they read of the dependencies,
@@ -45,8 +45,8 @@ class SharedDependencyFingerprintTest {
 	/** The checked classes. */
 	private final JavaClasses classes = new ClassFileImporter().importClasses(SharedDependencyFingerprintTest.class);
 
-	/** A permission no other test uses, so that no verdict of theirs applies. */
-	private final PackagePermission unique = new PackagePermission(
+	/** An exemption no other test uses, so that no verdict of theirs applies. */
+	private final ClassPermission unique = new ClassPermission(
 			"unique" + UUID.randomUUID().toString().replace("-", ""));
 
 	/** How often a rule asked for the call graph, which means that it ran. */
@@ -79,10 +79,10 @@ class SharedDependencyFingerprintTest {
 	 */
 	private JavaWalaTestCase testCase(JavaArchitectureTestCaseSupported rule) {
 		CallGraph withoutEntryPoints = Mockito.mock(CallGraph.class);
-		return new JavaWalaTestCase(rule, Set.of(unique), classes, () -> {
+		return new JavaWalaTestCase(rule, Set.of(), classes, () -> {
 			rulesRun.incrementAndGet();
 			return withoutEntryPoints;
-		}, "student.pkg", false);
+		}, Set.of(unique), Set.of(), "student.pkg", false);
 	}
 
 	/**

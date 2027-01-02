@@ -45,6 +45,7 @@ import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCaseSupport
 import de.tum.cit.ase.ares.api.architecture.java.packageimport.fixtures.ForeignCallBytecode;
 import de.tum.cit.ase.ares.api.architecture.java.packageimport.fixtures.UsesManagement;
 import de.tum.cit.ase.ares.api.localization.Messages;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.ClassPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.PackagePermission;
 import de.tum.cit.ase.ares.testutilities.JavacFixtures;
 
@@ -126,7 +127,9 @@ class JavaWalaTestCaseExecutionTest {
 
 	/**
 	 * Builds a WALA test case pinned to {@link #SCOPE} that reads its call graph
-	 * from the supplier.
+	 * from the supplier. The names of the permitted packages are also exempted as
+	 * classes, which do not exist, so a unique name keeps every category's verdict
+	 * apart.
 	 *
 	 * @param supported the category
 	 * @param classes   the classes to check
@@ -136,7 +139,19 @@ class JavaWalaTestCaseExecutionTest {
 	 */
 	private static JavaWalaTestCase testCase(JavaArchitectureTestCaseSupported supported, JavaClasses classes,
 			Supplier<CallGraph> supplier, PackagePermission... extra) {
-		return new JavaWalaTestCase(supported, Set.of(extra), classes, supplier, SCOPE, false);
+		return new JavaWalaTestCase(supported, Set.of(extra), classes, supplier, exemptionsNamedLike(extra), Set.of(),
+				SCOPE, false);
+	}
+
+	/**
+	 * Returns an exemption for each given package name.
+	 *
+	 * @param permissions the package permissions
+	 * @return the exemptions, which name no existing class
+	 */
+	private static Set<ClassPermission> exemptionsNamedLike(PackagePermission... permissions) {
+		return Stream.of(permissions).map(PackagePermission::importTheFollowingPackage).map(ClassPermission::new)
+				.collect(java.util.stream.Collectors.toSet());
 	}
 
 	/**
@@ -634,19 +649,23 @@ class JavaWalaTestCaseExecutionTest {
 
 	/**
 	 * The two scope-aware constructors that take a ready call graph hand that graph
-	 * to the rule, which refuses it for having no entry points.
+	 * to the rule, which refuses it for having no entry points. The checked class
+	 * holds a unique text, so no cached verdict applies.
+	 *
+	 * @throws IOException if the class cannot be compiled
 	 */
 	@Test
-	void usesTheGraphOfTheEagerConstructors() {
-		JavaClasses classes = new ClassFileImporter().importClasses(CleanFixture.class);
+	void usesTheGraphOfTheEagerConstructors() throws IOException {
+		JavaClasses classes = new ClassFileImporter()
+				.importPath(classFolderWithClassA("eager", "\"" + UUID.randomUUID() + "\""));
 		CallGraph graph = Mockito.mock(CallGraph.class);
 		String expected = Messages.localized("security.architecture.wala.entrypoints.empty",
 				JavaWalaTestCaseCollection.NO_CLASS_MUST_ACCESS_FILE_SYSTEM.ruleName);
 		JavaWalaTestCase plain = new JavaWalaTestCase(JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION,
-				Set.of(uniquePermission()), classes, graph, SCOPE, false);
+				Set.of(), classes, graph, SCOPE, false);
 		JavaWalaTestCase withTestClasses = new JavaWalaTestCase(
-				JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION, Set.of(uniquePermission()), classes, graph,
-				Set.of(), Set.of(), SCOPE, false);
+				JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION, Set.of(), classes, graph,
+				exemptionsNamedLike(uniquePermission()), Set.of(), SCOPE, false);
 
 		assertEquals(expected,
 				assertThrows(SecurityException.class, () -> plain.executeArchitectureTestCase("WALA", ""))
@@ -898,7 +917,8 @@ class JavaWalaTestCaseExecutionTest {
 		de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase createdCase = de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase
 				.builder().javaArchitectureTestCaseSupported(JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION)
 				.javaClasses(classes).callGraphSupplier(countingSupplier(new AtomicInteger()))
-				.allowedPackages(Set.of(new PackagePermission("java.lang"), uniquePermission()))
+				.allowedPackages(Set.of(new PackagePermission("java.lang")))
+				.allowedClasses(exemptionsNamedLike(uniquePermission()))
 				.supervisedPackage(SCOPE).build();
 		String dependencies = JavaWalaTestCase.dependencyFingerprintOf(classes);
 		assertFalse(createdCase.verdictInputsUnchanged(dependencies));
