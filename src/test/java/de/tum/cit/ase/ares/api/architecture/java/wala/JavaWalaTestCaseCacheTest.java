@@ -177,10 +177,9 @@ class JavaWalaTestCaseCacheTest {
 		packages.forEach(name -> allowedPackages.add(new PackagePermission(name)));
 		Set<ClassPermission> allowedClasses = new HashSet<>();
 		classes.forEach(name -> allowedClasses.add(new ClassPermission(name)));
-		JavaWalaTestCase testCase = JavaWalaTestCase.walaBuilder()
-				.javaArchitectureTestCaseSupported(supported).allowedPackages(allowedPackages)
-				.allowedClasses(allowedClasses).javaClasses(SHARED_CLASSES).callGraph(Mockito.mock(CallGraph.class))
-				.build();
+		JavaWalaTestCase testCase = JavaWalaTestCase.walaBuilder().javaArchitectureTestCaseSupported(supported)
+				.allowedPackages(allowedPackages).allowedClasses(allowedClasses).javaClasses(SHARED_CLASSES)
+				.callGraph(Mockito.mock(CallGraph.class)).build();
 		Method cacheKey = JavaWalaTestCase.class.getDeclaredMethod("cacheKey");
 		cacheKey.setAccessible(true);
 		return (String) cacheKey.invoke(testCase);

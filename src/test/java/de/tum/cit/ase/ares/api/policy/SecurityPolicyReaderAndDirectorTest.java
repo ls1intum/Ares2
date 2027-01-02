@@ -566,30 +566,27 @@ public class SecurityPolicyReaderAndDirectorTest {
 	}
 
 	/**
-	 * A policy file rewritten between two reads is read afresh, an unchanged one is
-	 * handed out again, and dropping the kept policy changes no result.
+	 * A policy file is read once, so rewriting it later changes nothing. Only where
+	 * the kept policy was dropped is the file read again.
 	 *
 	 * @throws Exception if the policy cannot be written or the cache not reached
 	 */
 	@Test
-	@DisplayName("Should read a rewritten policy file afresh and reuse an unchanged one")
-	void shouldReadARewrittenPolicyFileAfresh() throws Exception {
+	@DisplayName("Should keep the first reading of a policy file that is rewritten")
+	void shouldKeepTheFirstReadingOfARewrittenPolicyFile() throws Exception {
 		try (MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
 			stubDirectorForAnyPolicy(directorMock);
 			Files.writeString(securityPolicyFilePath, policyNaming("TestClass1"));
 			SecurityPolicy first = readThroughTheDirector();
-			SecurityPolicy unchanged = readThroughTheDirector();
 			Files.writeString(securityPolicyFilePath, policyNaming("TestClass2"));
 			SecurityPolicy rewritten = readThroughTheDirector();
 
-			assertSame(first, unchanged);
-			assertEquals(List.of("TestClass2"),
-					rewritten.regardingTheSupervisedCode().theFollowingClassesAreTestClasses());
+			assertSame(first, rewritten);
+			assertEquals(List.of("TestClass1"), first.regardingTheSupervisedCode().theFollowingClassesAreTestClasses());
 
 			readPolicies().clear();
-			SecurityPolicy reread = readThroughTheDirector();
-			assertNotSame(rewritten, reread);
-			assertEquals(rewritten, reread);
+			assertEquals(List.of("TestClass2"),
+					readThroughTheDirector().regardingTheSupervisedCode().theFollowingClassesAreTestClasses());
 		}
 	}
 
@@ -617,6 +614,7 @@ public class SecurityPolicyReaderAndDirectorTest {
 			stubDirectorForAnyPolicy(directorMock);
 			for (String content : List.of(policy, policy, policy + "\n")) {
 				System.setProperty("user.home", "ChangedHome" + content.length());
+				securityPolicyFilePath = tempDir.resolve("policy" + content.length() + ".yaml");
 				Files.writeString(securityPolicyFilePath, content);
 				assertEquals(expected,
 						readThroughTheDirector().regardingTheSupervisedCode().theFollowingResourceAccessesArePermitted()
@@ -628,14 +626,14 @@ public class SecurityPolicyReaderAndDirectorTest {
 	}
 
 	/**
-	 * Created test cases apply again only while the policy file holds the content
-	 * they were read from and the factory reports its own input unchanged; arming
-	 * again is left to the factory.
+	 * Created test cases apply again only while the factory reports its own input
+	 * unchanged. Rewriting the policy file, which is read once, changes nothing;
+	 * arming again is left to the factory.
 	 *
 	 * @throws Exception if the policy cannot be written
 	 */
 	@Test
-	@DisplayName("Should reuse test cases only while the policy and the factory's input are unchanged")
+	@DisplayName("Should reuse test cases only while the factory's input is unchanged")
 	void shouldReuseTestCasesOnlyWhileTheirInputIsUnchanged() throws Exception {
 		try (MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
 			stubDirectorForAnyPolicy(directorMock);
@@ -650,7 +648,7 @@ public class SecurityPolicyReaderAndDirectorTest {
 
 			when(mockFactoryAndBuilder.analysisStillApplies()).thenReturn(true);
 			Files.writeString(securityPolicyFilePath, policyNaming("ReuseTestChanged"));
-			assertFalse(instance.analysisStillApplies());
+			assertTrue(instance.analysisStillApplies());
 
 			instance.rearmTestCases();
 			verify(mockFactoryAndBuilder).rearmTestCases();
@@ -659,8 +657,8 @@ public class SecurityPolicyReaderAndDirectorTest {
 
 	/**
 	 * A later creation that does not finish leaves nothing to reuse: neither when
-	 * reading its policy fails and the file then holds the earlier content again,
-	 * nor when its policy was read but creating its test cases failed.
+	 * its policy file is missing and then there again, nor when its policy was read
+	 * but creating its test cases failed.
 	 *
 	 * @throws Exception if the policy cannot be written
 	 */
@@ -675,14 +673,13 @@ public class SecurityPolicyReaderAndDirectorTest {
 			when(mockFactoryAndBuilder.analysisStillApplies()).thenReturn(true);
 			assertTrue(instance.analysisStillApplies());
 
-			Files.writeString(securityPolicyFilePath, "not: [a policy");
+			Files.delete(securityPolicyFilePath);
 			assertThrows(RuntimeException.class, instance::createTestCases);
 			Files.writeString(securityPolicyFilePath, policyNaming("FirstCreation"));
 			assertFalse(instance.analysisStillApplies());
 
 			instance.createTestCases();
 			assertTrue(instance.analysisStillApplies());
-			Files.writeString(securityPolicyFilePath, policyNaming("SecondCreation"));
 			when(mockSecurityPolicyDirector.createTestCases(any(), eq(projectFolderPath), eq(Path.of(""))))
 					.thenThrow(new SecurityException("creating the test cases failed"));
 			assertThrows(SecurityException.class, instance::createTestCases);
@@ -691,14 +688,14 @@ public class SecurityPolicyReaderAndDirectorTest {
 	}
 
 	/**
-	 * A changed parent file ends the reuse although the policy file itself is
-	 * unchanged, and so does another policy file of the run to protect.
+	 * Another policy file of the run to protect ends the reuse. Rewriting a parent
+	 * file, which is read once, does not.
 	 *
 	 * @throws Exception if a policy cannot be written
 	 */
 	@Test
-	@DisplayName("Should not reuse test cases once a parent or another policy file of the run changed")
-	void shouldNotReuseTestCasesOnceAParentOrAnotherPolicyFileChanged() throws Exception {
+	@DisplayName("Should not reuse test cases once the run has another policy file to protect")
+	void shouldNotReuseTestCasesOnceTheRunHasAnotherPolicyFile() throws Exception {
 		Path folder = securityPolicyFilePath.toAbsolutePath().getParent();
 		Path parent = folder.resolve("ParentPolicy.yaml");
 		Path otherPolicy = folder.resolve("OtherPolicy.yaml");
@@ -721,7 +718,7 @@ public class SecurityPolicyReaderAndDirectorTest {
 			assertTrue(instance.analysisStillApplies());
 
 			Files.writeString(parent, policyNaming("ChangedParentTest").replace("Version: 1", "Version: 2"));
-			assertFalse(instance.analysisStillApplies());
+			assertTrue(instance.analysisStillApplies());
 		} finally {
 			Files.deleteIfExists(parent);
 			Files.deleteIfExists(otherPolicy);

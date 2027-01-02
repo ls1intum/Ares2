@@ -40,6 +40,9 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 	/** The method-level policy, with a different timeout. */
 	private static final String METHOD_POLICY = "target/test-behavior-cache/MethodPolicy.yaml";
 
+	/** A policy only one test writes, with a timeout that cannot be read. */
+	private static final String BROKEN_POLICY = "target/test-behavior-cache/BrokenPolicy.yaml";
+
 	/** The policy naming a custom I/O manager. */
 	private static final String MANAGER_POLICY = "target/test-behavior-cache/ManagerPolicy.yaml";
 
@@ -100,15 +103,15 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 				.isEqualTo(Duration.ofSeconds(2));
 	}
 
-	/** A test class of another run reads the file afresh. */
+	/** Another run in the same JVM keeps the first reading of the file too. */
 	@Test
-	void anotherRunReadsAfresh() throws Exception {
+	void anotherRunInTheSameJvmKeepsTheFirstReading() throws Exception {
 		ConfigurationUtils.prepareTestBehavior(JupiterContext.of(methodContext(classContext(), "classPolicyTest")));
 		write(CLASS_POLICY, "9 SECONDS");
 
 		JupiterContext other = JupiterContext.of(methodContext(classContext(), "classPolicyTest"));
 		assertThat(ConfigurationUtils.findPolicyStrictTimeout(other).orElseThrow().timeout())
-				.isEqualTo(Duration.ofSeconds(9));
+				.isEqualTo(Duration.ofSeconds(2));
 	}
 
 	/**
@@ -160,14 +163,14 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 	 */
 	@Test
 	void aPreparedBrokenPolicyKeepsItsErrorAfterItsFileIsDeleted() throws Exception {
-		write(CLASS_POLICY, "never");
+		write(BROKEN_POLICY, "never");
 		ExtensionContext classContext = classContext();
-		JupiterContext context = JupiterContext.of(methodContext(classContext, "classPolicyTest"));
+		JupiterContext context = JupiterContext.of(methodContext(classContext, "brokenPolicyTest"));
 		ConfigurationUtils.prepareTestBehavior(context);
 		Throwable original = catchThrowable(() -> ConfigurationUtils
-				.findPolicyStrictTimeout(JupiterContext.of(methodContext(classContext, "classPolicyTest"))));
+				.findPolicyStrictTimeout(JupiterContext.of(methodContext(classContext, "brokenPolicyTest"))));
 
-		Files.delete(Path.of(CLASS_POLICY));
+		Files.delete(Path.of(BROKEN_POLICY));
 
 		assertThat(original).isInstanceOf(SecurityException.class);
 		assertThatThrownBy(() -> ConfigurationUtils.findPolicyStrictTimeout(context)).isSameAs(original);
@@ -353,6 +356,12 @@ class ConfigurationUtilsTestBehaviorCacheTest {
 		/** Uses its own policy. */
 		@Policy(METHOD_POLICY)
 		void methodPolicyTest() {
+			// Read through the mocked context only.
+		}
+
+		/** Uses the policy that cannot be read. */
+		@Policy(BROKEN_POLICY)
+		void brokenPolicyTest() {
 			// Read through the mocked context only.
 		}
 

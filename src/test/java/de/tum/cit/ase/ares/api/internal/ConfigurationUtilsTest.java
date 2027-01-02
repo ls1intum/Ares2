@@ -199,10 +199,10 @@ class ConfigurationUtilsTest {
 	}
 
 	/** The class-level policy, rewritten by the tests. */
-	private static final String CLASS_POLICY = "target/test-behavior-cache/ClassPolicy.yaml";
+	private static final String CLASS_POLICY = "target/configuration-utils/ClassPolicy.yaml";
 
 	/** The method-level policy, with a different message. */
-	private static final String METHOD_POLICY = "target/test-behavior-cache/MethodPolicy.yaml";
+	private static final String METHOD_POLICY = "target/configuration-utils/MethodPolicy.yaml";
 
 	/** Writes both policies before each test. */
 	@BeforeEach
@@ -240,15 +240,15 @@ class ConfigurationUtilsTest {
 				.theFailureMessageForOtherExceptionsIs()).isEqualTo("2s");
 	}
 
-	/** A test class of another run reads the file afresh. */
+	/** Another run in the same JVM keeps the first reading of the file too. */
 	@Test
-	void anotherRunReadsAfresh() throws Exception {
+	void anotherRunInTheSameJvmKeepsTheFirstReading() throws Exception {
 		ConfigurationUtils.prepareTestBehavior(JupiterContext.of(methodContext(classContext(), "classPolicyTest")));
 		write(CLASS_POLICY, "9s");
 
 		JupiterContext other = JupiterContext.of(methodContext(classContext(), "classPolicyTest"));
 		assertThat(ConfigurationUtils.findPolicyFailureFeedback(other).orElseThrow()
-				.theFailureMessageForOtherExceptionsIs()).isEqualTo("9s");
+				.theFailureMessageForOtherExceptionsIs()).isEqualTo("2s");
 	}
 
 	/**

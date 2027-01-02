@@ -918,8 +918,7 @@ class JavaWalaTestCaseExecutionTest {
 				.builder().javaArchitectureTestCaseSupported(JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION)
 				.javaClasses(classes).callGraphSupplier(countingSupplier(new AtomicInteger()))
 				.allowedPackages(Set.of(new PackagePermission("java.lang")))
-				.allowedClasses(exemptionsNamedLike(uniquePermission()))
-				.supervisedPackage(SCOPE).build();
+				.allowedClasses(exemptionsNamedLike(uniquePermission())).supervisedPackage(SCOPE).build();
 		String dependencies = JavaWalaTestCase.dependencyFingerprintOf(classes);
 		assertFalse(createdCase.verdictInputsUnchanged(dependencies));
 

@@ -133,8 +133,8 @@ class JavaArchitectureTestCaseExecutionTest {
 		CallGraph graph = Mockito.mock(CallGraph.class);
 
 		SecurityException thrown = assertThrows(SecurityException.class,
-				() -> fileSystemCase(clean, Set.of(uniqueExemption()), graph, false)
-						.executeArchitectureTestCase("WALA", ""));
+				() -> fileSystemCase(clean, Set.of(uniqueExemption()), graph, false).executeArchitectureTestCase("WALA",
+						""));
 
 		assertEquals(
 				Messages.localized("security.architecture.wala.entrypoints.empty", initialisedFileSystemRuleLabel()),

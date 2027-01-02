@@ -87,8 +87,8 @@ public class SecurityPolicyYAMLReaderTest {
 
 	/**
 	 * A reader with a mapper of the caller's reads a file afresh every time, since
-	 * that mapper may bind it differently, while the reader Ares selects hands out
-	 * the policy it read from the same content and names the file in a refusal.
+	 * that mapper may bind it differently, while the reader Ares selects reads a
+	 * file once per project folder and keeps that reading when the file changes.
 	 *
 	 * @param tempDir a folder for the policy file
 	 * @throws IOException if the file cannot be written
@@ -120,10 +120,64 @@ public class SecurityPolicyYAMLReaderTest {
 		assertNotSame(ownMapper, reader.readSecurityPolicyFrom(policyFile));
 		assertEquals(first, ownMapper);
 
+		assertNotSame(first, SecurityPolicyYAMLReader.reusingReadPolicies(tempDir.resolve("other"))
+				.readSecurityPolicyFrom(policyFile));
+
 		Files.writeString(policyFile, "not: a policy");
+		assertSame(first, reusing.readSecurityPolicyFrom(policyFile));
+		assertThrows(SecurityException.class, () -> reader.readSecurityPolicyFrom(policyFile));
+	}
+
+	/**
+	 * A refused policy file is not remembered: the refusal names the file, and the
+	 * file is read once it is right.
+	 *
+	 * @param tempDir a folder for the policy file
+	 * @throws IOException if the file cannot be written
+	 */
+	@Test
+	@DisplayName("Should not remember a refused policy file")
+	void shouldNotRememberARefusedPolicyFile(@TempDir Path tempDir) throws IOException {
+		Path policyFile = Files.writeString(tempDir.resolve("security-policy.yaml"), "not: a policy");
+		SecurityPolicyYAMLReader reusing = SecurityPolicyYAMLReader.reusingReadPolicies(tempDir);
+
 		SecurityException refused = assertThrows(SecurityException.class,
 				() -> reusing.readSecurityPolicyFrom(policyFile));
 		assertTrue(refused.getMessage().contains(policyFile.toRealPath().toString()), refused.getMessage());
+
+		Files.copy(Path.of("src/main/resources/ExampleConfiguration.yaml"), policyFile,
+				java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+		assertNotNull(reusing.readSecurityPolicyFrom(policyFile));
+	}
+
+	/**
+	 * Which parent a file names is read once, also that it names none, while a
+	 * reader with the caller's mapper reads it every time. A file that cannot be
+	 * read names no parent and is not remembered.
+	 *
+	 * @param tempDir a folder for the policy files
+	 * @throws IOException if a file cannot be written
+	 */
+	@Test
+	@DisplayName("Should read the named parent of a policy file once")
+	void shouldReadTheNamedParentOnce(@TempDir Path tempDir) throws IOException {
+		Path folder = tempDir.toRealPath();
+		Path child = Files.writeString(folder.resolve("child.yaml"), "extendsThePolicyFile: first.yaml");
+		Path alone = Files.writeString(folder.resolve("alone.yaml"), "name: alone");
+		Path broken = Files.writeString(folder.resolve("broken.yaml"), "extendsThePolicyFile: [");
+		SecurityPolicyYAMLReader reusing = SecurityPolicyYAMLReader.reusingReadPolicies(folder);
+		assertEquals(List.of(folder.resolve("first.yaml")), reusing.parentFilesNamedBy(child));
+		assertEquals(List.of(), reusing.parentFilesNamedBy(alone));
+		assertEquals(List.of(), reusing.parentFilesNamedBy(broken));
+
+		for (Path file : List.of(child, alone, broken)) {
+			Files.writeString(file, "extendsThePolicyFile: second.yaml");
+		}
+
+		assertEquals(List.of(folder.resolve("first.yaml")), reusing.parentFilesNamedBy(child));
+		assertEquals(List.of(), reusing.parentFilesNamedBy(alone));
+		assertEquals(List.of(folder.resolve("second.yaml")), reusing.parentFilesNamedBy(broken));
+		assertEquals(List.of(folder.resolve("second.yaml")), reader.parentFilesNamedBy(child));
 	}
 
 	@Nested
