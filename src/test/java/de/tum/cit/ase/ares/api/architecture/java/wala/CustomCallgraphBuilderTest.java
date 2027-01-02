@@ -388,33 +388,6 @@ public class CustomCallgraphBuilderTest {
 	}
 
 	@Test
-	void testAnalysisEntryFingerprintChangesWhenJarOrDirectoryContentChanges() throws Exception {
-		Path dependencyJar = Files.writeString(temporaryDirectory.resolve("dependency.jar"), "first jar content");
-		Path dependencyDirectory = Files.createDirectory(temporaryDirectory.resolve("classes"));
-		Path dependencyClass = Files.writeString(dependencyDirectory.resolve("Dependency.class"),
-				"first class content");
-		Set<String> entries = Set.of(dependencyJar.toString(), dependencyDirectory.toString());
-		String original = CustomCallgraphBuilder.fingerprintAnalysisEntries(entries);
-
-		Files.writeString(dependencyJar, "second jar content");
-		String changedJar = CustomCallgraphBuilder.fingerprintAnalysisEntries(entries);
-		Files.writeString(dependencyClass, "second class content");
-		String changedDirectory = CustomCallgraphBuilder.fingerprintAnalysisEntries(entries);
-
-		Assertions.assertNotEquals(original, changedJar);
-		Assertions.assertNotEquals(changedJar, changedDirectory);
-	}
-
-	@Test
-	void testDependencyFingerprintIncludesReachableThirdPartyEntries() {
-		JavaClasses fixtureClasses = new ClassFileImporter().importPath(Path.of(FIXTURE_CLASSPATH));
-		String dependencyFingerprint = CustomCallgraphBuilder.dependencyFingerprint(fixtureClasses);
-		String noDependenciesFingerprint = CustomCallgraphBuilder.fingerprintAnalysisEntries(Set.of());
-
-		Assertions.assertNotEquals(noDependenciesFingerprint, dependencyFingerprint);
-	}
-
-	@Test
 	void testThirdPartyJavaxJarCannotHideLibraryMediatedForbiddenCall() {
 		CustomCallgraphBuilder builder = new CustomCallgraphBuilder(FIXTURE_CLASSPATH);
 
@@ -611,27 +584,20 @@ public class CustomCallgraphBuilderTest {
 	}
 
 	/**
-	 * A dependency class file rewritten behind the same address is imported afresh,
-	 * so the walk follows what the new bytes reference, while unchanged bytes reuse
-	 * the earlier import.
+	 * A dependency is imported once per test JVM: its address alone finds the
+	 * earlier import, since class files do not change while the tests run.
 	 *
 	 * @throws Exception if compiling or importing fails
 	 */
 	@Test
-	void testRewrittenDependencyClassFileIsImportedAfresh() throws Exception {
+	void importsADependencyOnlyOnce() throws Exception {
 		Path classFile = compileDependency("first", "return null;");
 		java.net.URL location = classFile.toUri().toURL();
-
 		JavaClass first = importDependency(location);
-		JavaClass unchanged = importDependency(location);
-		Files.copy(compileDependency("second", "return java.nio.file.Files.exists(null);"), classFile,
-				java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-		JavaClass rewritten = importDependency(location);
 
-		Assertions.assertSame(first, unchanged);
-		Assertions.assertNotSame(first, rewritten);
-		Assertions.assertFalse(dependencyTargets(first).contains("java.nio.file.Files"));
-		Assertions.assertTrue(dependencyTargets(rewritten).contains("java.nio.file.Files"));
+		Files.delete(classFile);
+
+		Assertions.assertSame(first, importDependency(location));
 	}
 
 	/**
@@ -651,26 +617,6 @@ public class CustomCallgraphBuilderTest {
 
 		Assertions.assertNotSame(cached, reimported);
 		Assertions.assertEquals(dependencyTargets(cached), dependencyTargets(reimported));
-	}
-
-	/**
-	 * While ArchUnit resolves missing classes from the class path, an import also
-	 * depends on other class files, so no import is kept.
-	 *
-	 * @throws Exception if compiling or importing fails
-	 */
-	@Test
-	void testNoImportIsKeptWhileArchUnitResolvesFromTheClassPath() throws Exception {
-		java.net.URL location = compileDependency("resolving", "return null;").toUri().toURL();
-		com.tngtech.archunit.ArchConfiguration configuration = com.tngtech.archunit.ArchConfiguration.get();
-		boolean resolving = configuration.resolveMissingDependenciesFromClassPath();
-		try {
-			configuration.setResolveMissingDependenciesFromClassPath(true);
-			Assertions.assertNotSame(importDependency(location), importDependency(location));
-		} finally {
-			configuration.setResolveMissingDependenciesFromClassPath(resolving);
-		}
-		Assertions.assertSame(importDependency(location), importDependency(location));
 	}
 
 	/**
@@ -730,24 +676,6 @@ public class CustomCallgraphBuilderTest {
 	private static Set<String> dependencyTargets(JavaClass javaClass) {
 		return javaClass.getDirectDependenciesFromSelf().stream()
 				.map(dependency -> dependency.getTargetClass().getName()).collect(java.util.stream.Collectors.toSet());
-	}
-
-	/**
-	 * An analysis entry that is neither a file nor a folder, such as a device file,
-	 * is refused with the Ares error template rather than fingerprinted.
-	 *
-	 * @throws IOException if the device file cannot be resolved
-	 */
-	@Test
-	void testAnalysisEntryThatIsNeitherFileNorFolderIsRefused() throws IOException {
-		Path device = Path.of("/dev/null");
-		Assumptions.assumeTrue(Files.exists(device) && !Files.isRegularFile(device) && !Files.isDirectory(device),
-				"needs a device file such as /dev/null");
-		SecurityException refused = Assertions.assertThrows(SecurityException.class,
-				() -> CustomCallgraphBuilder.fingerprintAnalysisEntries(Set.of(device.toString())));
-		Assertions.assertEquals(
-				Messages.localized("security.architecture.wala.analysis.entry.invalid", device.toRealPath()),
-				refused.getMessage());
 	}
 
 	// ----------------------------------------------------------------
@@ -1157,81 +1085,6 @@ public class CustomCallgraphBuilderTest {
 	}
 
 	/**
-	 * The fingerprint is SHA-256 written as lower-case hexadecimal text.
-	 */
-	@Test
-	void hashesWithSha256InLowerCaseHex() {
-		Assertions.assertEquals("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-				CustomCallgraphBuilder.fingerprintAnalysisEntries(Set.of()));
-	}
-
-	/**
-	 * An entry that does not exist cannot be fingerprinted and is refused with the
-	 * reason attached.
-	 */
-	@Test
-	void refusesAnEntryItCannotResolve() {
-		String missing = temporaryDirectory.resolve("missing").toString();
-
-		SecurityException refused = Assertions.assertThrows(SecurityException.class,
-				() -> CustomCallgraphBuilder.fingerprintAnalysisEntries(Set.of(missing)));
-
-		Assertions.assertEquals(Messages.localized("security.architecture.wala.fingerprint.failed"),
-				refused.getMessage());
-		Assertions.assertInstanceOf(IOException.class, refused.getCause());
-	}
-
-	/**
-	 * A folder that cannot be listed, and a readable folder holding a file that
-	 * cannot be read, are both refused.
-	 *
-	 * @throws IOException if the folders cannot be written
-	 */
-	@Test
-	void reportsAnUnreadableEntry() throws IOException {
-		Assumptions.assumeTrue(permissionsBite(temporaryDirectory), "needs POSIX permissions that apply");
-		Path lockedFolder = Files.createDirectory(temporaryDirectory.resolve("lockedFolder"));
-		Path openFolder = Files.createDirectory(temporaryDirectory.resolve("openFolder"));
-		Path lockedFile = Files.writeString(openFolder.resolve("A.class"), "bytes");
-		Files.setPosixFilePermissions(lockedFolder,
-				java.nio.file.attribute.PosixFilePermissions.fromString("---------"));
-		Files.setPosixFilePermissions(lockedFile, java.nio.file.attribute.PosixFilePermissions.fromString("---------"));
-		try {
-			for (Path entry : List.of(lockedFolder, openFolder)) {
-				SecurityException refused = Assertions.assertThrows(SecurityException.class,
-						() -> CustomCallgraphBuilder.fingerprintAnalysisEntries(Set.of(entry.toString())));
-				Assertions.assertEquals(Messages.localized("security.architecture.wala.fingerprint.failed"),
-						refused.getMessage());
-			}
-		} finally {
-			Files.setPosixFilePermissions(lockedFolder,
-					java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
-			Files.setPosixFilePermissions(lockedFile,
-					java.nio.file.attribute.PosixFilePermissions.fromString("rw-------"));
-		}
-	}
-
-	/**
-	 * The dependency fingerprint is exactly the fingerprint of the one jar the
-	 * class reaches. The class is compiled with javac, so no woven code adds
-	 * further dependencies.
-	 *
-	 * @throws Exception if the jar cannot be located or the class not compiled
-	 */
-	@Test
-	void fingerprintsTheReachableJarExactly() throws Exception {
-		String commonsIo = Path.of(FileUtils.class.getProtectionDomain().getCodeSource().getLocation().toURI())
-				.toString();
-		Path classes = compileInto(temporaryDirectory.resolve("jarUser"), commonsIo,
-				java.util.Map.of("JarUser.java", "package p; public class JarUser { public static void delete("
-						+ "java.io.File file) throws java.io.IOException { org.apache.commons.io.FileUtils.forceDelete(file); } }"));
-		JavaClasses user = new ClassFileImporter().importPath(classes);
-
-		Assertions.assertEquals(CustomCallgraphBuilder.fingerprintAnalysisEntries(Set.of(commonsIo)),
-				CustomCallgraphBuilder.dependencyFingerprint(user));
-	}
-
-	/**
 	 * A jar entry stays in the widened class path, and a blank entry is dropped.
 	 *
 	 * @throws Throwable if the jar cannot be located or the helper fails
@@ -1336,60 +1189,6 @@ public class CustomCallgraphBuilderTest {
 
 		Assertions.assertTrue(root.toString().replace('\\', '/').endsWith("/build/classes/java/main"));
 		Assertions.assertTrue(partialComponent.toString().replace('\\', '/').endsWith("/repo/target/classes"));
-	}
-
-	/**
-	 * A sibling-module helper the application reaches is located and hashed by the
-	 * dependency fingerprint, so changing the helper's bytes changes the
-	 * fingerprint and a clean verdict cannot be reused.
-	 *
-	 * @throws IOException if the reactor cannot be written or compiled
-	 */
-	@Test
-	void changingASiblingModuleHelperChangesTheDependencyFingerprint() throws IOException {
-		ReactorLayout layout = createReactorModules("fpReactor");
-		Path helperModule = layout.helperModule();
-		Path appModule = layout.appModule();
-		Path helperOutput = layout.helperOutput();
-		Path appOutput = layout.appOutput();
-		javax.tools.JavaCompiler compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
-		Assertions.assertNotNull(compiler, "The fingerprint conformance test requires a JDK");
-		Path helperSource = Files.writeString(helperModule.resolve("Helper.java"), """
-				package external.module;
-				public final class Helper {
-				  public static int value() {
-				    return 1;
-				  }
-				}
-				""");
-		Path appSource = Files.writeString(appModule.resolve("Entry.java"), """
-				package student.entry;
-				public final class Entry {
-				  public static int use() {
-				    return external.module.Helper.value();
-				  }
-				}
-				""");
-		Assertions.assertEquals(0,
-				compiler.run(null, null, null, "-d", helperOutput.toString(), helperSource.toString()));
-		Assertions.assertEquals(0, compiler.run(null, null, null, "-classpath", helperOutput.toString(), "-d",
-				appOutput.toString(), appSource.toString()));
-		JavaClasses appClasses = new ClassFileImporter().importPath(appOutput.resolve(Path.of("student", "entry")));
-		String before = CustomCallgraphBuilder.dependencyFingerprint(appClasses);
-		Files.writeString(helperSource, """
-				package external.module;
-				public final class Helper {
-				  public static int value() {
-				    return 2;
-				  }
-				}
-				""");
-		Assertions.assertEquals(0,
-				compiler.run(null, null, null, "-d", helperOutput.toString(), helperSource.toString()));
-
-		String after = CustomCallgraphBuilder.dependencyFingerprint(appClasses);
-
-		Assertions.assertNotEquals(before, after);
 	}
 
 	/**

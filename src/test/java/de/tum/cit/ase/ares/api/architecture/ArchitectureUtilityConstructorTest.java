@@ -25,7 +25,6 @@ class ArchitectureUtilityConstructorTest {
 	 */
 	@ParameterizedTest
 	@ValueSource(strings = { "de.tum.cit.ase.ares.api.architecture.java.ForbiddenMethodMatcher",
-			"de.tum.cit.ase.ares.api.architecture.java.wala.WalaOutcomeCacheStore",
 			"de.tum.cit.ase.ares.api.architecture.java.wala.ReachabilityChecker",
 			"de.tum.cit.ase.ares.api.architecture.java.wala.WalaPathClassification",
 			"de.tum.cit.ase.ares.api.architecture.java.archunit.TypeAnnotationDependencies",

@@ -11,6 +11,7 @@ import javax.annotation.Nullable;
 
 import com.tngtech.archunit.core.domain.JavaClasses;
 
+import de.tum.cit.ase.ares.api.architecture.ArchitectureMode;
 import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase;
 import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCaseSupported;
 import de.tum.cit.ase.ares.api.localization.Messages;
@@ -177,62 +178,7 @@ public class JavaArchunitTestCase extends JavaArchitectureTestCase {
 	// <editor-fold desc="Execute security test case methods">
 
 	/**
-	 * Executes the architecture test case.
-	 */
-	/**
-	 * Cache of per-({@link JavaArchitectureTestCaseSupported}, {@code JavaClasses})
-	 * outcomes. Each entry is either {@code Optional.empty()} for a clean rule or
-	 * {@code Optional.of(AssertionError)} captured from the first evaluation.
-	 * Subsequent invocations replay the cached outcome instead of re-scanning.
-	 * Keyed on category name plus {@code System.identityHashCode} of the
-	 * {@code JavaClasses}; {@code JavaClasses} is rebuilt at most once per JVM fork
-	 * by {@code ArchitectureMode.getJavaClasses(classPath)}, so the identity is
-	 * stable for the fork's lifetime.
-	 */
-	/**
-	 * Cache of per-({@link JavaArchitectureTestCaseSupported}, {@code JavaClasses})
-	 * outcomes. Each entry is either {@code Optional.empty()} (no violation) or
-	 * {@code Optional.of(SecurityException)} pre-parsed from the first evaluation.
-	 * Storing the already-parsed exception lets cached re-throws skip
-	 * {@link JavaArchitectureTestCase#parseErrorMessage(AssertionError)} entirely.
-	 * Keyed on category name plus {@code System.identityHashCode} of the
-	 * {@code JavaClasses}; that instance is rebuilt at most once per JVM fork.
-	 */
-	// The cached value is a FutureTask rather than the plain outcome so that the
-	// expensive
-	// ArchUnit check does not run inside computeIfAbsent: computeIfAbsent only
-	// allocates the task
-	// and returns immediately, releasing the map's bin lock, while the actual
-	// evaluation happens
-	// in task.run() outside the map. A concurrent caller for the same key sees the
-	// same task, so
-	// the check still runs at most once and the second caller simply blocks on
-	// task.get().
-	private static final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.FutureTask<java.util.Optional<SecurityException>>> RULE_OUTCOME_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
-	private static final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.FutureTask<java.util.Optional<SecurityException>>> PACKAGE_OUTCOME_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
-
-	/**
-	 * Per-instance identity tokens for the analysed {@link JavaClasses}. Replaces
-	 * {@code System.identityHashCode}, whose 32-bit value could collide between two
-	 * distinct instances within one JVM and mis-serve a cached security verdict. An
-	 * {@link java.util.IdentityHashMap} keyed on the actual instance gives a
-	 * guaranteed-unique token per distinct {@code JavaClasses}.
-	 */
-	private static final java.util.Map<JavaClasses, String> JAVA_CLASSES_TOKENS = new java.util.IdentityHashMap<>();
-	private static final java.util.concurrent.atomic.AtomicLong JAVA_CLASSES_TOKEN_SEQUENCE = new java.util.concurrent.atomic.AtomicLong();
-
-	private static String javaClassesToken(JavaClasses javaClasses) {
-		synchronized (JAVA_CLASSES_TOKENS) {
-			return JAVA_CLASSES_TOKENS.computeIfAbsent(javaClasses,
-					key -> "jc" + JAVA_CLASSES_TOKEN_SEQUENCE.incrementAndGet());
-		}
-	}
-
-	/**
-	 * Runs the rule once per configuration and replays its outcome afterwards. The
-	 * key holds the rule, the exempt classes, the checked classes, the message
-	 * language and, for package imports, the permitted packages and the test
-	 * classes, so runs that differ in any of them never share an outcome.
+	 * Checks the rule, once per test JVM for the same classes and permissions.
 	 *
 	 * @param architectureMode the architecture mode
 	 * @param aopMode          the AOP mode
@@ -240,73 +186,16 @@ public class JavaArchunitTestCase extends JavaArchitectureTestCase {
 	 */
 	@Override
 	public void executeArchitectureTestCase(@Nonnull String architectureMode, @Nonnull String aopMode) {
-		JavaArchitectureTestCaseSupported supported = (JavaArchitectureTestCaseSupported) this.architectureTestCaseSupported;
-		String allowedClassesSignature = unambiguousSignature(
-				getAllowedClasses().stream().map(ClassPermission::className));
-		java.util.concurrent.FutureTask<java.util.Optional<SecurityException>> task;
-		if (supported == JavaArchitectureTestCaseSupported.PACKAGE_IMPORT) {
-			String allowedSignature = unambiguousSignature(
-					allowedPackages.stream().map(PackagePermission::importTheFollowingPackage));
-			String testClassesSignature = unambiguousSignature(getTestClassNames().stream());
-			String pkgKey = allowedSignature + "#" + allowedClassesSignature + "#" + testClassesSignature + "@"
-					+ javaClassesToken(javaClasses) + "#" + messageLanguage();
-			task = PACKAGE_OUTCOME_CACHE.computeIfAbsent(pkgKey,
-					unusedKey -> new java.util.concurrent.FutureTask<>(() -> runRuleAndCapture(supported)));
-		} else {
-			String key = supported.name() + "#" + allowedClassesSignature + "@" + javaClassesToken(javaClasses) + "#"
-					+ messageLanguage();
-			task = RULE_OUTCOME_CACHE.computeIfAbsent(key,
-					unusedKey -> new java.util.concurrent.FutureTask<>(() -> runRuleAndCapture(supported)));
-		}
-		task.run();
-		java.util.Optional<SecurityException> cached = awaitOutcome(task);
-		if (cached.isPresent()) {
-			throw cached.get();
-		}
+		judgeOnce(ArchitectureMode.ARCHUNIT,
+				() -> runRuleAndCapture((JavaArchitectureTestCaseSupported) this.architectureTestCaseSupported));
 	}
 
 	/**
-	 * The language Ares writes its messages in right now, the one
-	 * {@link de.tum.cit.ase.ares.api.localization.Messages} reads. A cached refusal
-	 * carries its message, so the language belongs to the key.
+	 * Checks the rule against the classes.
 	 *
-	 * @return the language tag
+	 * @param supported the rule
+	 * @return the refusal, or nothing if the classes keep the rule
 	 */
-	@Nonnull
-	private static String messageLanguage() {
-		return java.util.Locale.getDefault(java.util.Locale.Category.DISPLAY).toLanguageTag();
-	}
-
-	/**
-	 * Waits for a rule evaluation and returns its outcome. An unchecked failure of
-	 * the evaluation is rethrown as it is. An interrupt keeps the thread's
-	 * interrupt flag set. Both an interrupt and a checked failure end as a
-	 * {@link SecurityException}.
-	 *
-	 * @param task the running or finished rule evaluation
-	 * @return the violation the rule found, or empty if it found none
-	 */
-	private static java.util.Optional<SecurityException> awaitOutcome(
-			java.util.concurrent.FutureTask<java.util.Optional<SecurityException>> task) {
-		try {
-			return task.get();
-		} catch (InterruptedException interrupted) {
-			Thread.currentThread().interrupt();
-			throw new SecurityException(Messages.localized("security.architecture.rule.evaluation.interrupted"),
-					interrupted);
-		} catch (java.util.concurrent.ExecutionException executionFailure) {
-			Throwable cause = executionFailure.getCause();
-			if (cause instanceof RuntimeException runtimeCause) {
-				throw runtimeCause;
-			}
-			if (cause instanceof Error errorCause) {
-				throw errorCause;
-			}
-			throw new SecurityException(Messages.localized("security.architecture.rule.evaluation.failed"),
-					executionFailure);
-		}
-	}
-
 	private java.util.Optional<SecurityException> runRuleAndCapture(JavaArchitectureTestCaseSupported supported) {
 		try {
 			// Route through the allow-aware rule so allow-listed (essential/test) classes

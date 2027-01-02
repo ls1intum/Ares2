@@ -1,18 +1,12 @@
 package de.tum.cit.ase.ares.api.architecture;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
+import java.lang.ref.SoftReference;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.FutureTask;
 import java.util.stream.Stream;
 
 import javax.annotation.Nonnull;
@@ -66,9 +60,40 @@ public enum ArchitectureMode {
 
 	private static JavaFileLoader fileLoader = new JavaCSVFileLoader();
 	private static final int MAX_CONFIGURATION_COUNT = 100;
-	private static final int MAX_JAVA_CLASSES_CACHE_ENTRIES = 256;
-	private static final Map<String, FutureTask<JavaClasses>> JAVA_CLASSES_CACHE = LruCache
-			.synchronizedCache(MAX_JAVA_CLASSES_CACHE_ENTRIES);
+
+	/** The most folders whose imported classes are kept. */
+	private static final int MAX_IMPORTED_FOLDERS = 256;
+
+	/**
+	 * The classes of every folder already imported in this test JVM. The compiled
+	 * classes of a submission do not change while its tests run, so a folder is
+	 * read once and its path alone finds its classes again.
+	 */
+	private static final Map<Path, ImportedClasses> IMPORTED_FOLDERS = LruCache.synchronizedCache(MAX_IMPORTED_FOLDERS);
+
+	/**
+	 * The call graph built last, which the next policy over the same classes can
+	 * use. Java may drop it when memory runs short; it is then built again.
+	 */
+	private static SoftReference<BuiltCallGraph> lastCallGraph = new SoftReference<>(null);
+
+	/**
+	 * What the import of a folder gave.
+	 *
+	 * @param every    every class of the folder
+	 * @param analysed the classes the architecture rules check
+	 */
+	private record ImportedClasses(JavaClasses every, JavaClasses analysed) {
+	}
+
+	/**
+	 * A call graph and the class path it was built for.
+	 *
+	 * @param classPath the class path
+	 * @param callGraph the call graph
+	 */
+	private record BuiltCallGraph(String classPath, CallGraph callGraph) {
+	}
 
 	/**
 	 * Replaces the configuration loader used by every architecture mode.
@@ -373,120 +398,54 @@ public enum ArchitectureMode {
 	// <editor-fold desc="Other methods">
 
 	/**
-	 * Imports and analyses Java classes from the specified class path using
-	 * Archunit's ClassFileImporter. This method enables static code analysis by
-	 * creating a collection of Java class metadata.
+	 * Returns the classes the architecture rules check in a folder or jar. They are
+	 * imported once per test JVM. Every class whose package written inside it is
+	 * {@code de.tum.cit.ase.ares.api} or lies below it is left out. The file path
+	 * is never used, so a student package such as
+	 * {@code com.student.de.tum.cit.ase.ares.api} is still checked.
 	 *
 	 * @since 2.0.0
 	 * @author Markus Paulsen
-	 * @param classPath the file system path containing Java classes to import
-	 * @return a JavaClasses object containing all imported classes for analysis
+	 * @param classPath the folder or jar
+	 * @return the classes to check
 	 */
 	@Nonnull
 	public JavaClasses getJavaClasses(String classPath) {
-		Path analysisPath = Path.of(classPath).toAbsolutePath().normalize();
-		while (true) {
-			String fingerprintBeforeImport = analysisInputFingerprint(analysisPath);
-			String cacheKey = analysisPath + "\0" + fingerprintBeforeImport;
-			FutureTask<JavaClasses> importTask;
-			synchronized (JAVA_CLASSES_CACHE) {
-				importTask = JAVA_CLASSES_CACHE.computeIfAbsent(cacheKey,
-						unusedKey -> new FutureTask<>(() -> importJavaClasses(analysisPath)));
-			}
-			importTask.run();
-			JavaClasses importedClasses = awaitJavaClasses(importTask, analysisPath);
-			if (fingerprintBeforeImport.equals(analysisInputFingerprint(analysisPath))) {
-				return importedClasses;
-			}
-			// Compilation changed the analysis input while it was being imported. Never
-			// publish that mixed snapshot under either fingerprint; retry from a stable
-			// bytecode state instead.
-			synchronized (JAVA_CLASSES_CACHE) {
-				JAVA_CLASSES_CACHE.remove(cacheKey, importTask);
-			}
-		}
+		return importOnce(classPath).analysed();
 	}
 
 	/**
-	 * Imports the classes of a folder or jar for the architecture rules, and leaves
-	 * out of the returned set every class whose package written inside it is
-	 * {@code de.tum.cit.ase.ares.api} or lies below it. The file path is never
-	 * used, so a student package such as
-	 * {@code com.student.de.tum.cit.ase.ares.api} is still checked. A kept class
-	 * can still reach the code of a left-out class through its calls.
+	 * Returns every class of a folder or jar, also one that claims a package of
+	 * Ares, which {@link #getJavaClasses} leaves out.
+	 *
+	 * @param classPath the folder or jar
+	 * @return every class
 	 */
-	private static JavaClasses importJavaClasses(Path analysisPath) {
-		return new ClassFileImporter().importPath(analysisPath)
-				.that(JavaClass.Predicates.resideOutsideOfPackage("de.tum.cit.ase.ares.api.."));
+	@Nonnull
+	public static JavaClasses getEveryJavaClass(@Nonnull String classPath) {
+		return importOnce(classPath).every();
 	}
 
-	private static JavaClasses awaitJavaClasses(FutureTask<JavaClasses> importTask, Path analysisPath) {
-		try {
-			return importTask.get();
-		} catch (InterruptedException interrupted) {
-			Thread.currentThread().interrupt();
-			throw new SecurityException(
-					Messages.localized("security.architecture.mode.analysis.input.failure", analysisPath), interrupted);
-		} catch (ExecutionException importFailure) {
-			Throwable cause = importFailure.getCause();
-			if (cause instanceof RuntimeException runtimeCause) {
-				throw runtimeCause;
-			}
-			if (cause instanceof Error errorCause) {
-				throw errorCause;
-			}
-			throw new SecurityException(
-					Messages.localized("security.architecture.mode.analysis.input.failure", analysisPath), cause);
-		}
-	}
-
-	private static String analysisInputFingerprint(Path analysisPath) {
-		if (Files.notExists(analysisPath)) {
-			return "missing";
-		}
-		try {
-			MessageDigest digest = MessageDigest.getInstance("SHA-256");
-			if (Files.isRegularFile(analysisPath)) {
-				Path fileName = analysisPath.getFileName();
-				updateAnalysisInputDigest(digest, fileName == null ? analysisPath : fileName, analysisPath);
-			} else {
-				try (Stream<Path> files = Files.walk(analysisPath)) {
-					for (Path file : files.filter(Files::isRegularFile).filter(ArchitectureMode::isArchitectureInput)
-							.sorted().toList()) {
-						updateAnalysisInputDigest(digest, analysisPath.relativize(file), file);
-					}
-				}
-			}
-			return HexFormat.of().formatHex(digest.digest());
-		} catch (IOException | NoSuchAlgorithmException fingerprintFailure) {
-			throw new SecurityException(
-					Messages.localized("security.architecture.mode.analysis.input.failure", analysisPath),
-					fingerprintFailure);
-		}
-	}
-
-	private static boolean isArchitectureInput(Path file) {
-		Path fileNamePath = file.getFileName();
-		if (fileNamePath == null) {
-			return false;
-		}
-		String fileName = fileNamePath.toString();
-		return fileName.endsWith(".class") || fileName.endsWith(".jar");
-	}
-
-	private static void updateAnalysisInputDigest(MessageDigest digest, Path relativePath, Path file)
-			throws IOException {
-		digest.update(relativePath.toString().replace('\\', '/').getBytes(StandardCharsets.UTF_8));
-		digest.update((byte) 0);
-		digest.update(Files.readAllBytes(file));
-		digest.update((byte) 0);
+	/**
+	 * Imports a folder or jar, or returns what an earlier import of it gave.
+	 *
+	 * @param classPath the folder or jar
+	 * @return the imported classes
+	 */
+	@Nonnull
+	private static ImportedClasses importOnce(@Nonnull String classPath) {
+		return IMPORTED_FOLDERS.computeIfAbsent(Path.of(classPath).toAbsolutePath().normalize(), path -> {
+			JavaClasses every = new ClassFileImporter().importPath(path);
+			return new ImportedClasses(every,
+					every.that(JavaClass.Predicates.resideOutsideOfPackage("de.tum.cit.ase.ares.api..")));
+		});
 	}
 
 	/**
 	 * Builds a call graph based on the current architecture mode. Returns null for
 	 * ARCHUNIT mode as it employs non-call-graph analysis, while in WALA mode it
 	 * constructs a proper call graph representing method caller-callee
-	 * relationships.
+	 * relationships, once per class path.
 	 *
 	 * @since 2.0.0
 	 * @author Markus Paulsen
@@ -497,8 +456,24 @@ public enum ArchitectureMode {
 	public CallGraph getCallGraph(String classPath) {
 		return switch (this) {
 		case ARCHUNIT -> null;
-		case WALA -> new CustomCallgraphBuilder(classPath).buildCallGraph(classPath);
+		case WALA -> callGraphOf(classPath);
 		};
+	}
+
+	/**
+	 * Builds the call graph of a class path unless the last one built was for it.
+	 *
+	 * @param classPath the class path
+	 * @return the call graph
+	 */
+	private static synchronized CallGraph callGraphOf(String classPath) {
+		BuiltCallGraph last = lastCallGraph.get();
+		if (last != null && last.classPath().equals(classPath)) {
+			return last.callGraph();
+		}
+		CallGraph callGraph = new CustomCallgraphBuilder(classPath).buildCallGraph(classPath);
+		lastCallGraph = new SoftReference<>(new BuiltCallGraph(classPath, callGraph));
+		return callGraph;
 	}
 	// </editor-fold>
 

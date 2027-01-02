@@ -14,7 +14,6 @@ import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.architecture.ArchitectureMode;
 import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase;
-import de.tum.cit.ase.ares.api.architecture.java.wala.JavaWalaTestCase;
 import de.tum.cit.ase.ares.api.buildtoolconfiguration.BuildMode;
 import de.tum.cit.ase.ares.api.internal.RefusalSink;
 import de.tum.cit.ase.ares.api.io.IOTester;
@@ -145,73 +144,39 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 	// <editor-fold desc="Execute security test cases methods">
 
 	/**
-	 * Executes the generated security test cases.
-	 * <p>
-	 * This method sets up the necessary test configurations and then sequentially
-	 * executes the architecture and AOP test cases.
-	 * </p>
-	 * <p>
-	 * A derived scope is verified here rather than where it was derived, because
-	 * derivation also runs while test cases are being written, before anything is
-	 * compiled. This is the last point at which nothing is armed yet and the
-	 * compiled output already says what will run. The supervised classes to load
-	 * early are therefore chosen here, as armed settings can refuse Ares' own look
-	 * at class files. They are loaded once armed, before any test's time limit.
+	 * Checks the submission, runs the architecture rules and arms the checks at run
+	 * time. The checks and the rules run once per test JVM for policies that ask
+	 * the same of them, while the settings are published every time. The supervised
+	 * classes to load early are chosen before arming, as armed settings can refuse
+	 * Ares' own look at class files, and are loaded once armed, before any time
+	 * limit.
+	 *
+	 * @throws SecurityException if the submission is refused
 	 */
 	@Override
 	public void executeTestCases() {
-		List<String> classesToLoad = javaCreator.supervisedClassesToLoad(aopMode);
-		executeTestCases(this.architectureTestCases.stream()
-				.map(architectureTestCase -> (JavaArchitectureTestCase) architectureTestCase).toList());
+		boolean passedBefore = javaCreator.passedChecksBefore(aopMode);
+		List<String> classesToLoad = passedBefore ? List.of() : javaCreator.supervisedClassesToLoad(aopMode);
+		if (!passedBefore) {
+			requireSubmissionFitForArming();
+			javaCreator.rememberPassedChecks(aopMode);
+		}
+		publishSettings(javaCreator.submissionIsKnownToBeEmpty() ? List.of()
+				: this.architectureTestCases.stream()
+						.map(architectureTestCase -> (JavaArchitectureTestCase) architectureTestCase).toList());
+		executed = true;
 		javaCreator.loadSupervisedClasses(classesToLoad);
 	}
 
 	/**
-	 * {@inheritDoc}
-	 * <p>
-	 * Answers only for test cases a policy scoped and that were executed to their
-	 * end: the essential lists and the creator's inputs must be the ones the test
-	 * cases were created from, and every WALA verdict must still have the inputs it
-	 * was looked up with.
-	 */
-	@Override
-	public boolean analysisStillApplies() {
-		if (!executed || supervisedScopeWasDerived
-				|| !essentialDataReader.readEssentialPackagesFrom(essentialPackagesPath).getEssentialPackages()
-						.equals(essentialPackages)
-				|| !essentialDataReader.readEssentialClassesFrom(essentialClassesPath).getEssentialClasses()
-						.equals(essentialClasses)
-				|| !javaCreator.createdFromUnchangedInput(architectureMode)) {
-			return false;
-		}
-		if (architectureMode != ArchitectureMode.WALA) {
-			return true;
-		}
-		String dependencyFingerprint = JavaWalaTestCase
-				.dependencyFingerprintOf(Objects.requireNonNull(javaCreator.analysedClasses()));
-		return this.architectureTestCases.stream().map(JavaArchitectureTestCase.class::cast)
-				.allMatch(testCase -> testCase.verdictInputsUnchanged(dependencyFingerprint));
-	}
-
-	/**
-	 * {@inheritDoc}
-	 * <p>
-	 * The reserved-package check and every check that precedes arming still run on
-	 * the classes as they are now; only the architecture test cases are left out.
-	 */
-	@Override
-	public void rearmTestCases() {
-		javaCreator.requireNoReservedSupervisedClass();
-		executeTestCases(List.of());
-	}
-
-	/**
-	 * Runs every check that precedes arming, then analyses the given architecture
-	 * cases, unless the submission is known to be empty, and arms the settings.
+	 * Runs the checks that have to pass before Ares arms the submission. A derived
+	 * scope is checked here rather than where it was derived, because that also
+	 * happens while test cases are written, before anything is compiled. Nothing is
+	 * armed yet, and the compiled output already says what will run.
 	 *
-	 * @param architectureChecks the architecture cases to analyse, possibly none
+	 * @throws SecurityException if one of them refuses the submission
 	 */
-	private void executeTestCases(@Nonnull List<JavaArchitectureTestCase> architectureChecks) {
+	private void requireSubmissionFitForArming() {
 		javaCreator.requireSupervisedClasses(buildMode);
 		if (supervisedScopeWasDerived) {
 			javaProjectScanner.requireDerivedScopeToCoverTheProject(packageName);
@@ -221,8 +186,6 @@ public class JavaTestCaseFactoryAndBuilder extends TestCaseAbstractFactoryAndBui
 		javaCreator.requireNoAddressResolver();
 		javaCreator.requireWovenSupervisedClasses(aopMode);
 		javaCreator.requireObservableUnderAspectJ(aopMode);
-		publishSettings(javaCreator.submissionIsKnownToBeEmpty() ? List.of() : architectureChecks);
-		executed = true;
 	}
 
 	/**
