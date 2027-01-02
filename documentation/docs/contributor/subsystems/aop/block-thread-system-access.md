@@ -1044,8 +1044,8 @@ throw new SecurityException(localize(
     systemMethodToCheck,                                        // de.student.StudentCode.exploit
     localizeAction(action),                                     // "create", worded in the active language
     describeThreadTarget(threadClassName, systemMethodToCheck), // "com.example.MaliciousRunnable", or "for a lambda requested by de.student.StudentCode.exploit"
-    describeDeniedCall(thisJoinPoint, fullMethodSignature)      // "java.util.concurrent.ExecutorService.submit(java.lang.Runnable)"
-        + describeCaller(studentCalledMethod),                  // " (called by org.junit.TestClass.testStudent)"
+    // "java.util.concurrent.ExecutorService.submit(java.lang.Runnable) (called by org.junit.TestClass.testStudent)"
+    describeDeniedCallWithCaller(thisJoinPoint, fullMethodSignature, studentCalledMethod),
     buildDenialReason("thread", action, noAllowRuleConfigured)  // "no rule in the policy allows this thread"
 ));
 ```

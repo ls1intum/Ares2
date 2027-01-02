@@ -1165,6 +1165,23 @@ public abstract aspect JavaAspectJAbstractAdviceDefinitions {
 	}
 
 	/**
+	 * Describes a denied call and the method that made it, for a violation message:
+	 * the text of {@link #describeDeniedCall}, then the note of
+	 * {@link #describeCaller}. The text is for the message only. No check may use it
+	 * instead of the signature.
+	 *
+	 * @param joinPoint           the join point of the denied call
+	 * @param fullMethodSignature the signature the checks use
+	 * @param studentCalledMethod the calling method, or {@code null} if unknown
+	 * @return the call, followed by its caller if known
+	 */
+	@Nonnull
+	static String describeDeniedCallWithCaller(@Nonnull JoinPoint joinPoint, @Nonnull String fullMethodSignature,
+			@Nullable String studentCalledMethod) {
+		return describeDeniedCall(joinPoint, fullMethodSignature) + describeCaller(studentCalledMethod);
+	}
+
+	/**
 	 * Resolves the class declaring the method implementation that virtual dispatch
 	 * selects for this join point's receiver, or {@code null} when it cannot be
 	 * established cheaply and safely.

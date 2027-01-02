@@ -1009,7 +1009,7 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 		if (criticalCommandFieldUnreadable) {
 			throw AresSecurityViolation.create(UNINSPECTABLE, action, "<unknown>", localize(
 					"security.advice.illegal.command.execution", commandSystemMethodToCheck, localizeAction(action), "<unknown>",
-					describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
+					describeDeniedCallWithCaller(thisJoinPoint, fullMethodSignature, studentCalledMethod),
 					buildDenialReason("command", action, noAllowRuleConfigured)));
 		}
 		// <editor-fold desc="Check parameters">
@@ -1028,7 +1028,7 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 			throw AresSecurityViolation.create("command", action, commandIllegallyExecutedThroughParameter, localize(
 					"security.advice.illegal.command.execution", commandSystemMethodToCheck, localizeAction(action),
 					quoteCommand(commandIllegallyExecutedThroughParameter),
-					describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
+					describeDeniedCallWithCaller(thisJoinPoint, fullMethodSignature, studentCalledMethod),
 					commandDenialReason(checkedParameters, commandsAllowedToBeExecuted, argumentsAllowedToBePassed,
 							COMMAND_SYSTEM_IGNORE_PARAMETERS_EXCEPT.getOrDefault(
 									extractMethodNameWithoutModifiers(fullMethodSignature), IgnoreValues.NONE),
@@ -1048,7 +1048,7 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 			throw AresSecurityViolation.create(executableKindOf(pathIllegallyExecutedThroughParameter), action, pathIllegallyExecutedThroughParameter, localize(
 					"security.advice.illegal.file.execution", commandSystemMethodToCheck, localizeAction(action),
 					shownPath(pathIllegallyExecutedThroughParameter),
-					describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
+					describeDeniedCallWithCaller(thisJoinPoint, fullMethodSignature, studentCalledMethod),
 					localize("security.advice.denial.reason.command.executable.path.not.allowed")));
 		}
 		// </editor-fold>
@@ -1064,7 +1064,7 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 			throw AresSecurityViolation.create("command", action, commandIllegallyExecutedThroughAttribute, localize(
 					"security.advice.illegal.command.execution", commandSystemMethodToCheck, localizeAction(action),
 					quoteCommand(commandIllegallyExecutedThroughAttribute),
-					describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
+					describeDeniedCallWithCaller(thisJoinPoint, fullMethodSignature, studentCalledMethod),
 					commandDenialReason(checkedAttributes, commandsAllowedToBeExecuted, argumentsAllowedToBePassed,
 							COMMAND_SYSTEM_IGNORE_ATTRIBUTES_EXCEPT.getOrDefault(
 									extractMethodNameWithoutModifiers(fullMethodSignature), IgnoreValues.NONE),
@@ -1084,7 +1084,7 @@ public aspect JavaAspectJCommandSystemAdviceDefinitions extends JavaAspectJAbstr
 			throw AresSecurityViolation.create(executableKindOf(pathIllegallyExecutedThroughAttribute), action, pathIllegallyExecutedThroughAttribute, localize(
 					"security.advice.illegal.file.execution", commandSystemMethodToCheck, localizeAction(action),
 					shownPath(pathIllegallyExecutedThroughAttribute),
-					describeDeniedCall(thisJoinPoint, fullMethodSignature) + describeCaller(studentCalledMethod),
+					describeDeniedCallWithCaller(thisJoinPoint, fullMethodSignature, studentCalledMethod),
 					localize("security.advice.denial.reason.command.executable.path.not.allowed")));
 		}
 		// </editor-fold>
