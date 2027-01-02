@@ -476,6 +476,16 @@
 				</includes>
 				<filtering>false</filtering>
 			</resource>
+			<resource>
+				<!-- The MIT Licence asks for its text in every copy, so the published JARs carry it. -->
+				<directory>${project.basedir}</directory>
+				<targetPath>META-INF</targetPath>
+				<includes>
+					<include>LICENSE</include>
+					<include>NOTICE</include>
+				</includes>
+				<filtering>false</filtering>
+			</resource>
 		</resources>
 		<!-- Only a version: nothing binds NonDex to a phase. The NonDex workflow calls its goal
 			by name, so the version lives here, where Renovate keeps it current. -->
@@ -567,6 +577,29 @@
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-resources-plugin</artifactId>
 				<version>3.5.0</version>
+				<executions>
+					<execution>
+						<!-- The Javadoc JAR packs this folder and takes no project resources. -->
+						<id>copy-licence-into-javadoc</id>
+						<phase>prepare-package</phase>
+						<goals>
+							<goal>copy-resources</goal>
+						</goals>
+						<configuration>
+							<outputDirectory>${project.build.directory}/reports/apidocs/META-INF</outputDirectory>
+							<resources>
+								<resource>
+									<directory>${project.basedir}</directory>
+									<includes>
+										<include>LICENSE</include>
+										<include>NOTICE</include>
+									</includes>
+									<filtering>false</filtering>
+								</resource>
+							</resources>
+						</configuration>
+					</execution>
+				</executions>
 			</plugin>
 			<plugin>
 				<groupId>dev.aspectj</groupId>
@@ -1078,21 +1111,21 @@
 		</license>
 	</licenses>
 	<organization>
-		<name>Technical University of Munich, School of Computation, Information and Technology , Research Group Applied
-			Software Engineering
+		<name>Technical University of Munich, School of Computation, Information and Technology, Research Group Applied
+			Education Technologies
 		</name>
-		<url>https://ase.cit.tum.de/</url>
+		<url>https://aet.cit.tum.de/</url>
 	</organization>
 	<developers>
 		<developer>
 			<id>MarkusPaulsen</id>
 			<name>Markus Paulsen</name>
 			<email>markus.paulsen@tum.de</email>
-			<url>https://ase.cit.tum.de/people/paulsen/</url>
-			<organization>Technical University of Munich, School of Computation, Information and Technology , Research
-				Group Applied Software Engineering
+			<url>https://aet.cit.tum.de/people/paulsen/</url>
+			<organization>Technical University of Munich, School of Computation, Information and Technology, Research
+				Group Applied Education Technologies
 			</organization>
-			<organizationUrl>https://ase.cit.tum.de/</organizationUrl>
+			<organizationUrl>https://aet.cit.tum.de/</organizationUrl>
 			<roles>
 				<role>Scientific Researcher</role>
 			</roles>
@@ -1102,11 +1135,11 @@
 			<id>SarpSahinalp</id>
 			<name>Sarp Sahinalp</name>
 			<email>sarp.sahinalp@tum.de</email>
-			<url>https://ase.cit.tum.de/people/paulsen/</url>
-			<organization>Technical University of Munich, School of Computation, Information and Technology , Research
-				Group Applied Software Engineering
+			<url>https://aet.cit.tum.de/people/paulsen/</url>
+			<organization>Technical University of Munich, School of Computation, Information and Technology, Research
+				Group Applied Education Technologies
 			</organization>
-			<organizationUrl>https://ase.cit.tum.de/</organizationUrl>
+			<organizationUrl>https://aet.cit.tum.de/</organizationUrl>
 			<roles>
 				<role>Thesis Student</role>
 			</roles>
@@ -1116,11 +1149,11 @@
 			<id>AniruddhZaveri</id>
 			<name>Aniruddh Zaveri</name>
 			<email>anirudh.zaveri@tum.de</email>
-			<url>https://ase.cit.tum.de/people/paulsen/</url>
-			<organization>Technical University of Munich, School of Computation, Information and Technology , Research
-				Group Applied Software Engineering
+			<url>https://aet.cit.tum.de/people/paulsen/</url>
+			<organization>Technical University of Munich, School of Computation, Information and Technology, Research
+				Group Applied Education Technologies
 			</organization>
-			<organizationUrl>https://ase.cit.tum.de/</organizationUrl>
+			<organizationUrl>https://aet.cit.tum.de/</organizationUrl>
 			<roles>
 				<role>Thesis Student</role>
 			</roles>
