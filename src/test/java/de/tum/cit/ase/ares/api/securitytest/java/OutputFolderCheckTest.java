@@ -279,8 +279,7 @@ class OutputFolderCheckTest {
 
 	/**
 	 * A build may name a neighbour through the project, as in
-	 * {@code exercise/../lib}, and the output through a link and {@code ..}. Both
-	 * are taken for the place they lead to.
+	 * {@code exercise/../lib}. It is taken for the place it leads to.
 	 *
 	 * @throws IOException if the fixture cannot be written
 	 */
@@ -289,10 +288,29 @@ class OutputFolderCheckTest {
 		Path production = classIn(project.resolve(MAVEN));
 		classIn(workspace.resolve("lib/target/classes"));
 		Path module = project.resolve("../lib/target/classes");
-		Path linked = link(workspace.resolve("linked"), project.resolve("target"));
 
-		assertDoesNotThrow(
-				() -> check(production, List.of(module), List.of(linked.resolve("..").resolve(MAVEN), module)));
+		assertDoesNotThrow(() -> check(production, List.of(module), List.of(production, module)));
+	}
+
+	/**
+	 * A class path may name the output through a link and {@code ..}. Linux and
+	 * macOS follow the link first and so reach the output. Windows takes {@code ..}
+	 * first and reaches nothing, so there the output does not run.
+	 *
+	 * @throws IOException if the fixture cannot be written
+	 */
+	@Test
+	void stepsUpFromALinkAsTheSystemDoes() throws IOException {
+		Path production = classIn(project.resolve(MAVEN));
+		Path module = classIn(workspace.resolve("lib/target/classes"));
+		Path linked = link(workspace.resolve("linked"), project.resolve("target"));
+		Path throughLink = linked.resolve("..").resolve(MAVEN);
+
+		if (Files.exists(throughLink)) {
+			assertDoesNotThrow(() -> check(production, List.of(module), List.of(throughLink, module)));
+		} else {
+			assertRefused(module, production, List.of(module), List.of(throughLink, module));
+		}
 	}
 
 	/**

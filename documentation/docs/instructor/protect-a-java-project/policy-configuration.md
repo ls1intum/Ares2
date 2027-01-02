@@ -230,6 +230,8 @@ the run, with and without a policy, and the message names both folders.
 
 Further Gradle source sets, such as `integrationTest`, can stay on the class path of the tests. So can
 another module of the build, if it is on the class path as a JAR or its folder lies outside the project.
+With Gradle, use the JAR, which `project(':lib')` gives you. On an empty submission, Ares refuses a
+class folder outside the project, because Gradle then leaves the output folder off the class path.
 
 Ares still runs your tests on an empty submission, because students can hand in an empty repository
 and still need feedback. In Postcompile with Gradle, this needs `GradleSourceRoots.gradle`, and with a
