@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Files;
@@ -137,7 +138,8 @@ class ForeignPackageTest {
 	}
 
 	/**
-	 * Writes a project and runs its test class in a fresh JVM there.
+	 * Writes a project and runs its test class in a fresh JVM there, with the
+	 * project's own output folders first on the class path, as Maven puts them.
 	 *
 	 * @param project the name of the project
 	 * @param fixture its test class
@@ -156,7 +158,9 @@ class ForeignPackageTest {
 			command.add("-Dmaven.repo.local=" + repository);
 		}
 		command.add("-cp");
-		command.add(System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")));
+		command.add(String.join(File.pathSeparator, folder.resolve("target/test-classes").toString(),
+				folder.resolve("target/classes").toString(),
+				System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"))));
 		command.add(ForeignPackageTest.class.getName());
 		command.add(fixture.getName());
 		Path log = folder.resolve("run.log");

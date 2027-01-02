@@ -280,11 +280,12 @@ public final class PrecompileGuard implements LauncherSessionListener {
 	}
 
 	/**
-	 * Checks that every production class lies in the supervised package and that
-	 * the runtime checks the policy chose are in place, then runs each generated
-	 * architecture check once. With no compiled supervised class there is nothing
-	 * those checks could judge, so they are skipped, as the copied class that reads
-	 * the compiled output intends.
+	 * Checks that every production class lies in the supervised package, that the
+	 * tests take classes from known folders only, and that the runtime checks the
+	 * policy chose are in place, then runs each generated architecture check once.
+	 * With no compiled supervised class, as in an empty submission, there is
+	 * nothing those checks could judge, so they are skipped and the tests give
+	 * their feedback.
 	 *
 	 * @throws SecurityException naming the first check that failed
 	 */
@@ -301,12 +302,16 @@ public final class PrecompileGuard implements LauncherSessionListener {
 	 *
 	 * @return the refusal of a class outside the supervised package, else of the
 	 *         first failed architecture check, or null when the code passed
-	 * @throws SecurityException if Ares itself is not in place, naming a class
+	 * @throws SecurityException if Ares itself is not in place or the tests take
+	 *                           classes from an unknown folder, naming a class
 	 *                           outside the package first
 	 */
 	private static SecurityException refusalOfTheCode() {
 		String aopMode = generatedAopMode();
 		SecurityException unsupervised = unsupervisedClass();
+		if (unsupervised == null) {
+			OutputFolderCheck.requireKnownFolders();
+		}
 		try {
 			requireRuntimeEnforcement(aopMode);
 		} catch (SecurityException notInPlace) {

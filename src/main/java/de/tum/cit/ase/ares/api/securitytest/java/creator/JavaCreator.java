@@ -47,6 +47,7 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.JavaNameRules;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.PackagePermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ResourceAccesses;
 import de.tum.cit.ase.ares.api.securitytest.ReservedPackageGuard;
+import de.tum.cit.ase.ares.api.securitytest.java.OutputFolderCheck;
 
 /**
  * Creates security test cases for Java projects based on security policies.
@@ -437,6 +438,23 @@ public class JavaCreator implements Creator {
 		String name = String.valueOf(file.getFileName());
 		return !"package-info.java".equals(name)
 				&& SOURCE_CODE_ENDINGS.stream().anyMatch(name.toLowerCase(Locale.ROOT)::endsWith);
+	}
+
+	/**
+	 * Refuses a run whose tests take classes from a folder Ares does not read, see
+	 * {@link OutputFolderCheck}. A creator without a discovered build, or for a
+	 * project other than the folder the JVM runs in, passes, as the class path then
+	 * says nothing about that project. Run before arming, not while writing test
+	 * cases.
+	 *
+	 * @throws SecurityException naming the unknown folder
+	 */
+	public void requireKnownOutputFolders() {
+		if (buildConfiguration != null
+				&& buildConfiguration.projectRoot().equals(BuildToolConfiguration.canonicalise(Path.of("")))) {
+			OutputFolderCheck.requireKnownFolders(buildConfiguration.productionOutputRoot(),
+					buildConfiguration.testOutputRoot());
+		}
 	}
 
 	/**

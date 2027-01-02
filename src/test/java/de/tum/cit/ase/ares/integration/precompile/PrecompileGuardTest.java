@@ -325,6 +325,43 @@ class PrecompileGuardTest {
 	}
 
 	/**
+	 * A build that writes the production classes elsewhere stops the run in both
+	 * engines, whether the default folder holds the classes of an earlier build, is
+	 * empty or is missing. The same exercise with the default folder starts.
+	 *
+	 * @param analysis the engine, {@code ARCHUNIT} or {@code WALA}
+	 * @param tempDir  the folder for the made-up exercise
+	 * @throws Exception if a step fails to start
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "ARCHUNIT", "WALA" })
+	void anotherProductionFolderStopsTheRun(String analysis, @TempDir Path tempDir) throws Exception {
+		String started = run(analysis, "INSTRUMENTATION", tempDir, Map.of("Main", MAIN), true, false);
+		Path project = tempDir.resolve("project");
+		Path production = project.resolve("target/classes");
+		Path other = Files.createDirectories(project.resolve("out/main"));
+		ExerciseCompiler.compile(project.resolve("src/main/java"), other, libraries(), tempDir.resolve("ajc-out.log"));
+		List<String> command = command(analysis, tempDir, other, true, EXERCISE);
+		Pattern refusal = Pattern.compile("GUARD_REFUSED .*" + Pattern.quote(Path.of("out", "main").toString()) + ".*"
+				+ Pattern.quote(Path.of("target", "classes").toString()));
+
+		String stale = start(command, project, tempDir.resolve("run.log"));
+		try (Stream<Path> files = Files.walk(production)) {
+			for (Path file : files.filter(Files::isRegularFile).toList()) {
+				Files.delete(file);
+			}
+		}
+		String empty = start(command, project, tempDir.resolve("run.log"));
+		Files.move(production, tempDir.resolve("moved"));
+		String missing = start(command, project, tempDir.resolve("run.log"));
+
+		assertTrue(started.contains("GUARD_PASSED"), started);
+		for (String output : List.of(stale, empty, missing)) {
+			assertTrue(refusal.matcher(output).find(), output);
+		}
+	}
+
+	/**
 	 * An instrumentation exercise started without the agent runs no test.
 	 *
 	 * @param tempDir the folder for the made-up exercise
@@ -433,6 +470,26 @@ class PrecompileGuardTest {
 			compileWithAjc(studentClasses, libraries() + File.pathSeparator + compiled,
 					List.of("-aspectpath", compiled.toString(), "-sourceroots", mainSources.toString()), root);
 		}
+		return start(command(analysis, root, studentClasses, withAgent, policyPackage), project,
+				root.resolve("run.log"));
+	}
+
+	/**
+	 * The command that opens a JUnit run in an exercise already built.
+	 *
+	 * @param analysis       the engine
+	 * @param root           the folder for this exercise
+	 * @param studentClasses the folder the run takes the student classes from
+	 * @param withAgent      whether to start the run with the generated agent
+	 * @param policyPackage  the package the policy supervises
+	 * @return the command
+	 * @throws Exception if the agent cannot be packed
+	 */
+	private static List<String> command(String analysis, Path root, Path studentClasses, boolean withAgent,
+			String policyPackage) throws Exception {
+		Path project = root.resolve("project");
+		Path testSources = project.resolve("src/test/java");
+		Path compiled = root.resolve("compiled");
 		List<String> command = new ArrayList<>(List.of(java(), "-Duser.language=" + Locale.getDefault().getLanguage(),
 				"-Duser.country=" + Locale.getDefault().getCountry()));
 		if (withAgent) {
@@ -443,7 +500,7 @@ class PrecompileGuardTest {
 				String.join(File.pathSeparator, studentClasses.toString(), compiled.toString(),
 						project.resolve("src/test/resources").toString(), libraries()),
 				"launcher.OpenSession", generatedChecks(analysis)));
-		return start(command, project, root.resolve("run.log"));
+		return command;
 	}
 
 	/**
