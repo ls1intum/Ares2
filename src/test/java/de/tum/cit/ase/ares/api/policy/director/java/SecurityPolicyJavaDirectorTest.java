@@ -367,6 +367,22 @@ public class SecurityPolicyJavaDirectorTest {
 		}
 
 		/**
+		 * The Java director hands the test classes a build plugin found to the factory,
+		 * which exempts them beside the ones the policy lists.
+		 */
+		@Test
+		@DisplayName("Should hand the test classes the build plugin found to the factory")
+		void createTestCasesHandsTheFoundTestClassesToTheFactory() {
+			SecurityPolicy securityPolicy = SecurityPolicy.builder()
+					.regardingTheSupervisedCode(supervisedCodeWithValidConfig).build();
+			TestCaseAbstractFactoryAndBuilder result = director.createTestCases(securityPolicy, projectPath,
+					Path.of(""), List.of("example.FoundTest"));
+			assertTrue(result.testClasses().contains("example.FoundTest"));
+			assertTrue(result.testClasses()
+					.containsAll(supervisedCodeWithValidConfig.theFollowingClassesAreTestClasses()));
+		}
+
+		/**
 		 * Checks that the director passes on what injected creator and writer
 		 * subclasses return from withBuildConfiguration, here themselves, as a bound
 		 * subclass does, rather than replacing them. The mocks stub that method.

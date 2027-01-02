@@ -1,0 +1,3 @@
+// The Ares Gradle plugin, built on its own, beside the Maven build of Ares.
+// See README.md for the two commands that build and test it.
+rootProject.name = 'ares-gradle-plugin'

@@ -642,6 +642,46 @@
 					</execution>
 				</executions>
 			</plugin>
+			<!-- Compiles the aspect the build plugins mark test classes with into a folder of
+				its own. The AspectJ plugin above always writes into the folder of the main classes,
+				and from there the aspect would mark the student's classes too. -->
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-antrun-plugin</artifactId>
+				<version>3.2.0</version>
+				<dependencies>
+					<dependency>
+						<groupId>org.aspectj</groupId>
+						<artifactId>aspectjtools</artifactId>
+						<version>${aspectj-version}</version>
+					</dependency>
+				</dependencies>
+				<executions>
+					<execution>
+						<id>compile-injection-aspect</id>
+						<phase>process-classes</phase>
+						<goals>
+							<goal>run</goal>
+						</goals>
+						<configuration>
+							<target>
+								<mkdir dir="${project.build.directory}/injection-classes"/>
+								<java classname="org.aspectj.tools.ajc.Main" fork="true" failonerror="true">
+									<classpath refid="maven.plugin.classpath"/>
+									<arg value="--release"/>
+									<arg value="${maven.compiler.release}"/>
+									<arg value="-classpath"/>
+									<arg pathref="maven.compile.classpath"/>
+									<arg value="-sourceroots"/>
+									<arg file="${basedir}/src/main/injection"/>
+									<arg value="-d"/>
+									<arg file="${project.build.directory}/injection-classes"/>
+								</java>
+							</target>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
 			<!-- 4. Test -->
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
@@ -675,6 +715,8 @@
 						<configuration>
 							<archive>
 								<manifestEntries>
+									<!-- Printed as aresVersion in the readiness lines. -->
+									<Implementation-Version>${project.version}</Implementation-Version>
 									<Sealed>true</Sealed>
 									<Premain-Class>de.tum.cit.ase.ares.api.aop.java.instrumentation.JavaInstrumentationAgent</Premain-Class>
 									<Can-Redefine-Classes>true</Can-Redefine-Classes>
@@ -699,6 +741,18 @@
 								<include>**/*.sh</include>
 								<include>**/META-INF/**</include>
 							</includes>
+						</configuration>
+					</execution>
+					<!-- The aspect that marks test classes, kept out of the main JAR on purpose. -->
+					<execution>
+						<id>injection-jar</id>
+						<phase>process-classes</phase>
+						<goals>
+							<goal>jar</goal>
+						</goals>
+						<configuration>
+							<classifier>injection</classifier>
+							<classesDirectory>${project.build.directory}/injection-classes</classesDirectory>
 						</configuration>
 					</execution>
 				</executions>

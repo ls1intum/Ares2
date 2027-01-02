@@ -14,6 +14,7 @@ on:
       - 'examples/**'
       - 'src/main/**'
       - 'pom.xml'
+      - 'plugins/ares-gradle-plugin/**'
       - 'documentation/docs/instructor/protect-a-java-project/**'
       - '.github/workflows/examples.yml'
   push:
@@ -130,7 +131,7 @@ jobs:
       - name: Confirm the local repository holds the JARs this build produced
         run: |
           repository="${HOME}/.m2/repository/de/tum/cit/ase/ares/${ARES_VERSION}"
-          for classifier in "" "-agent"; do
+          for classifier in "" "-agent" "-injection"; do
             built="target/ares-${ARES_VERSION}${classifier}.jar"
             installed="${repository}/ares-${ARES_VERSION}${classifier}.jar"
             if ! cmp -s "${built}" "${installed}"; then
@@ -154,7 +155,7 @@ jobs:
       - name: Confirm the JARs are still the ones this build produced on JDK 17
         run: |
           repository="${HOME}/.m2/repository/de/tum/cit/ase/ares/${ARES_VERSION}"
-          for classifier in "" "-agent"; do
+          for classifier in "" "-agent" "-injection"; do
             built="target/ares-${ARES_VERSION}${classifier}.jar"
             installed="${repository}/ares-${ARES_VERSION}${classifier}.jar"
             if ! cmp -s "${built}" "${installed}"; then
@@ -207,9 +208,32 @@ jobs:
       # the one it built. eachDependency rewrites every requested version of the
       # module, so the plain dependency and the one carrying the agent classifier
       # are both redirected, and the exercise file stays untouched.
+      #
+      # The Gradle example applies the Ares Gradle plugin, so the plugin is pinned
+      # the same way: its marker and its code come from the local repository only,
+      # in the version built in this job, and every other plugin from the portal.
       - name: Pin Ares to the artefact built in this job (CI only)
         run: |
           cat > "${RUNNER_TEMP}/local-repo.init.gradle" <<EOF
+          beforeSettings { settings ->
+              settings.pluginManagement {
+                  repositories {
+                      exclusiveContent {
+                          forRepository { mavenLocal() }
+                          filter {
+                              includeGroup "de.tum.cit.ase"
+                              includeGroup "de.tum.cit.ase.ares"
+                          }
+                      }
+                      gradlePluginPortal()
+                  }
+                  resolutionStrategy.eachPlugin {
+                      if (requested.id.id == "de.tum.cit.ase.ares") {
+                          useVersion "${ARES_VERSION}"
+                      }
+                  }
+              }
+          }
           allprojects {
               repositories {
                   exclusiveContent {
@@ -228,6 +252,14 @@ jobs:
           }
           EOF
           cat "${RUNNER_TEMP}/local-repo.init.gradle"
+
+      # The Gradle example applies the plugin built from this commit. It is built
+      # on the exercise's JDK and published into the local repository, beside the
+      # Ares it depends on.
+      - name: Publish the Ares Gradle plugin from this commit
+        if: matrix.tool == 'gradle'
+        working-directory: plugins/ares-gradle-plugin
+        run: ./gradlew --no-daemon publishToMavenLocal
 
       - name: Print the runtime the exercise uses
         working-directory: examples/ares-exercise-${{ matrix.tool }}
@@ -313,7 +345,12 @@ jobs:
               fi
               # A non-zero status alone is not enough: any compile error would produce
               # one. Require the boundary's own diagnostic, naming each planted file.
-              diagnostic="$(grep 'Ares reserved-package validation 3 rejected student output' output.log | tr '\134' '/')"
+              if [ "${TOOL}" = "maven" ]; then
+                pattern='Ares reserved-package validation 3 rejected student output'
+              else
+                pattern='the reserved-package check 3 rejected these files of the student code'
+              fi
+              diagnostic="$(grep "${pattern}" output.log | tr '\134' '/')"
               if [ -z "${diagnostic}" ]; then
                 echo "::error::The build failed, but not with the reserved-package diagnostic, so something else broke."
                 tail -50 output.log

@@ -13,8 +13,8 @@ import de.tum.cit.ase.ares.api.io.PermanentConsoleStreams;
  * message, a test that asks for a checker its manager cannot give.
  */
 @API(status = Status.INTERNAL)
-public class JupiterIOExtension
-		implements BeforeEachCallback, AfterEachCallback, ParameterResolver, TestExecutionExceptionHandler {
+public class JupiterIOExtension implements BeforeAllCallback, BeforeEachCallback, AfterEachCallback, ParameterResolver,
+		TestExecutionExceptionHandler {
 
 	/** The I/O manager of the running test, or null while no test runs. */
 	private IOExtensionUtils ioTesterManager;
@@ -24,6 +24,13 @@ public class JupiterIOExtension
 	 * out of the wrapper JUnit puts around it.
 	 */
 	private SecurityException lastRefusal;
+
+	/**
+	 * Whether a field of the test was seen to hold this object. It stays true once
+	 * it is, since JUnit keeps the object even if the test later puts another one
+	 * into the field.
+	 */
+	private boolean heldInAField;
 
 	/**
 	 * Creates the extension and sets up the permanent console streams. JUnit
@@ -39,7 +46,8 @@ public class JupiterIOExtension
 	 * Claims an {@link IOTester} parameter always, so a test whose I/O manager
 	 * cannot provide one gets an Ares message instead of JUnit's. Otherwise it
 	 * claims only what the active I/O manager provides, so {@code TestInfo} stays
-	 * with its own resolver. While no test runs, there is no I/O manager to ask.
+	 * with its own resolver. A test that never asked for Ares gets less, see
+	 * {@link #leavesAlone}.
 	 *
 	 * @param parameterContext the parameter to resolve
 	 * @param extensionContext the context of the test
@@ -48,7 +56,61 @@ public class JupiterIOExtension
 	@Override
 	public boolean supportsParameter(ParameterContext parameterContext, ExtensionContext extensionContext) {
 		Class<?> type = parameterContext.getParameter().getType();
-		return IOTester.class == type || ioTesterManager != null && ioTesterManager.canProvideControllerFor(type);
+		return !leavesAlone(parameterContext, extensionContext)
+				&& (IOTester.class == type || ioTesterManager != null && ioTesterManager.canProvideControllerFor(type));
+	}
+
+	/**
+	 * Whether a parameter is off limits, because the test only carries the mark of
+	 * a build plugin and never asked for Ares. Such a test gets a checker only for
+	 * a parameter of its own method and never for the type {@link Object}, so Ares
+	 * does not compete with other resolvers.
+	 *
+	 * @param parameterContext the parameter to resolve
+	 * @param extensionContext the context of the test
+	 * @return whether this resolver leaves the parameter alone
+	 */
+	private boolean leavesAlone(ParameterContext parameterContext, ExtensionContext extensionContext) {
+		return onlyMarked(extensionContext) && (AresAutoInjectionSettings.of(extensionContext).switchedOff()
+				|| Object.class == parameterContext.getParameter().getType() || extensionContext.getTestMethod()
+						.filter(parameterContext.getDeclaringExecutable()::equals).isEmpty());
+	}
+
+	/**
+	 * Whether a build plugin is active and the test did not ask for this console
+	 * checker itself. Of a checker the mark registers and one a field holds or a
+	 * subclass the test names, only the latter was asked for, so they never
+	 * compete.
+	 *
+	 * @param context the context of the test
+	 * @return whether it only carries the plugin's mark
+	 */
+	private boolean onlyMarked(ExtensionContext context) {
+		return AresAutoInjectionSettings.of(context).active()
+				&& !OwnAresRegistrations.askForTheConsole(getClass(), context) && !registeredByAField(context);
+	}
+
+	/**
+	 * Whether a field of the test registered this object, now or when it was last
+	 * asked.
+	 *
+	 * @param context the context of the test or its class
+	 * @return whether one did
+	 */
+	private boolean registeredByAField(ExtensionContext context) {
+		heldInAField = heldInAField || OwnAresRegistrations.holdInAField(this, context);
+		return heldInAField;
+	}
+
+	/**
+	 * Notes whether a field registered this object, before a set-up method of the
+	 * test class can put another one into it.
+	 *
+	 * @param context the context of the class
+	 */
+	@Override
+	public void beforeAll(ExtensionContext context) {
+		registeredByAField(context);
 	}
 
 	/**
@@ -97,12 +159,18 @@ public class JupiterIOExtension
 
 	/**
 	 * Sets up the I/O manager of the test; a failure in a hidden test is redacted.
+	 * With Ares switched off by a build plugin, a test that only carries the mark
+	 * gets none.
 	 *
 	 * @param context the context of the test
 	 */
 	@Override
 	public void beforeEach(ExtensionContext context) {
 		lastRefusal = null;
+		registeredByAField(context);
+		if (AresAutoInjectionSettings.of(context).switchedOff() && onlyMarked(context)) {
+			return;
+		}
 		try {
 			ioTesterManager = new IOExtensionUtils(JupiterContext.of(context));
 			ioTesterManager.beforeTestExecution();

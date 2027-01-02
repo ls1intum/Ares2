@@ -21,7 +21,8 @@ public final class MockStores {
 	}
 
 	/**
-	 * A store answering {@code getOrComputeIfAbsent} and {@code get} from one map.
+	 * A store answering {@code getOrComputeIfAbsent}, {@code computeIfAbsent} and
+	 * {@code get} from one map.
 	 *
 	 * @return the store.
 	 */
@@ -29,6 +30,10 @@ public final class MockStores {
 		Map<Object, Object> values = new HashMap<>();
 		ExtensionContext.Store store = mock(ExtensionContext.Store.class);
 		when(store.getOrComputeIfAbsent(any(), any(), any())).thenAnswer(call -> {
+			Function<Object, Object> creator = call.getArgument(1);
+			return values.computeIfAbsent(call.getArgument(0), creator);
+		});
+		when(store.computeIfAbsent(any(), any(), any())).thenAnswer(call -> {
 			Function<Object, Object> creator = call.getArgument(1);
 			return values.computeIfAbsent(call.getArgument(0), creator);
 		});

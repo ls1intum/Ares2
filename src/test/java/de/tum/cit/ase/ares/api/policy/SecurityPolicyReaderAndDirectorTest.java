@@ -344,6 +344,28 @@ public class SecurityPolicyReaderAndDirectorTest {
 			}
 		}
 
+		/**
+		 * The test classes a build plugin found reach the director's overload that
+		 * exempts them, so they are trusted like the ones a policy lists.
+		 */
+		@Test
+		@DisplayName("Should hand the test classes the build plugin found to the director")
+		void shouldHandTheFoundTestClassesToTheDirector() {
+			try (MockedStatic<SecurityPolicyDirector> directorMock = mockStatic(SecurityPolicyDirector.class)) {
+				List<String> found = List.of("example.FoundTest");
+				directorMock.when(() -> SecurityPolicyDirector.selectSecurityPolicyDirector(null))
+						.thenReturn(mockSecurityPolicyDirector);
+				when(mockSecurityPolicyDirector.createTestCases(null, projectFolderPath, Path.of(""), found))
+						.thenReturn(mockFactoryAndBuilder);
+
+				SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(null)
+						.projectFolderPath(projectFolderPath).additionalTestClasses(found).build().createTestCases();
+
+				verify(mockSecurityPolicyDirector).createTestCases(null, projectFolderPath, Path.of(""), found);
+				verify(mockSecurityPolicyDirector, never()).createTestCases(null, projectFolderPath, Path.of(""));
+			}
+		}
+
 		@Test
 		@DisplayName("Should handle null security policy file path")
 		void shouldHandleNullSecurityPolicyFilePath() {

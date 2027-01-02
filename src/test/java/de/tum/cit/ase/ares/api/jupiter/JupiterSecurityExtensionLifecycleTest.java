@@ -1105,6 +1105,7 @@ class JupiterSecurityExtensionLifecycleTest {
 				return requiredType.cast(values.remove(key));
 			}
 		};
+		when(context.getRoot()).thenReturn(context);
 		when(context.getStore(org.mockito.ArgumentMatchers.any())).thenReturn(store);
 		return context;
 	}

@@ -1,6 +1,7 @@
 package de.tum.cit.ase.ares.api.policy.director;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Objects;
 
 import javax.annotation.Nonnull;
@@ -159,6 +160,20 @@ public abstract class SecurityPolicyDirector {
 					Messages.localized("security.policy.director.scope.unsupported", getClass().getName()));
 		}
 		return createTestCases(securityPolicy, projectRootPath);
+	}
+
+	/**
+	 * Creates the test cases like the method above, and also exempts the given test
+	 * class names, which a build plugin found in the test output folders. A
+	 * director that cannot exempt them refuses a non-empty list.
+	 */
+	@Nonnull
+	public TestCaseAbstractFactoryAndBuilder createTestCases(@Nullable SecurityPolicy securityPolicy,
+			@Nullable Path projectRootPath, @Nonnull Path withinPath, @Nonnull List<String> additionalTestClasses) {
+		if (!additionalTestClasses.isEmpty()) {
+			throw new UnsupportedOperationException("This director cannot exempt additional test classes");
+		}
+		return createTestCases(securityPolicy, projectRootPath, withinPath);
 	}
 	// </editor-fold>
 
