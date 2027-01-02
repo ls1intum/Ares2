@@ -2411,6 +2411,9 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 		try {
 			watchProxies();
 			checkNetworkSystemInteractionImpl(action, thisJoinPoint);
+		} catch (SecurityException refusal) {
+			JavaAspectJNetworkSystemAdviceDefinitions.<RuntimeException>failTheImage(refusal);
+			throw refusal;
 		} finally {
 			exitAdvice();
 		}
@@ -2846,7 +2849,7 @@ public aspect JavaAspectJNetworkSystemAdviceDefinitions extends JavaAspectJAbstr
 	/**
 	 * Turns a refusal on the image thread into a failed connection, which the JDK
 	 * reports as an image it could not load. With any other exception the code
-	 * would wait for the image for ever. Ares has noted the refusal already.
+	 * would wait for the image for ever. The test report does not name the refusal.
 	 *
 	 * @param <T>     hides the exception from the compiler
 	 * @param refusal the refusal

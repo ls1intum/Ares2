@@ -2585,7 +2585,7 @@ public final class JavaInstrumentationAdviceNetworkSystemToolbox extends JavaIns
 	/**
 	 * Turns a refusal on the image thread into a failed connection, which the JDK
 	 * reports as an image it could not load. With any other exception the code
-	 * would wait for the image for ever. Ares has noted the refusal already.
+	 * would wait for the image for ever. The test report does not name the refusal.
 	 *
 	 * @param <T>     hides the exception from the compiler
 	 * @param refusal the refusal

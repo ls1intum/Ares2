@@ -119,18 +119,21 @@ class ImageAddressTest {
 	}
 
 	/**
-	 * Expects that an allowed address leads to no other port. The image thread then
-	 * reports an image that does not load, and the code does not wait for it for
-	 * ever.
+	 * Expects that an allowed address leads to no other port, neither by a redirect
+	 * nor by a handler of the student code. The image thread then reports an image
+	 * that does not load, and the code does not wait for it for ever.
 	 */
 	private static void refuseForbiddenRedirects() throws Exception {
 		String redirecting = address(ALLOWED, "/to/" + FORBIDDEN + "/redirected.png");
 		assertEquals(-1, ImageAddressesMain.widthOfIcon(redirecting));
 		assertThrows(Exception.class, () -> ImageAddressesMain.widthOfRead(redirecting));
+		assertEquals(-1, ImageAddressesMain.widthOfHandled(address(ALLOWED, "/handled.png"),
+				address(FORBIDDEN, "/handled.png")));
 		assertEquals(2, ImageAddressesMain.widthOfIcon(address(ALLOWED, "/afterwards.png")));
 		String requests = requests();
 		assertTrue(requests.contains(ALLOWED + " /to/" + FORBIDDEN + "/redirected.png"), requests);
 		assertFalse(requests.contains(FORBIDDEN + " /redirected.png"), requests);
+		assertFalse(requests.contains(FORBIDDEN + " /handled.png"), requests);
 	}
 
 	/**

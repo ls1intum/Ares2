@@ -5,6 +5,8 @@ import java.awt.Toolkit;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.net.URL;
+import java.net.URLConnection;
+import java.net.URLStreamHandler;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.Function;
@@ -67,6 +69,23 @@ public final class ImageAddressesMain {
 	 */
 	public static int widthOfIcon(String address) throws IOException {
 		return new ImageIcon(new URL(address)).getIconWidth();
+	}
+
+	/**
+	 * Loads an image from an address whose own handler connects to another one.
+	 *
+	 * @param address the address the code names
+	 * @param target  the address the handler connects to
+	 * @return its width, or -1 if it did not load
+	 * @throws IOException never
+	 */
+	public static int widthOfHandled(String address, String target) throws IOException {
+		return new ImageIcon(new URL(null, address, new URLStreamHandler() {
+			@Override
+			protected URLConnection openConnection(URL named) throws IOException {
+				return new URL(target).openConnection();
+			}
+		})).getIconWidth();
 	}
 
 	/**
