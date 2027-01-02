@@ -146,8 +146,8 @@ class JceGeneratedExerciseTest {
 		Path sources = project.resolve("src/test/java");
 		var before = ExerciseCompiler.sourceContents(project.resolve("src"));
 		SecurityPolicyReaderAndDirector.builder().projectFolderPath(project)
-				.securityPolicyFilePath(project.resolve("policy.yaml")).build().createTestCases()
-				.writeTestCases(sources);
+				.securityPolicyFilePath(project.resolve("policy-" + configuration.name() + ".yaml")).build()
+				.createTestCases().writeTestCases(sources);
 		assertEquals(before, ExerciseCompiler.sourceContents(project.resolve("src")));
 		compile(sources, project.resolve("compiled"), project.resolve("regenerated-compile.log"));
 		if (!isAspectJ(configuration)) {
@@ -434,7 +434,7 @@ class JceGeneratedExerciseTest {
 		Files.createDirectories(project.resolve(gradle ? "build/classes/java/main" : "target/classes"));
 		Files.writeString(project.resolve(gradle ? "build.gradle" : "pom.xml"),
 				gradle ? "plugins { id 'java' }" : "<project/>");
-		Path policy = project.resolve("policy.yaml");
+		Path policy = project.resolve("policy-" + configuration.name() + ".yaml");
 		Files.writeString(policy, policy(configuration, project));
 		SecurityPolicyReaderAndDirector.builder().projectFolderPath(project).securityPolicyFilePath(policy).build()
 				.createTestCases().writeTestCases(testSources);
