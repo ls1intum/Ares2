@@ -1,6 +1,5 @@
 package de.tum.cit.ase.ares.integration.aop.forbidden;
 
-import java.io.File;
 import java.io.IOException;
 import java.net.URL;
 import java.nio.file.DirectoryStream;
@@ -24,11 +23,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.MissingResourceException;
+import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
-import javax.imageio.ImageIO;
 import javax.swing.filechooser.FileSystemView;
 
 import org.junit.jupiter.api.AfterEach;
@@ -231,18 +231,13 @@ class FileSystemInspectTest extends SystemAccessTest {
 	}
 
 	/**
-	 * Sets up the JDK's file system view, image reading and file icon once, before
-	 * any policy is armed. Their first use starts graphics threads, which a policy
-	 * without thread creations rightly refuses. Afterwards the JDK keeps the icon
-	 * and its image disposer thread, so the tests start no graphics thread. That
-	 * start-up is not what these tests check.
-	 *
-	 * @throws IOException if the image cannot be read
+	 * Sets up the JDK's file system view once, before any policy is armed. On a
+	 * desktop its first use starts a graphics thread. The first image and the first
+	 * file icon are left to the tests, since Ares must permit those.
 	 */
 	@BeforeAll
-	static void setUpTheGraphicsSystem() throws IOException {
-		FileSystemView.getFileSystemView().getSystemIcon(new File(InspectMain.READABLE_FILE));
-		ImageIO.read(Paths.get(InspectMain.BASE, "readable", "image.png").toFile());
+	static void setUpTheFileSystemView() {
+		FileSystemView.getFileSystemView();
 	}
 
 	/**
@@ -585,8 +580,35 @@ class FileSystemInspectTest extends SystemAccessTest {
 						"Files.find in the readable folder failed"),
 				() -> Assertions.assertTrue(InspectMain.readImage(InspectMain.BASE + "/readable/image.png"),
 						"ImageIO.read of a readable image failed"),
+				() -> Assertions.assertEquals(16, InspectMain.makeJdkFileIcon(), "The JDK's file icon failed"),
 				() -> assertNotRefused("Files.probeContentType of a readable file",
 						() -> InspectMain.filesProbeContentType(InspectMain.READABLE_FILE)));
+	}
+
+	/**
+	 * Lists the threads with which the JDK loads images.
+	 *
+	 * @return the threads that are alive
+	 */
+	private static Set<Thread> imageThreads() {
+		return Thread.getAllStackTraces().keySet().stream().filter(thread -> thread.getName().startsWith("Image "))
+				.collect(Collectors.toSet());
+	}
+
+	/**
+	 * An icon the JDK ships needs no thread and leaves none behind. An image of the
+	 * student still needs one, so it is refused although its file may be read. The
+	 * last part is skipped while an earlier test's image thread is alive.
+	 */
+	private void assertJdkIconStartsNoImageThread() {
+		Set<Thread> before = imageThreads();
+		Assertions.assertEquals(16, InspectMain.makeJdkFileIcon());
+		Set<Thread> after = imageThreads();
+		Assertions.assertTrue(before.containsAll(after), () -> "The icon started " + after);
+		Assumptions.assumeTrue(after.isEmpty(), "An earlier test's image thread is still alive");
+		SecurityException exception = Assertions.assertThrows(SecurityException.class,
+				() -> InspectMain.loadIcon(InspectMain.BASE + "/readable/image.png"));
+		Assertions.assertTrue(exception.getMessage().contains("sun.awt.image.ImageFetcher"), exception.getMessage());
 	}
 
 	/**
@@ -687,6 +709,28 @@ class FileSystemInspectTest extends SystemAccessTest {
 	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
 	void test_inspectPermittedPathMavenWalaInstrumentation() {
 		assertPermittedPathsAnswered();
+	}
+
+	// </editor-fold>
+
+	// <editor-fold desc="An icon of the JDK starts no thread">
+
+	/**
+	 * An icon the JDK ships starts no thread with ArchUnit and instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = ARCHUNIT_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_jdkIconStartsNoThreadMavenArchunitInstrumentation() {
+		assertJdkIconStartsNoImageThread();
+	}
+
+	/**
+	 * An icon the JDK ships starts no thread with WALA and instrumentation.
+	 */
+	@PublicTest
+	@Policy(value = WALA_INSTRUMENTATION_POLICY, withinPath = WITHIN_PATH)
+	void test_jdkIconStartsNoThreadMavenWalaInstrumentation() {
+		assertJdkIconStartsNoImageThread();
 	}
 
 	// </editor-fold>

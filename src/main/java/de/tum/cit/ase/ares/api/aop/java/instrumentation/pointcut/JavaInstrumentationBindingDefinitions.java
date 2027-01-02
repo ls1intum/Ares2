@@ -40,6 +40,7 @@ import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentati
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationFinishWorkerMethodAdvice;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationInspectPathMethodAdvice;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationLibraryLoadWeaveRecord;
+import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationLoadImageMethodAdvice;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationLoadLibraryMethodAdvice;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationOpenWithOptionSetMethodAdvice;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.advice.JavaInstrumentationOverwritePathConstructorAdvice;
@@ -598,6 +599,29 @@ public final class JavaInstrumentationBindingDefinitions {
 		try {
 			return builder.visit(resolvedAdvice(JavaInstrumentationFinishWorkerMethodAdvice.class)
 					.on(JavaInstrumentationPointcutDefinitions.getStartWorkerMatcher()));
+		} catch (Exception e) {
+			throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
+					.localize("security.instrumentation.create.thread.method.binding.error"), e);
+		}
+	}
+
+	/**
+	 * Lets Ares load the JDK's own icons without a thread.
+	 *
+	 * @param builder          the current dynamic type builder
+	 * @param typeDescription  the type being transformed (not used)
+	 * @param classLoader      the loader that defined the type (not used)
+	 * @param javaModule       the module of the type (not used)
+	 * @param protectionDomain the protection domain of the type (not used)
+	 * @return the builder with the binding
+	 * @throws SecurityException if the binding cannot be created
+	 */
+	public static DynamicType.Builder<?> createLoadImageMethodBinding(DynamicType.Builder<?> builder,
+			TypeDescription typeDescription, ClassLoader classLoader, JavaModule javaModule,
+			ProtectionDomain protectionDomain) {
+		try {
+			return builder.visit(resolvedAdvice(JavaInstrumentationLoadImageMethodAdvice.class)
+					.on(JavaInstrumentationPointcutDefinitions.getLoadImageMatcher()));
 		} catch (Exception e) {
 			throw new SecurityException(JavaInstrumentationAdviceAbstractToolbox
 					.localize("security.instrumentation.create.thread.method.binding.error"), e);

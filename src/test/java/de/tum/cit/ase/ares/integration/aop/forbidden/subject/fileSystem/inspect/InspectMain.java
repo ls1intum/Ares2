@@ -24,6 +24,9 @@ import java.util.function.Supplier;
 import java.util.stream.Stream;
 
 import javax.imageio.ImageIO;
+import javax.swing.ImageIcon;
+import javax.swing.LookAndFeel;
+import javax.swing.UIDefaults;
 import javax.swing.filechooser.FileSystemView;
 
 /**
@@ -851,6 +854,30 @@ public final class InspectMain {
 	 */
 	public static boolean readImage(String path) throws IOException {
 		return ImageIO.read(new File(path)) != null;
+	}
+
+	/**
+	 * Makes the file icon the JDK ships, as the JDK does itself on Linux when asked
+	 * for the icon of a file.
+	 *
+	 * @return the width of the icon
+	 */
+	public static int makeJdkFileIcon() {
+		Object icon = LookAndFeel.makeIcon(ImageIcon.class, "plaf/metal/icons/ocean/file.gif");
+		return ((ImageIcon) ((UIDefaults.LazyValue) icon).createValue(null)).getIconWidth();
+	}
+
+	/**
+	 * Loads an image of its own through an icon. It hands over the bytes, since the
+	 * JDK keeps an image it knows by its path and waits for ever for one whose
+	 * first loading was refused.
+	 *
+	 * @param path the image file
+	 * @return the width of the image
+	 * @throws IOException if the file cannot be read
+	 */
+	public static int loadIcon(String path) throws IOException {
+		return new ImageIcon(Files.readAllBytes(Path.of(path))).getIconWidth();
 	}
 
 	/**

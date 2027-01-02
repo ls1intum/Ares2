@@ -1,5 +1,8 @@
 package de.tum.cit.ase.ares.api.aop.java.instrumentation.advice;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Array;
 import java.lang.reflect.Field;
@@ -2114,6 +2117,138 @@ public final class JavaInstrumentationAdviceThreadSystemToolbox extends JavaInst
 	 */
 	static boolean isJdkImageDisposerSetUp(@Nonnull java.util.Iterator<java.lang.StackWalker.StackFrame> frames) {
 		return isBelowJdkFramesOnly(frames, false, frame -> JDK_IMAGE_DISPOSER_CLASS.equals(frame.getClassName()));
+	}
+
+	/**
+	 * The JDK class for icons made from bytes the JDK has read already.
+	 */
+	private static final String JDK_ICON_CLASS = "sun.swing.ImageIconUIResource";
+
+	/**
+	 * The JDK class that reads the bytes of such an icon and then makes it.
+	 */
+	private static final String JDK_ICON_MAKER_CLASS = "sun.swing.SwingUtilities2";
+
+	/**
+	 * Loads a still icon the JDK made from bytes it has read already on the thread
+	 * that asked for it, while a policy is active. Loading it then opens nothing
+	 * and needs no thread, so the policy need not permit one. Any other image is
+	 * left to the JDK and its checks.
+	 *
+	 * @param imageFetcher the JDK's own access to its image classes
+	 * @param image        the image to load
+	 * @return whether the image was loaded, so the JDK needs no thread for it
+	 */
+	public static boolean loadsJdkIconOnThisThread(@Nonnull MethodHandles.Lookup imageFetcher, @Nonnull Object image) {
+		if (!enterAdvice()) {
+			return false;
+		}
+		MethodHandle load;
+		try {
+			if (!"INSTRUMENTATION".equals(getValueFromSettings("aopMode")) || !isJdkMakingItsOwnIcon() || mayAnimate(
+					(byte[]) imageFetcher.findVarHandle(image.getClass(), "imagedata", byte[].class).get(image))) {
+				return false;
+			}
+			load = imageFetcher.findVirtual(image.getClass(), "doFetch", MethodType.methodType(void.class));
+		} catch (@SuppressWarnings("unused") ReflectiveOperationException unknownJdk) {
+			return false;
+		} finally {
+			exitAdvice();
+		}
+		loadOnThisThread(load, image);
+		return true;
+	}
+
+	/**
+	 * Loads an image and then gives the thread back its priority and its interrupt,
+	 * both of which the JDK may change because it expects a thread of its own.
+	 *
+	 * @param load  the JDK's method that loads the image
+	 * @param image the image
+	 */
+	static void loadOnThisThread(@Nonnull MethodHandle load, @Nonnull Object image) {
+		Thread thread = Thread.currentThread();
+		int priority = thread.getPriority();
+		boolean interrupted = Thread.interrupted();
+		try {
+			load.invoke(image);
+		} catch (RuntimeException | Error failure) {
+			throw failure;
+		} catch (Throwable impossible) {
+			throw new IllegalStateException(impossible);
+		} finally {
+			thread.setPriority(priority);
+			Thread.interrupted();
+			if (interrupted) {
+				thread.interrupt();
+			}
+		}
+	}
+
+	/**
+	 * Tells whether the JDK may show an image as an animation. Loading one waits
+	 * between its pictures and may never end, so it needs a thread of its own. The
+	 * JDK animates a GIF only for a block with a waiting time or one of an
+	 * application, and every such block starts with the bytes looked for here.
+	 * Other bytes may look the same, and then the JDK just keeps the image.
+	 *
+	 * @param image the bytes of the image
+	 * @return whether the image may be animated
+	 */
+	static boolean mayAnimate(@Nonnull byte[] image) {
+		for (int i = 0; i + 1 < image.length; i++) {
+			if (image[i] == 0x21 && (image[i + 1] == (byte) 0xFF || isWaitingBlock(image, i))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Tells whether a GIF block starts here that makes the JDK wait before it shows
+	 * the next picture.
+	 *
+	 * @param image the bytes of the image
+	 * @param start where the block starts
+	 * @return whether it has a waiting time
+	 */
+	private static boolean isWaitingBlock(@Nonnull byte[] image, int start) {
+		return start + 5 < image.length && image[start + 1] == (byte) 0xF9
+				&& (image[start + 4] != 0 || image[start + 5] != 0);
+	}
+
+	/**
+	 * Tells whether the JDK asks for an icon whose bytes it has read already: one
+	 * it ships itself, or one from {@code LookAndFeel.makeIcon}, which takes the
+	 * same way. Loading either opens no file or web address.
+	 *
+	 * @return whether the JDK makes such an icon
+	 */
+	private static boolean isJdkMakingItsOwnIcon() {
+		return CLASS_STACK_WALKER.walk(frames -> Boolean.valueOf(isJdkMakingItsOwnIcon(frames.iterator())));
+	}
+
+	/**
+	 * Reads a call stack, newest frame first, as that request: after Ares' own
+	 * frames, JDK frames only, up to {@link #JDK_ICON_CLASS}, made directly by
+	 * {@link #JDK_ICON_MAKER_CLASS}. Student code in between means {@code false}.
+	 *
+	 * @param frames the stack, newest first
+	 * @return {@code true} for exactly that shape
+	 */
+	static boolean isJdkMakingItsOwnIcon(@Nonnull java.util.Iterator<java.lang.StackWalker.StackFrame> frames) {
+		return isBelowJdkFramesOnly(frames, false, frame -> JDK_ICON_CLASS.equals(frame.getClassName()))
+				&& frames.hasNext() && isJdkIconMaker(frames.next());
+	}
+
+	/**
+	 * Tells whether a frame runs the JDK's code that makes such icons.
+	 *
+	 * @param frame the frame
+	 * @return whether it does
+	 */
+	private static boolean isJdkIconMaker(@Nonnull java.lang.StackWalker.StackFrame frame) {
+		return JDK_ICON_MAKER_CLASS.equals(frame.getClassName()) && jdkModuleName(frame.getDeclaringClass()) != null;
 	}
 
 	/**
