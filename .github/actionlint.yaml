@@ -33,3 +33,8 @@ paths:
   .github/workflows/*.yml:
     ignore:
       - '^unexpected key "queue" for "concurrency" section\.'
+  # actionlint 1.7.12 does not know these two fields of the job context either. Remove this entry
+  # once a release does.
+  .github/workflows/pullrequest-template.yml:
+    ignore:
+      - '^property "workflow_(repository|sha)" is not defined in object type'

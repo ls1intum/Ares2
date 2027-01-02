@@ -45,12 +45,22 @@ public class CheckPullRequestTemplate {
                 List.of("1000", "No Improvement from the user's perspective"));
         sections.put("## 3. Improvement from the maintainer's perspective",
                 List.of("1000", "No Improvement from the maintainer's perspective"));
-        sections.put("## 4. Testing manual", List.of("20000", ""));
+        sections.put("## 4. Testing manual", List.of(testingManualLimit(), ""));
         sections.put("## 5. Test case coverage regarding this PR", List.of("", "No production code changed"));
         sections.put("## Breaking changes and migration", List.of("1000", "No breaking changes or migration"));
         sections.put("## Checklist", List.of("", ""));
         sections.put("## Review progress", List.of("", ""));
         SECTIONS = Collections.unmodifiableMap(sections);
+    }
+
+    /**
+     * How many characters the testing manual may hold: what {@code TESTING_MANUAL_LIMIT} says, or 20000
+     * without it. Another repository that runs this check sets it, since this is the one rule in which the
+     * templates differ. A value that is no limit is reported like any other miswritten rule.
+     */
+    private static String testingManualLimit() {
+        String limit = System.getenv().getOrDefault("TESTING_MANUAL_LIMIT", "");
+        return limit.isEmpty() ? "20000" : limit;
     }
 
     /**

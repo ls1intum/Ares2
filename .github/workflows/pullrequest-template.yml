@@ -7,6 +7,14 @@ on:
     # `main` requires no status check today, so this costs nothing and holds if that changes.
     branches: [ "main" ]
     types: [ opened, edited, reopened, ready_for_review, synchronize ]
+  # Lets the other SCORE repositories run this check instead of keeping a copy of it. AGENTS.md
+  # shows how, under "Sharing the check with the other SCORE repositories".
+  workflow_call:
+    inputs:
+      testing-manual-limit:
+        description: "How many characters section 4 may hold in the calling repository"
+        type: string
+        required: true
 
 permissions: {}
 
@@ -42,10 +50,14 @@ jobs:
         if: env.IS_DEPENDENCY_BOT_PR == 'true'
         run: echo "Automated dependency pull request, the template check does not apply."
 
-      - name: Checkout repository
+      # The repository and commit of this workflow file, not of the caller, so that another
+      # repository runs the checker that belongs to the version of this workflow it names.
+      - name: Checkout the checker
         if: env.IS_DEPENDENCY_BOT_PR != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
           persist-credentials: false
 
       # This JDK runs the single-file checker below and nothing else. It is deliberately
@@ -68,4 +80,5 @@ jobs:
         if: env.IS_DEPENDENCY_BOT_PR != 'true'
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
+          TESTING_MANUAL_LIMIT: ${{ inputs.testing-manual-limit }}
         run: java .github/scripts/CheckPullRequestTemplate.java
