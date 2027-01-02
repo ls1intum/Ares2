@@ -184,7 +184,7 @@ describes.
 
 | Point | Precompile | Postcompile |
 | --- | --- | --- |
-| When Ares reads the policy | Once, when it generates the security test cases | Each time a test runs |
+| When Ares reads the policy | Once, when it generates the security test cases | Once per test JVM, before the first test that uses it |
 | What Ares generates into the repository | The security test cases, aspects, configuration and the Ares classes they need, which you can review and commit like any other code | Nothing |
 | Ares as a dependency of the exercise | Not needed, though the libraries the copied classes use are | Needed |
 | Which tests a policy covers | One generated set covers every test in the project | Each test method can carry its own `@Policy` |

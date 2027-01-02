@@ -1,12 +1,18 @@
 package de.tum.cit.ase.ares.api.architecture.java;
 
 import java.util.Arrays;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.ResourceBundle;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -17,13 +23,13 @@ import javax.annotation.Nullable;
 import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.tngtech.archunit.core.domain.JavaClasses;
 
+import de.tum.cit.ase.ares.api.architecture.ArchitectureMode;
 import de.tum.cit.ase.ares.api.architecture.ArchitectureTestCase;
 import de.tum.cit.ase.ares.api.architecture.ArchitectureTestCaseSupported;
 import de.tum.cit.ase.ares.api.architecture.java.archunit.JavaArchunitTestCase;
 import de.tum.cit.ase.ares.api.architecture.java.archunit.JavaArchunitTestCaseCollection;
 import de.tum.cit.ase.ares.api.architecture.java.archunit.TypeAnnotationDependencies;
 import de.tum.cit.ase.ares.api.architecture.java.wala.JavaWalaTestCase;
-import de.tum.cit.ase.ares.api.architecture.java.wala.SharedDependencyFingerprint;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ClassPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.PackagePermission;
@@ -120,14 +126,6 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 
 	/** Whether {@link #supervisedPackage} was derived rather than pinned. */
 	private final boolean supervisedScopeWasDerived;
-
-	/**
-	 * The WALA test case the last run in WALA mode handed this case to, kept so a
-	 * later phase of the same test can compare the inputs of its verdict;
-	 * {@code null} until such a run.
-	 */
-	@Nullable
-	private volatile JavaWalaTestCase lastWalaRun;
 
 	/**
 	 * @return the supervised scope, or null when none was supplied
@@ -375,54 +373,6 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 				&& caller.getClassLoader() == JavaArchitectureTestCase.class.getClassLoader()
 						? AresSecurityViolation.create("architecture", "unobservable", reached, message)
 						: new SecurityException(message);
-	}
-
-	/** Separates the action, the target and the message of a cached violation. */
-	private static final char CACHED_FIELD_SEPARATOR = '\u0000';
-
-	/**
-	 * The form in which an architecture outcome cache keeps a blocked action, so
-	 * {@link #violationFromMessage} can rebuild it with its action and target, or
-	 * nothing when the failure is not one of this package's violations.
-	 *
-	 * @param failure the failure a check raised.
-	 * @return the action, target and message, or nothing.
-	 */
-	public static Optional<String> cachedFormOf(@Nonnull Throwable failure) {
-		if (!(failure instanceof AresSecurityViolation violation)) {
-			return Optional.empty();
-		}
-		return Optional.of(violation.action() + CACHED_FIELD_SEPARATOR + violation.target() + CACHED_FIELD_SEPARATOR
-				+ violation.getMessage());
-	}
-
-	/**
-	 * Rebuilds a blocked-action exception from what an architecture check gave
-	 * earlier, such as one WALA kept in its outcome cache, so the feedback level
-	 * still applies to it: the form {@link #cachedFormOf} wrote, or a bare message.
-	 *
-	 * @param message the message the check gave.
-	 * @return the exception to throw.
-	 */
-	public static SecurityException violationFromMessage(@Nonnull String message) {
-		if (!calledByArchitectureCheck(
-				StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE).getCallerClass())) {
-			return new SecurityException(message);
-		}
-		int first = message.indexOf(CACHED_FIELD_SEPARATOR);
-		int second = first < 0 ? -1 : message.indexOf(CACHED_FIELD_SEPARATOR, first + 1);
-		if (second > first) {
-			return AresSecurityViolation.create("architecture", message.substring(0, first),
-					message.substring(first + 1, second), message.substring(second + 1));
-		}
-		@Nonnull
-		String action = "reach";
-		int start = message.indexOf(" tried to illegally ");
-		int end = start < 0 ? -1 : message.indexOf(" via ", start);
-		if (start >= 0 && end > start) {
-			action = message.substring(start + " tried to illegally ".length(), end);
-		}
-		return AresSecurityViolation.create("architecture", action, "unknown", message);
 	}
 
 	/**
@@ -973,22 +923,6 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 	 */
 	@Override
 	public void executeArchitectureTestCase(@Nonnull String architectureMode, @Nonnull String aopMode) {
-		executeSharing(architectureMode, aopMode, null);
-	}
-
-	/**
-	 * Checks the code like {@link #executeArchitectureTestCase(String, String)},
-	 * but lets the WALA rules of one check share what they read of the
-	 * dependencies. The caller has to call
-	 * {@link SharedDependencyFingerprint#requireUnchanged()} after the last rule.
-	 *
-	 * @param architectureMode the architecture mode
-	 * @param aopMode          the AOP mode
-	 * @param shared           the shared readings, or {@code null} to share none
-	 * @throws SecurityException if the code breaks the rule or cannot be checked
-	 */
-	public final void executeSharing(@Nonnull String architectureMode, @Nonnull String aopMode,
-			@Nullable SharedDependencyFingerprint shared) {
 		ArchitectureTestCaseSupported protectedArchitectureTestCaseSupported = Objects
 				.requireNonNull(architectureTestCaseSupported, "javaArchitecturalTestCaseSupported must not be null");
 		if (!(architectureTestCaseSupported instanceof JavaArchitectureTestCaseSupported)) {
@@ -1017,8 +951,7 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 						.allowedPackages(protectedAllowedPackages).allowedClasses(allowedClasses)
 						.testClassNames(testClassNames).javaClasses(protectedJavaClasses).callGraph(callGraph).build();
 			}
-			lastWalaRun = tc;
-			tc.executeWalaTestCase(architectureMode, aopMode, shared);
+			tc.executeArchitectureTestCase(architectureMode, aopMode);
 		}
 		default -> throw new SecurityException(
 				Messages.localized("security.architecture.testcase.mode.not.supported", architectureMode));
@@ -1026,19 +959,97 @@ public class JavaArchitectureTestCase extends ArchitectureTestCase {
 	}
 
 	/**
-	 * Tells whether the WALA verdict this case last relied on still has the inputs
-	 * it was looked up with, apart from the policy and the analysed classes: the
-	 * runtime, the content of the dependencies the call graph follows and the
-	 * method lists. A case never run in WALA mode has no such verdict and answers
-	 * {@code false}.
-	 *
-	 * @param dependencyFingerprint the analysed classes' dependency fingerprint,
-	 *                              read afresh
-	 * @return whether the verdict still has the same inputs
+	 * The verdict of every rule already checked in this test JVM: empty for a pass,
+	 * or the refusal. The compiled classes of a submission do not change while its
+	 * tests run, so a later policy that asks for the same check gets its verdict.
 	 */
-	public boolean verdictInputsUnchanged(@Nonnull String dependencyFingerprint) {
-		JavaWalaTestCase lastRun = lastWalaRun;
-		return lastRun != null && lastRun.verdictInputsUnchanged(dependencyFingerprint);
+	@Nonnull
+	private static final Map<String, FutureTask<Optional<SecurityException>>> VERDICTS = new ConcurrentHashMap<>();
+
+	/**
+	 * A name of its own for each set of imported classes, so that the verdicts on
+	 * two sets never mix. {@link System#identityHashCode} could repeat.
+	 */
+	@Nonnull
+	private static final Map<JavaClasses, String> JAVA_CLASSES_TOKENS = new IdentityHashMap<>();
+
+	/**
+	 * Checks this case's rule once per test JVM and answers a repeated check with
+	 * the same verdict. The key holds everything a verdict depends on: the engine,
+	 * the rule, the exempted and the test classes, the checked classes, the message
+	 * language and, for package imports only, the permitted packages. A check that
+	 * failed without a verdict is not kept, so the next one tries again.
+	 *
+	 * @param engine the architecture mode that checks the rule
+	 * @param check  the check, which returns the refusal or nothing
+	 * @throws SecurityException if the rule refuses the classes
+	 */
+	protected final void judgeOnce(@Nonnull ArchitectureMode engine,
+			@Nonnull Callable<Optional<SecurityException>> check) {
+		String permittedPackages = architectureTestCaseSupported == JavaArchitectureTestCaseSupported.PACKAGE_IMPORT
+				? unambiguousSignature(allowedPackages.stream().map(PackagePermission::importTheFollowingPackage))
+				: "";
+		String key = String.join("#", engine.name(), String.valueOf(architectureTestCaseSupported),
+				unambiguousSignature(allowedClasses.stream().map(ClassPermission::className)),
+				unambiguousSignature(testClassNames.stream()), permittedPackages, javaClassesToken(javaClasses),
+				Locale.getDefault(Locale.Category.DISPLAY).toLanguageTag());
+		FutureTask<Optional<SecurityException>> verdict = VERDICTS.computeIfAbsent(key,
+				unusedKey -> new FutureTask<>(check));
+		verdict.run();
+		Optional<SecurityException> refusal;
+		try {
+			refusal = awaitVerdict(verdict);
+		} catch (RuntimeException | Error noVerdict) {
+			if (verdict.isDone()) {
+				VERDICTS.remove(key, verdict);
+			}
+			throw noVerdict;
+		}
+		if (refusal.isPresent()) {
+			throw refusal.get();
+		}
+	}
+
+	/**
+	 * Names a set of imported classes.
+	 *
+	 * @param javaClasses the imported classes
+	 * @return the name, the same for the same object only
+	 */
+	@Nonnull
+	private static String javaClassesToken(@Nonnull JavaClasses javaClasses) {
+		synchronized (JAVA_CLASSES_TOKENS) {
+			return JAVA_CLASSES_TOKENS.computeIfAbsent(javaClasses, unusedKey -> "jc" + JAVA_CLASSES_TOKENS.size());
+		}
+	}
+
+	/**
+	 * Waits for a rule evaluation and returns its outcome. An unchecked failure of
+	 * the evaluation is rethrown as it is. An interrupt keeps the thread's
+	 * interrupt flag set. Both an interrupt and a checked failure end as a
+	 * {@link SecurityException}.
+	 *
+	 * @param task the running or finished rule evaluation
+	 * @return the violation the rule found, or empty if it found none
+	 */
+	private static Optional<SecurityException> awaitVerdict(FutureTask<Optional<SecurityException>> task) {
+		try {
+			return task.get();
+		} catch (InterruptedException interrupted) {
+			Thread.currentThread().interrupt();
+			throw new SecurityException(Messages.localized("security.architecture.rule.evaluation.interrupted"),
+					interrupted);
+		} catch (ExecutionException executionFailure) {
+			Throwable cause = executionFailure.getCause();
+			if (cause instanceof RuntimeException runtimeCause) {
+				throw runtimeCause;
+			}
+			if (cause instanceof Error errorCause) {
+				throw errorCause;
+			}
+			throw new SecurityException(Messages.localized("security.architecture.rule.evaluation.failed"),
+					executionFailure);
+		}
 	}
 	// </editor-fold>
 

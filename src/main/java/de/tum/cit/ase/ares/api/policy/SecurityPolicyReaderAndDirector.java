@@ -82,17 +82,6 @@ public class SecurityPolicyReaderAndDirector {
 	 */
 	@Nullable
 	private TestCaseAbstractFactoryAndBuilder securityTestCaseFactoryAndBuilder;
-
-	/**
-	 * The policy the test cases were created from; {@code null} until they are, and
-	 * without a policy file.
-	 */
-	@Nullable
-	private ComposedSecurityPolicy readPolicy;
-
-	/** The paths protected from change the test cases were created with. */
-	@Nonnull
-	private Set<Path> pathsProtectedFromChange = Set.of();
 	// </editor-fold>
 
 	// <editor-fold desc="Constructors">
@@ -200,11 +189,8 @@ public class SecurityPolicyReaderAndDirector {
 	 * @return this instance.
 	 */
 	public SecurityPolicyReaderAndDirector createTestCases() {
-		readPolicy = null;
 		securityTestCaseFactoryAndBuilder = null;
 		Path projectRoot = projectRoot();
-		@Nullable
-		ComposedSecurityPolicy composed = null;
 		@Nullable
 		SecurityPolicy securityPolicy = null;
 		@Nullable
@@ -214,8 +200,7 @@ public class SecurityPolicyReaderAndDirector {
 		if (securityPolicyFilePath != null && !securityPolicyFilePath.toString().isEmpty()) {
 			@Nonnull
 			Path nonNullPolicyPath = securityPolicyFilePath;
-			composed = readPolicy(nonNullPolicyPath, projectRoot, protectedPaths);
-			securityPolicy = composed.securityPolicy();
+			securityPolicy = readPolicy(nonNullPolicyPath, projectRoot, protectedPaths).securityPolicy();
 			policyFileName = nonNullPolicyPath.getFileName();
 		}
 		securityPolicyDirector = SecurityPolicyDirector.selectSecurityPolicyDirector(securityPolicy);
@@ -227,8 +212,6 @@ public class SecurityPolicyReaderAndDirector {
 		}
 		created.protectFromChange(List.copyOf(protectedPaths));
 		this.securityTestCaseFactoryAndBuilder = created;
-		this.pathsProtectedFromChange = Set.copyOf(protectedPaths);
-		this.readPolicy = composed;
 		return this;
 	}
 
@@ -413,43 +396,6 @@ public class SecurityPolicyReaderAndDirector {
 	public SecurityPolicyReaderAndDirector executeTestCases() {
 		Objects.requireNonNull(this.securityTestCaseFactoryAndBuilder,
 				"createTestCases() must be called before executeTestCases()").executeTestCases();
-		return this;
-	}
-
-	/**
-	 * Tells, read afresh, whether the created test cases and the verdict of their
-	 * analysis still apply, so that a later phase of the same test may arm them
-	 * again without analysing. The policy with its parents and presets, and the
-	 * files protected from change, must be the ones the test cases were created
-	 * from. Without a policy file nothing is reused.
-	 *
-	 * @return whether the test cases may be armed again without analysis
-	 * @throws SecurityException if a policy file cannot be read, as creating the
-	 *                           test cases again would throw
-	 */
-	public boolean analysisStillApplies() {
-		if (securityTestCaseFactoryAndBuilder == null || readPolicy == null || securityPolicyFilePath == null) {
-			return false;
-		}
-		Set<Path> protectedPaths = new LinkedHashSet<>();
-		ComposedSecurityPolicy policyNow = readPolicy(securityPolicyFilePath, projectRoot(), protectedPaths);
-		if (!policyNow.equals(readPolicy)) {
-			return false;
-		}
-		protectPoliciesOfOtherTests(policyNow.securityPolicy(), projectRoot(), protectedPaths);
-		return protectedPaths.equals(pathsProtectedFromChange)
-				&& securityTestCaseFactoryAndBuilder.analysisStillApplies();
-	}
-
-	/**
-	 * Installs the security settings again for test cases whose analysis already
-	 * passed and {@link #analysisStillApplies()} still holds.
-	 *
-	 * @return this instance.
-	 */
-	public SecurityPolicyReaderAndDirector rearmTestCases() {
-		Objects.requireNonNull(this.securityTestCaseFactoryAndBuilder,
-				"createTestCases() must be called before rearmTestCases()").rearmTestCases();
 		return this;
 	}
 

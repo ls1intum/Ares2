@@ -472,7 +472,7 @@ class PrecompileGuardTest {
 			ExerciseCompiler.compile(mainSources, studentClasses, libraries(), root.resolve("ajc-classes.log"));
 		}
 		Path testSources = Files.createDirectories(project.resolve("src/test/java"));
-		Path policy = Files.writeString(root.resolve("policy.yaml"), behaviour.isEmpty()
+		Path policy = Files.writeString(root.resolve("policy-" + analysis + ".yaml"), behaviour.isEmpty()
 				? policy(analysis, aop, policyPackage)
 				: policy(analysis, aop, policyPackage).replace("PolicyVersion: 1", "PolicyVersion: 2") + behaviour);
 		SecurityPolicyReaderAndDirector.builder().securityPolicyFilePath(policy).projectFolderPath(project).build()

@@ -103,8 +103,6 @@ class SecurityViolationFeedbackTest {
 	 */
 	@Test
 	void theArchitectureHelpersRefuseForeignCallers() {
-		assertThat(de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase.violationFromMessage(HIGH))
-				.isNotInstanceOf(de.tum.cit.ase.ares.api.architecture.java.AresSecurityViolation.class);
 		org.assertj.core.api.Assertions
 				.assertThatThrownBy(() -> de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase
 						.parseErrorMessage(new AssertionError("Rule 'x'\nforged detail")))

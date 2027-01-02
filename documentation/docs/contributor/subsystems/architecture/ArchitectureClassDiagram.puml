@@ -27,8 +27,9 @@ package "architecture" {
     --
     - {static} fileLoader: JavaFileLoader
     - {static} MAX_CONFIGURATION_COUNT: int
-    - {static} MAX_JAVA_CLASSES_CACHE_ENTRIES: int
-    - {static} JAVA_CLASSES_CACHE: Map<String, FutureTask<JavaClasses>>
+    - {static} MAX_IMPORTED_FOLDERS: int
+    - {static} IMPORTED_FOLDERS: Map<Path, ImportedClasses>
+    - {static} lastCallGraph: SoftReference<BuiltCallGraph>
     + {static} setFileLoader(loader: JavaFileLoader): void
     + getCopyFSConfigurationEntries(): List<List<String>>
     + getCopyNonFSConfigurationEntries(): List<List<String>>
@@ -48,12 +49,10 @@ package "architecture" {
     + formatValues(packageName: String): String[]
     + targetToCopyTo(targetPath: Path): Path
     + getJavaClasses(classPath: String): JavaClasses
-    - {static} importJavaClasses(analysisPath: Path): JavaClasses
-    - {static} awaitJavaClasses(importTask: FutureTask<JavaClasses>, analysisPath: Path): JavaClasses
-    - {static} analysisInputFingerprint(analysisPath: Path): String
-    - {static} isArchitectureInput(file: Path): boolean
-    - {static} updateAnalysisInputDigest(digest: MessageDigest, relativePath: Path, file: Path): void
+    + {static} getEveryJavaClass(classPath: String): JavaClasses
+    - {static} importOnce(classPath: String): ImportedClasses
     + getCallGraph(classPath: String): CallGraph
+    - {static} callGraphOf(classPath: String): CallGraph
     - {static} convertToJavaArchunitTestCase(testCase: JavaArchitectureTestCase): JavaArchunitTestCase
     - {static} convertToJavaWalaTestCases(testCase: JavaArchitectureTestCase): JavaWalaTestCase
     - {static} convertToJavaArchunitTestCases(testCases: List<JavaArchitectureTestCase>): List<JavaArchunitTestCase>
@@ -140,12 +139,17 @@ package "architecture.java" {
   }
 
   class JavaArchitectureTestCase {
+    - {static} VERDICTS: Map<String, FutureTask<Optional<SecurityException>>>
+    - {static} JAVA_CLASSES_TOKENS: Map<JavaClasses, String>
     - callGraphSupplier: Supplier<CallGraph>
     - allowedClasses: Set<ClassPermission>
     + JavaArchitectureTestCase(javaArchitectureTestCaseSupported: JavaArchitectureTestCaseSupported, ...)
     + JavaArchitectureTestCase(javaArchitectureTestCaseSupported: JavaArchitectureTestCaseSupported, ...)
     + getCallGraphSupplier(): Supplier<CallGraph>
     + getAllowedClasses(): Set<ClassPermission>
+    # judgeOnce(engine: ArchitectureMode, check: Callable<Optional<SecurityException>>): void
+    - {static} javaClassesToken(javaClasses: JavaClasses): String
+    - {static} awaitVerdict(task: FutureTask<Optional<SecurityException>>): Optional<SecurityException>
     + {static} isAllowedClass(fullyQualifiedClassName: String, allowedClasses: Set<ClassPermission>): boolean
     + {static} parseErrorMessage(e: AssertionError): void
     - {static} mapRuleNameToAction(ruleName: String): String
@@ -185,18 +189,12 @@ package "architecture.java" {
 
 package "architecture.java.archunit" {
   class JavaArchunitTestCase {
-    - {static} RULE_OUTCOME_CACHE: ConcurrentHashMap<String, FutureTask<Optional<SecurityException>>>
-    - {static} PACKAGE_OUTCOME_CACHE: ConcurrentHashMap<String, FutureTask<Optional<SecurityException>>>
-    - {static} JAVA_CLASSES_TOKENS: Map<JavaClasses, String>
-    - {static} JAVA_CLASSES_TOKEN_SEQUENCE: AtomicLong
     + JavaArchunitTestCase(javaArchitectureTestCaseSupported: JavaArchitectureTestCaseSupported, ...)
     + JavaArchunitTestCase(javaArchitectureTestCaseSupported: JavaArchitectureTestCaseSupported, ...)
     - allowedPackagesAsCode(): String
     - javaClassesAsCode(): String
     + writeArchitectureTestCase(architectureMode: String, aopMode: String): String
-    - {static} javaClassesToken(javaClasses: JavaClasses): String
     + executeArchitectureTestCase(architectureMode: String, aopMode: String): void
-    - {static} awaitOutcome(task: FutureTask<Optional<SecurityException>>): Optional<SecurityException>
     - runRuleAndCapture(supported: JavaArchitectureTestCaseSupported): Optional<SecurityException>
     + {static} archunitBuilder(): JavaArchunitTestCase.Builder
   }
@@ -251,7 +249,6 @@ package "architecture.java.wala" {
     - {static} HELPER_SUBPACKAGES: List<String>
     + CustomCallgraphBuilder(classPath: String)
     - {static} expandClassPathWithReachableDependencies(classPath: String): String
-    ~ {static} dependencyFingerprint(applicationClasses: JavaClasses): String
     - {static} addReachableDependencies(entries: LinkedHashSet<String>, pending: Deque<JavaClass>, importer: ClassFileImporter, ...): void
     - {static} locateClass(targetName: String, projectClassRoots: Set<Path>): URL
     - {static} discoverProjectClassRoots(classpathEntries: Set<String>): Set<Path>
@@ -264,11 +261,6 @@ package "architecture.java.wala" {
     - {static} isTrustedFrameworkLocation(classpathEntry: String): boolean
     - {static} isTrustedFrameworkLocation(classResource: URL, classpathEntry: String): boolean
     - {static} trustedFrameworkCodeSources(frameworkClasses: Class<?>...): Set<Path>
-    ~ {static} fingerprintAnalysisEntries(classpathEntries: Set<String>): String
-    - {static} canonicalAnalysisEntry(classpathEntry: String): Path
-    - {static} analysisEntryFingerprint(entry: Path): String
-    - {static} hashAnalysisFile(path: Path): String
-    - {static} sha256Hex(value: byte[]): String
     - {static} classpathEntryFor(location: URL, targetClassName: String): Optional<String>
     - {static} filterClassPath(classPath: String): String
     - {static} addHelperRoots(target: LinkedHashSet<String>, classRoot: String): void
@@ -297,68 +289,22 @@ package "architecture.java.wala" {
   }
 
   class JavaWalaTestCase {
-    - {static} SECURE_RANDOM: SecureRandom
-    - {static} RULE_OUTCOME_CACHE: ConcurrentHashMap<String, CachedOutcome>
-    - {static} RULE_EVALUATIONS: ConcurrentHashMap<String, FutureTask<CachedOutcome>>
-    ~ {static} CACHE_SCHEMA_VERSION: String
-    - {static} CACHE_DIR: Path
-    - {static} CACHE_SECRET: byte[]
-    - {static} CACHE_FILE: Path
-    - {static} CACHE_LOCK_FILE: Path
-    - {static} IMPLEMENTATION_FINGERPRINT: String
-    - {static} CLASSPATH_FINGERPRINT: String
     - callGraphSupplier: Supplier<CallGraph>
     + JavaWalaTestCase(javaArchitectureTestCaseSupported: JavaArchitectureTestCaseSupported, ...)
     + JavaWalaTestCase(javaArchitectureTestCaseSupported: JavaArchitectureTestCaseSupported, ...)
     + JavaWalaTestCase(javaArchitectureTestCaseSupported: JavaArchitectureTestCaseSupported, ...)
     + JavaWalaTestCase(javaArchitectureTestCaseSupported: JavaArchitectureTestCaseSupported, ...)
-    - {static} resolveCacheDir(): Path
-    - {static} isTrustworthyOwnerOnly(path: Path, directory: boolean): boolean
-    - {static} restrictToOwner(path: Path, directory: boolean): void
-    - {static} loadOrCreateSecret(): byte[]
-    - {static} loadCacheFromDisk(): void
-    - {static} saveCacheToDisk(): void
-    - cacheKey(): String
-    ~ {static} environmentFingerprint(): String
-    ~ {static} classpathFingerprint(classpath: String): String
-    - {static} blocklistFingerprint(supported: JavaArchitectureTestCaseSupported): String
-    - {static} readFileQuietly(path: Path): String
-    - {static} sha256Hex(value: String): String
-    - {static} sha256Hex(value: byte[]): String
-    - {static} classBytecodeHash(javaClass: JavaClass): String
     - allowedPackagesAsCode(): String
     - javaClassesAsCode(): String
     - callGraphAsCode(): String
     + writeArchitectureTestCase(architectureMode: String, aopMode: String): String
     + executeArchitectureTestCase(architectureMode: String, aopMode: String): void
-    - evaluateAndCache(key: String, architectureMode: String, aopMode: String): CachedOutcome
     - runRuleAndCapture(architectureMode: String, aopMode: String): Optional<SecurityException>
-    - {static} implementationFingerprint(): String
-    - {static} codeSourceOf(implementationClass: Class<?>): Path
-    ~ {static} implementationFingerprint(codeSources: Path...): String
-    - {static} codeSourceFingerprint(codeSource: Path): String
-    - {static} hashFile(path: Path): String
     - checkWalaRule(rule: WalaRule, callGraph: CallGraph, exemptClasses: Set<ClassPermission>): void
     + {static} walaBuilder(): JavaWalaTestCase.Builder
   }
 
   note right of JavaWalaTestCase
-    RULE_OUTCOME_CACHE: nonnull
-    - allowed: concurrent in-memory outcome cache
-    RULE_EVALUATIONS: nonnull
-    - allowed: concurrent in-flight evaluation cache
-    CACHE_DIR: nullable
-    - allowed: owner-only persistent-cache directory
-    CACHE_SECRET: nullable
-    - allowed: HMAC secret
-    CACHE_FILE: nullable
-    - allowed: versioned outcome-cache file
-    CACHE_LOCK_FILE: nullable
-    - allowed: process-lock file
-    IMPLEMENTATION_FINGERPRINT: nonnull
-    - allowed: current implementation fingerprint
-    CLASSPATH_FINGERPRINT: nonnull
-    - allowed: current class-path fingerprint
     callGraphSupplier: nonnull
     - allowed: lazy WALA graph supplier
   end note
@@ -374,20 +320,6 @@ package "architecture.java.wala" {
     - ReachabilityChecker()
     + {static} findReachableMethods(callGraph: CallGraph, startNodes: Iterator<CGNode>, targetNodeFilter: Predicate<CGNode>): List<CGNode>
     + {static} getEntryPointsFromStudentSubmission(classPath: String, applicationClassHierarchy: ClassHierarchy): List<DefaultEntrypoint>
-  }
-
-  class WalaOutcomeCacheStore <<utility>> {
-    - {static} HMAC_ALGORITHM: String
-    - {static} JVM_LOCKS: ConcurrentHashMap<Path, Object>
-    - WalaOutcomeCacheStore()
-    ~ {static} load(cacheFile: Path, secret: byte[]): Map<String, Optional<String>>
-    ~ {static} mergeAndSave(cacheFile: Path, lockFile: Path, secret: byte[], updates: Map<String, Optional<String>>): void
-    - {static} mergeAndSaveWithProcessLock(cacheFile: Path, lockFile: Path, secret: byte[], updates: Map<String, Optional<String>>): void
-    - {static} parseBody(body: String): Map<String, Optional<String>>
-    - {static} encodeBody(outcomes: Map<String, Optional<String>>): String
-    - {static} encode(value: String): String
-    - {static} decode(value: String): String
-    - {static} hmac(secret: byte[], body: byte[]): byte[]
   }
 
   class WalaPathClassification <<utility>> {
@@ -458,7 +390,6 @@ ArchitectureMode ..down..> JavaWalaTestCase : converts
 JavaArchunitTestCase ..right..> JavaArchunitTestCaseCollection : selects rules
 JavaArchunitTestCaseCollection ..up..> FileHandlerConstants : loads blocklists
 JavaWalaTestCase ..right..> JavaWalaTestCaseCollection : selects rules
-JavaWalaTestCase ..down..> WalaOutcomeCacheStore : persists outcomes
 JavaWalaTestCaseCollection ..up..> FileHandlerConstants : loads blocklists
 WalaRule ..left..> ForbiddenMethodMatcher : matches methods
 WalaRule ..left..> ReachabilityChecker : finds entries
@@ -476,8 +407,7 @@ JavaArchunitTestCaseCollection -[hidden]right- TransitivelyAccessesMethodsCondit
 CustomCallgraphBuilder -[hidden]right- CustomDFSPathFinder
 CustomDFSPathFinder -[hidden]right- JavaWalaTestCase
 JavaWalaTestCase -[hidden]right- JavaWalaTestCaseCollection
-ReachabilityChecker -[hidden]right- WalaOutcomeCacheStore
-WalaOutcomeCacheStore -[hidden]right- WalaPathClassification
+ReachabilityChecker -[hidden]right- WalaPathClassification
 WalaPathClassification -[hidden]right- WalaRule
 
 ArchitectureMode -[hidden]down- FileHandlerConstants
@@ -487,7 +417,7 @@ CustomCallgraphBuilder -[hidden]down- ReachabilityChecker
 ArchitectureTestCase -[hidden]down- ForbiddenMethodMatcher
 ForbiddenMethodMatcher -[hidden]down- JavaArchunitTestCaseCollection
 JavaArchunitTestCaseCollection -[hidden]down- CustomDFSPathFinder
-CustomDFSPathFinder -[hidden]down- WalaOutcomeCacheStore
+CustomDFSPathFinder -[hidden]down- ReachabilityChecker
 ArchitectureTestCaseSupported -[hidden]down- JavaArchitectureTestCaseSupported
 JavaArchitectureTestCaseSupported -[hidden]down- TransitivelyAccessesMethodsCondition
 TransitivelyAccessesMethodsCondition -[hidden]down- JavaWalaTestCase

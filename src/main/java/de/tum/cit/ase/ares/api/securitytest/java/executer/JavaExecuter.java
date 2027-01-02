@@ -11,7 +11,6 @@ import de.tum.cit.ase.ares.api.aop.java.JavaAOPTestCase;
 import de.tum.cit.ase.ares.api.aop.java.instrumentation.JavaInstrumentationAgent;
 import de.tum.cit.ase.ares.api.architecture.ArchitectureMode;
 import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase;
-import de.tum.cit.ase.ares.api.architecture.java.wala.SharedDependencyFingerprint;
 import de.tum.cit.ase.ares.api.buildtoolconfiguration.BuildMode;
 
 /**
@@ -47,28 +46,6 @@ public class JavaExecuter implements Executer {
 		JavaAOPTestCase.setJavaAdviceSettingValue(key, value, architectureMode.toString(), aopMode.toString());
 	}
 
-	/**
-	 * Runs all architecture rules. In WALA mode they share what they read of the
-	 * dependencies. If a rule relied on the first reading, the files are read once
-	 * more at the end, and a reading that differs from the first refuses. A case of
-	 * a subclass is run through the method it may have replaced and shares nothing.
-	 *
-	 * @param cases            the architecture test cases
-	 * @param architectureMode the architecture mode
-	 * @param aopMode          the AOP mode
-	 */
-	private static void executeArchitectureTestCases(@Nonnull List<JavaArchitectureTestCase> cases,
-			@Nonnull ArchitectureMode architectureMode, @Nonnull AOPMode aopMode) {
-		SharedDependencyFingerprint shared = new SharedDependencyFingerprint();
-		for (JavaArchitectureTestCase testCase : cases) {
-			if (architectureMode == ArchitectureMode.WALA && testCase.getClass() == JavaArchitectureTestCase.class) {
-				testCase.executeSharing(architectureMode.toString(), aopMode.toString(), shared);
-			} else {
-				testCase.executeArchitectureTestCase(architectureMode.toString(), aopMode.toString());
-			}
-		}
-		shared.requireUnchanged();
-	}
 	// </editor-fold>
 
 	// <editor-fold desc="Execute test cases methods">
@@ -103,7 +80,8 @@ public class JavaExecuter implements Executer {
 		setJavaAdviceSettingValue("architectureMode", architectureModeString, architectureMode, aopMode);
 		setJavaAdviceSettingValue("aopMode", aopModeString, architectureMode, aopMode);
 		setJavaAdviceSettingValue("mainClass", mainClassInPackageName, architectureMode, aopMode);
-		executeArchitectureTestCases(javaArchitectureTestCases, architectureMode, aopMode);
+		javaArchitectureTestCases
+				.forEach(testCase -> testCase.executeArchitectureTestCase(architectureModeString, aopModeString));
 		javaAOPTestCases
 				.forEach(javaTestCase -> javaTestCase.executeAOPTestCase(architectureModeString, aopModeString));
 		if (aopMode == AOPMode.INSTRUMENTATION) {

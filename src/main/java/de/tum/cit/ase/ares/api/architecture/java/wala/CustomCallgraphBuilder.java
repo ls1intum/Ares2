@@ -5,10 +5,8 @@ import java.io.IOException;
 import java.net.JarURLConnection;
 import java.net.URI;
 import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -50,11 +48,9 @@ import com.ibm.wala.ipa.summaries.SummarizedMethod;
 import com.ibm.wala.types.ClassLoaderReference;
 import com.ibm.wala.types.MethodReference;
 import com.ibm.wala.types.TypeReference;
-import com.tngtech.archunit.ArchConfiguration;
 import com.tngtech.archunit.core.domain.Dependency;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
-import com.tngtech.archunit.core.domain.Source;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 
 import de.tum.cit.ase.ares.api.architecture.java.ForbiddenMethodMatcher;
@@ -126,11 +122,10 @@ public class CustomCallgraphBuilder {
 	private static final int MAX_IMPORTED_CLASS_FILES = 1024;
 
 	/**
-	 * Dependency class files already imported in this JVM, keyed by the class name,
-	 * the file's address and the SHA-256 of its bytes. A class file replaced behind
-	 * the same address therefore gets a new key and is imported afresh. Both
-	 * callers import with a plain {@link ClassFileImporter}, so the key needs no
-	 * importer options.
+	 * Dependency class files already imported in this JVM, keyed by the class name
+	 * and the file's address. They do not change while the tests run. Both callers
+	 * import with a plain {@link ClassFileImporter}, so the key needs no importer
+	 * options.
 	 */
 	private static final Map<String, JavaClass> IMPORTED_CLASS_FILES = LruCache
 			.synchronizedCache(MAX_IMPORTED_CLASS_FILES);
@@ -217,43 +212,6 @@ public class CustomCallgraphBuilder {
 	}
 
 	/**
-	 * Hashes every non-platform, non-framework bytecode location reachable from the
-	 * imported application classes. This is the same dependency expansion used for
-	 * the WALA scope and therefore invalidates cached verdicts when a reachable JAR
-	 * or class directory is replaced at the same path.
-	 * <p>
-	 * The project class roots are rediscovered from the analysed classes' own
-	 * source locations, the same roots the call graph uses, so a sibling-module
-	 * class that the graph reaches is located and hashed here too. Only required
-	 * framework origins are excluded. Excluding less is always safe for a cache
-	 * key; excluding too much is not.
-	 */
-	static String dependencyFingerprint(JavaClasses applicationClasses) {
-		LinkedHashSet<String> entries = new LinkedHashSet<>();
-		Deque<JavaClass> pending = new ArrayDeque<>(applicationClasses);
-		addReachableDependencies(entries, pending, new ClassFileImporter(),
-				projectClassRootsOfClasses(applicationClasses), REQUIRED_TRUSTED_FRAMEWORK_CODE_SOURCES);
-		return fingerprintAnalysisEntries(entries);
-	}
-
-	/**
-	 * The project class output roots rediscovered from the analysed classes' own
-	 * file locations. Each class file path maps to the same roots the call graph
-	 * derives from the classpath, so the fingerprint locates and hashes the
-	 * sibling-module classes the graph reaches. A class without a readable file
-	 * origin adds no root.
-	 *
-	 * @param applicationClasses the analysed classes
-	 * @return the discovered project class roots, empty if none can be derived
-	 */
-	private static Set<Path> projectClassRootsOfClasses(JavaClasses applicationClasses) {
-		LinkedHashSet<String> classFiles = applicationClasses.stream().map(JavaClass::getSource)
-				.flatMap(Optional::stream).map(Source::getUri).filter(uri -> "file".equals(uri.getScheme()))
-				.map(uri -> Path.of(uri).toString()).collect(Collectors.toCollection(LinkedHashSet::new));
-		return classFiles.isEmpty() ? Set.of() : discoverProjectClassRoots(classFiles);
-	}
-
-	/**
 	 * Adds the class path entry of every dependency the project's classes reach,
 	 * skipping JDK classes, trusted framework code, and dependencies that cannot be
 	 * located, since a class on no class path can be neither loaded nor run.
@@ -333,10 +291,7 @@ public class CustomCallgraphBuilder {
 	}
 
 	/**
-	 * Imports one dependency class file, reusing an earlier import of the same
-	 * bytes. The file is read once and a new import is made from a private copy of
-	 * exactly those bytes. Nothing is kept if ArchUnit's configuration lets it read
-	 * further class files, checked before and after the import.
+	 * Imports one dependency class file, once per test JVM.
 	 *
 	 * @param importer   the class importer
 	 * @param location   the class file's address, a {@code file:} URL
@@ -344,83 +299,8 @@ public class CustomCallgraphBuilder {
 	 * @return the imported class
 	 */
 	private static JavaClass importClassFile(ClassFileImporter importer, URL location, String targetName) {
-		if (importReadsFurtherClassFiles()) {
-			return importer.importUrl(location).get(targetName);
-		}
-		byte[] classFile = readClassFile(location);
-		String key = targetName + "\0" + location + "\0" + sha256Hex(classFile); //$NON-NLS-1$ //$NON-NLS-2$
-		JavaClass known = IMPORTED_CLASS_FILES.get(key);
-		if (known != null) {
-			return known;
-		}
-		JavaClass imported = importCopy(importer, classFile, targetName);
-		if (!importReadsFurtherClassFiles()) {
-			IMPORTED_CLASS_FILES.putIfAbsent(key, imported);
-		}
-		return imported;
-	}
-
-	/**
-	 * Imports a class from given class file bytes through a private copy, which is
-	 * deleted again afterwards. The copy is read back after the import, so an
-	 * import of anything but these bytes is refused rather than kept.
-	 *
-	 * @param importer   the class importer
-	 * @param classFile  the class file bytes
-	 * @param targetName the binary class name
-	 * @return the imported class
-	 * @throws java.io.UncheckedIOException if the copy cannot be written or read
-	 * @throws IllegalStateException        if the copy changed during the import
-	 */
-	private static JavaClass importCopy(ClassFileImporter importer, byte[] classFile, String targetName) {
-		try {
-			Path folder = Files.createTempDirectory("ares-class-import"); //$NON-NLS-1$
-			Path copy = folder.resolve(targetName.substring(targetName.lastIndexOf('.') + 1) + ".class"); //$NON-NLS-1$
-			try {
-				Files.write(copy, classFile);
-				JavaClass imported = importer.importUrl(copy.toUri().toURL()).get(targetName);
-				if (!Arrays.equals(classFile, Files.readAllBytes(copy))) {
-					throw new IllegalStateException("The private copy of " + targetName + " changed during its import"); //$NON-NLS-1$ //$NON-NLS-2$
-				}
-				return imported;
-			} finally {
-				Files.deleteIfExists(copy);
-				Files.deleteIfExists(folder);
-			}
-		} catch (IOException unwritableCopy) {
-			throw new java.io.UncheckedIOException(unwritableCopy);
-		}
-	}
-
-	/**
-	 * Tells whether ArchUnit, as configured, reads further class files to complete
-	 * an import, from the class path or through a class resolver. An import then
-	 * depends on more than the bytes of its own file, for example on the default
-	 * values of an annotation type, so it is not kept.
-	 *
-	 * @return whether an import reads further class files
-	 */
-	private static boolean importReadsFurtherClassFiles() {
-		ArchConfiguration configuration = ArchConfiguration.get();
-		return configuration.resolveMissingDependenciesFromClassPath() || configuration.getClassResolver().isPresent();
-	}
-
-	/**
-	 * Reads the bytes of a class file.
-	 *
-	 * @param location the class file's address, a {@code file:} URL
-	 * @return its bytes
-	 * @throws java.io.UncheckedIOException if the file cannot be read
-	 * @throws IllegalArgumentException     if the address is no valid URI
-	 */
-	private static byte[] readClassFile(URL location) {
-		try {
-			return Files.readAllBytes(Path.of(location.toURI()));
-		} catch (IOException unreadableClassFile) {
-			throw new java.io.UncheckedIOException(unreadableClassFile);
-		} catch (java.net.URISyntaxException malformedAddress) {
-			throw new IllegalArgumentException(malformedAddress);
-		}
+		return IMPORTED_CLASS_FILES.computeIfAbsent(targetName + "\0" + location, //$NON-NLS-1$
+				unusedKey -> importer.importUrl(location).get(targetName));
 	}
 
 	/**
@@ -456,10 +336,16 @@ public class CustomCallgraphBuilder {
 	/**
 	 * Discovers conventional Maven and Gradle class-output roots in the current
 	 * reactor/project. Roots are resolution candidates only: they enter WALA's
-	 * scope when a class is actually reachable from the supervised package.
+	 * scope when a class is actually reachable from the supervised package. Each
+	 * project is searched once, however many entries lie in it.
+	 *
+	 * @param classpathEntries the class path entries or class files to start from
+	 * @return the class output folders
+	 * @throws SecurityException if a project folder cannot be read
 	 */
 	private static Set<Path> discoverProjectClassRoots(Set<String> classpathEntries) {
 		LinkedHashSet<Path> roots = new LinkedHashSet<>();
+		Set<Path> searchedProjects = new HashSet<>();
 		for (String entry : classpathEntries) {
 			Path supplied = Path.of(entry).toAbsolutePath().normalize();
 			Path outputRoot = outputRootOf(supplied);
@@ -468,6 +354,9 @@ public class CustomCallgraphBuilder {
 			}
 			roots.add(outputRoot);
 			Path projectRoot = containingProjectRoot(outputRoot);
+			if (!searchedProjects.add(projectRoot)) {
+				continue;
+			}
 			try (Stream<Path> candidates = Files.walk(projectRoot, 8)) {
 				candidates.filter(Files::isDirectory).filter(CustomCallgraphBuilder::isConventionalClassRoot)
 						.map(Path::toAbsolutePath).map(Path::normalize).forEach(roots::add);
@@ -728,94 +617,6 @@ public class CustomCallgraphBuilder {
 			}
 		}
 		return Set.copyOf(locations);
-	}
-
-	/**
-	 * Builds one SHA-256 fingerprint over the content of the given analysis
-	 * entries, so a changed file or JAR gives a different fingerprint.
-	 *
-	 * @param classpathEntries the class path entries the analysis reads
-	 * @return the fingerprint as hexadecimal text
-	 * @throws SecurityException if an entry cannot be read or is neither a file nor
-	 *                           a folder
-	 */
-	static String fingerprintAnalysisEntries(Set<String> classpathEntries) {
-		try {
-			String contentIdentity = classpathEntries.stream().map(CustomCallgraphBuilder::canonicalAnalysisEntry)
-					.sorted().map(CustomCallgraphBuilder::analysisEntryFingerprint).collect(Collectors.joining(";")); //$NON-NLS-1$
-			return sha256Hex(contentIdentity.getBytes(StandardCharsets.UTF_8));
-		} catch (RuntimeException unreadableEntry) {
-			if (unreadableEntry.getCause() instanceof IOException ioException) {
-				throw new SecurityException(Messages.localized("security.architecture.wala.fingerprint.failed"),
-						ioException);
-			}
-			throw unreadableEntry;
-		}
-	}
-
-	private static Path canonicalAnalysisEntry(String classpathEntry) {
-		try {
-			return Path.of(classpathEntry).toRealPath();
-		} catch (IOException unreadableEntry) {
-			throw new java.io.UncheckedIOException(unreadableEntry);
-		}
-	}
-
-	/**
-	 * Fingerprints one analysis entry: a file by its bytes, a folder by the bytes
-	 * of every file inside it.
-	 *
-	 * @param entry the canonical entry
-	 * @return the entry's fingerprint text
-	 * @throws SecurityException if the entry is neither a file nor a folder
-	 */
-	private static String analysisEntryFingerprint(Path entry) {
-		try {
-			if (Files.isRegularFile(entry)) {
-				return "file#" + entry + "#" + sha256Hex(Files.readAllBytes(entry)); //$NON-NLS-1$ //$NON-NLS-2$
-			}
-			if (!Files.isDirectory(entry)) {
-				throw new SecurityException(
-						Messages.localized("security.architecture.wala.analysis.entry.invalid", entry));
-			}
-			try (Stream<Path> files = Files.walk(entry)) {
-				String directoryIdentity = files.filter(Files::isRegularFile).sorted()
-						.map(path -> entry.relativize(path) + "#" + hashAnalysisFile(path)) //$NON-NLS-1$
-						.collect(Collectors.joining(";")); //$NON-NLS-1$
-				return "directory#" + entry + "#" + sha256Hex(directoryIdentity.getBytes(StandardCharsets.UTF_8)); //$NON-NLS-1$ //$NON-NLS-2$
-			}
-		} catch (IOException unreadableEntry) {
-			throw new java.io.UncheckedIOException(unreadableEntry);
-		}
-	}
-
-	private static String hashAnalysisFile(Path path) {
-		try {
-			return sha256Hex(Files.readAllBytes(path));
-		} catch (IOException unreadableFile) {
-			throw new java.io.UncheckedIOException(unreadableFile);
-		}
-	}
-
-	/**
-	 * Hashes bytes with SHA-256.
-	 *
-	 * @param value the bytes to hash
-	 * @return the digest as lowercase hexadecimal text
-	 * @throws SecurityException if the JVM offers no SHA-256
-	 */
-	private static String sha256Hex(byte[] value) {
-		try {
-			byte[] digest = MessageDigest.getInstance("SHA-256").digest(value); //$NON-NLS-1$
-			StringBuilder hex = new StringBuilder(digest.length * 2);
-			for (byte element : digest) {
-				hex.append(Character.forDigit((element >> 4) & 0xF, 16)).append(Character.forDigit(element & 0xF, 16));
-			}
-			return hex.toString();
-		} catch (java.security.NoSuchAlgorithmException unavailableAlgorithm) {
-			throw new SecurityException(Messages.localized("security.architecture.wala.sha256.unavailable"),
-					unavailableAlgorithm);
-		}
 	}
 
 	private static Optional<String> classpathEntryFor(URL location, String targetClassName) {

@@ -21,7 +21,6 @@ import javax.annotation.Nullable;
 import com.ibm.wala.ipa.callgraph.CallGraph;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
-import com.tngtech.archunit.core.importer.ClassFileImporter;
 
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.AOPTestCase;
@@ -126,10 +125,6 @@ public class JavaCreator implements Creator {
 	@Nullable
 	private Path analysisScope;
 
-	/** The classes the architecture rules analyse; {@code null} until created. */
-	@Nullable
-	private JavaClasses analysedClasses;
-
 	/**
 	 * The areas the policy grants nothing in, whose static rule refuses every
 	 * listed method; filled while test cases are created.
@@ -173,18 +168,9 @@ public class JavaCreator implements Creator {
 		return this;
 	}
 
-	// Within-run memoisation of the resolved classpath, imported JavaClasses and
-	// call
-	// graph, shared across the test cases built by a single createTestCases call.
-	// This
-	// is intentionally an INSTANCE field, not static: a JavaCreator lives for
-	// exactly
-	// one factory build, so the cache cannot leak across runs or serve one run's
-	// analysis (compiled classes / call graph) to a later run in a long-lived JVM.
-	// The
-	// only cross-process sharing that must survive forks is handled separately by
-	// the
-	// disk-backed WALA outcome cache, which is keyed by a per-package fingerprint.
+	// The class path, classes and call graph shared by the test cases of a single
+	// createTestCases call. What one policy can take over from another is kept by
+	// ArchitectureMode and JavaArchitectureTestCase instead.
 	private final Map<String, Object> cache = new ConcurrentHashMap<>();
 
 	// <editor-fold desc="Helper methods">
@@ -305,46 +291,62 @@ public class JavaCreator implements Creator {
 	}
 
 	/**
-	 * Tells, read afresh, whether the test cases still come from the same folder,
-	 * build configuration, supervised classes and exempted test classes. The
-	 * analysed classes compare by identity, which means that no class file in the
-	 * folder changed, as their import is shared only while none does.
+	 * Everything the checks before arming look at besides the class files, which do
+	 * not change while the tests run.
 	 *
-	 * @param architectureMode the architecture mode of the test cases
-	 * @return whether the test cases still describe the project
+	 * @param buildConfiguration  the folders of the project
+	 * @param aopMode             the AOP mode
+	 * @param supervisedClassPath the folder of the supervised classes
+	 * @param supervisedPackage   the supervised package
+	 * @param scopeWasNamed       whether the policy names a part of the project
+	 * @param exempted            every exempted class
+	 * @param testExempted        the exempted test classes
+	 * @param refusedStatically   the areas the policy grants nothing in
 	 */
-	public boolean createdFromUnchangedInput(@Nonnull ArchitectureMode architectureMode) {
-		return buildConfiguration != null && analysedClasses != null && importedSupervisedClasses != null
-				&& analysisScope != null
-				&& supervisedClassPath.equals(buildConfiguration.classpath(analysisScope, supervisedPackage))
-				&& buildConfiguration.equals(de.tum.cit.ase.ares.api.util.ProjectSourcesFinder
-						.discover(buildConfiguration.projectRoot(), buildConfiguration.buildMode()))
-				&& architectureMode.getJavaClasses(supervisedClassPath) == analysedClasses
-				&& Set.copyOf(ExemptedClassNests.expandFromTestOutput(usableClassNames(List.copyOf(testClassNames)),
-						buildConfiguration.testOutputRoot())).equals(Set.copyOf(testExemptedClassNames));
+	private record CheckedSubmission(@Nonnull BuildToolConfiguration buildConfiguration, @Nonnull AOPMode aopMode,
+			@Nonnull String supervisedClassPath, @Nonnull String supervisedPackage, boolean scopeWasNamed,
+			@Nonnull List<String> exempted, @Nonnull List<String> testExempted,
+			@Nonnull Set<JavaAOPTestCaseSupported> refusedStatically) {
+	}
+
+	/** The submissions that passed the checks before arming in this test JVM. */
+	private static final Set<CheckedSubmission> PASSED_CHECKS = ConcurrentHashMap.newKeySet();
+
+	/**
+	 * Names this submission under this policy for {@link #PASSED_CHECKS}.
+	 *
+	 * @param aopMode the AOP mode
+	 * @return the submission with everything the checks look at
+	 */
+	@Nonnull
+	private CheckedSubmission checkedSubmission(@Nonnull AOPMode aopMode) {
+		return new CheckedSubmission(buildConfiguration, aopMode, supervisedClassPath, supervisedPackage,
+				scopeWasNamed(), exemptedClassNames, testExemptedClassNames, Set.copyOf(areasRefusedStatically));
 	}
 
 	/**
-	 * Imports the supervised classes again for a later phase that reuses these test
-	 * cases, and refuses any of them whose package Ares reserves, as a fresh
-	 * preparation does. The weaving check then reads these classes.
+	 * Tells whether this submission already passed the checks before arming under a
+	 * policy that asks the same of them. Only a pass is kept, so a refusal is found
+	 * again for every test. Without a build configuration, or with a scope Ares
+	 * worked out itself, the checks always run.
 	 *
-	 * @throws SecurityException if a supervised class lies in a reserved package
+	 * @param aopMode the AOP mode
+	 * @return whether the checks would pass again
 	 */
-	public void requireNoReservedSupervisedClass() {
-		JavaClasses supervisedClasses = new ClassFileImporter().importPath(Path.of(supervisedClassPath));
-		ReservedPackageGuard.validateClassNames(supervisedClasses.stream().map(JavaClass::getName).toList());
-		this.importedSupervisedClasses = supervisedClasses;
+	public boolean passedChecksBefore(@Nonnull AOPMode aopMode) {
+		return buildConfiguration != null && !supervisedScopeWasDerived
+				&& PASSED_CHECKS.contains(checkedSubmission(aopMode));
 	}
 
 	/**
-	 * Returns the classes the architecture rules analyse.
+	 * Keeps that this submission passed the checks before arming.
 	 *
-	 * @return the analysed classes, or {@code null} before test cases are created
+	 * @param aopMode the AOP mode
 	 */
-	@Nullable
-	public JavaClasses analysedClasses() {
-		return analysedClasses;
+	public void rememberPassedChecks(@Nonnull AOPMode aopMode) {
+		if (buildConfiguration != null && !supervisedScopeWasDerived) {
+			PASSED_CHECKS.add(checkedSubmission(aopMode));
+		}
 	}
 
 	/**
@@ -955,23 +957,17 @@ public class JavaCreator implements Creator {
 		// Reading the true package from bytecode catches precompiled or generated
 		// classes that never appear in the scanned source and would otherwise be
 		// trusted by name.
-		JavaClasses supervisedClasses = new ClassFileImporter().importPath(Path.of(classPath));
+		JavaClasses supervisedClasses = ArchitectureMode.getEveryJavaClass(classPath);
 		this.importedSupervisedClasses = supervisedClasses;
 		ReservedPackageGuard.validateClassNames(supervisedClasses.stream().map(JavaClass::getName).toList());
 		@Nonnull
 		JavaClasses javaClasses = cacheResult(projectPath + "_" + packageName + "_javaClasses",
 				() -> architectureMode.getJavaClasses(classPath)).get();
-		this.analysedClasses = javaClasses;
 		this.analysisScope = projectPath;
 		this.supervisedClassPath = classPath;
 		this.supervisedClassesFound = javaClasses.stream().findAny().isPresent();
-		// Keep the call graph as a Supplier (no eager .get()) so downstream test cases
-		// can defer construction. The disk-backed WALA outcome cache in
-		// JavaWalaTestCase
-		// short-circuits rule checks before this supplier is ever invoked when the same
-		// (classpath, rule, per-package fingerprint) was already evaluated by an
-		// earlier
-		// JVM fork.
+		// Keep the call graph as a Supplier (no eager .get()): a rule whose verdict is
+		// already known never asks for it.
 		@Nonnull
 		Supplier<CallGraph> callGraphSupplier = cacheResult(projectPath + "_" + packageName + "_callGraph",
 				() -> architectureMode.getCallGraph(classPath));

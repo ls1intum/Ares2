@@ -3,27 +3,18 @@ package de.tum.cit.ase.ares.api.architecture.java.wala;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-import java.io.File;
 import java.io.IOException;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
-import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
@@ -45,8 +36,8 @@ import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCaseSupport
 import de.tum.cit.ase.ares.api.architecture.java.packageimport.fixtures.ForeignCallBytecode;
 import de.tum.cit.ase.ares.api.architecture.java.packageimport.fixtures.UsesManagement;
 import de.tum.cit.ase.ares.api.localization.Messages;
+import de.tum.cit.ase.ares.api.policy.policySubComponents.ClassPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.PackagePermission;
-import de.tum.cit.ase.ares.testutilities.JavacFixtures;
 
 /**
  * Runs the WALA architecture test case against small fixtures and checks which
@@ -126,7 +117,9 @@ class JavaWalaTestCaseExecutionTest {
 
 	/**
 	 * Builds a WALA test case pinned to {@link #SCOPE} that reads its call graph
-	 * from the supplier.
+	 * from the supplier. The names of the permitted packages are also exempted as
+	 * classes, which do not exist, so a unique name keeps every category's verdict
+	 * apart.
 	 *
 	 * @param supported the category
 	 * @param classes   the classes to check
@@ -136,7 +129,19 @@ class JavaWalaTestCaseExecutionTest {
 	 */
 	private static JavaWalaTestCase testCase(JavaArchitectureTestCaseSupported supported, JavaClasses classes,
 			Supplier<CallGraph> supplier, PackagePermission... extra) {
-		return new JavaWalaTestCase(supported, Set.of(extra), classes, supplier, SCOPE, false);
+		return new JavaWalaTestCase(supported, Set.of(extra), classes, supplier, exemptionsNamedLike(extra), Set.of(),
+				SCOPE, false);
+	}
+
+	/**
+	 * Returns an exemption for each given package name.
+	 *
+	 * @param permissions the package permissions
+	 * @return the exemptions, which name no existing class
+	 */
+	private static Set<ClassPermission> exemptionsNamedLike(PackagePermission... permissions) {
+		return Stream.of(permissions).map(PackagePermission::importTheFollowingPackage).map(ClassPermission::new)
+				.collect(java.util.stream.Collectors.toSet());
 	}
 
 	/**
@@ -152,66 +157,6 @@ class JavaWalaTestCaseExecutionTest {
 			calls.incrementAndGet();
 			return graph;
 		};
-	}
-
-	/**
-	 * Opens a private member of the WALA test case.
-	 *
-	 * @param name  the method name
-	 * @param types the parameter types
-	 * @return the accessible method
-	 * @throws ReflectiveOperationException if the method is missing
-	 */
-	private static Method privateMethod(String name, Class<?>... types) throws ReflectiveOperationException {
-		Method method = JavaWalaTestCase.class.getDeclaredMethod(name, types);
-		method.setAccessible(true);
-		return method;
-	}
-
-	/**
-	 * Reads a private static field of the WALA test case.
-	 *
-	 * @param name the field name
-	 * @return the field's value
-	 * @throws ReflectiveOperationException if the field is missing
-	 */
-	private static Object privateField(String name) throws ReflectiveOperationException {
-		Field field = JavaWalaTestCase.class.getDeclaredField(name);
-		field.setAccessible(true);
-		return field.get(null);
-	}
-
-	/**
-	 * Returns the key a test case files its verdict under.
-	 *
-	 * @param testCase the test case
-	 * @return its cache key
-	 * @throws ReflectiveOperationException if the method is missing
-	 */
-	private static String cacheKeyOf(JavaWalaTestCase testCase) throws ReflectiveOperationException {
-		return (String) privateMethod("cacheKey").invoke(testCase);
-	}
-
-	/**
-	 * Returns the in-memory map of cached verdicts.
-	 *
-	 * @return the map, keyed by cache key
-	 * @throws ReflectiveOperationException if the field is missing
-	 */
-	@SuppressWarnings("unchecked")
-	private static Map<String, ?> outcomeCache() throws ReflectiveOperationException {
-		return (Map<String, ?>) privateField("RULE_OUTCOME_CACHE");
-	}
-
-	/**
-	 * Returns the map of evaluations still running, keyed by cache key.
-	 *
-	 * @return the map
-	 * @throws ReflectiveOperationException if the field is missing
-	 */
-	@SuppressWarnings("unchecked")
-	private static Map<String, Object> ruleEvaluations() throws ReflectiveOperationException {
-		return (Map<String, Object>) privateField("RULE_EVALUATIONS");
 	}
 
 	/**
@@ -349,16 +294,6 @@ class JavaWalaTestCaseExecutionTest {
 	@ParameterizedTest
 	@EnumSource(value = JavaArchitectureTestCaseSupported.class, names = { "PACKAGE_IMPORT", "NATIVE_CODE",
 			"AGENT_ATTACH", "ENVIRONMENT_ACCESS", "MODULE_SYSTEM", "JNDI_INJECTION" })
-	void bypassesTheCacheOnlyForTheFiveDelegatedCategories(JavaArchitectureTestCaseSupported supported)
-			throws ReflectiveOperationException {
-		JavaWalaTestCase testCase = testCase(supported, new ClassFileImporter().importClasses(CleanFixture.class),
-				countingSupplier(new AtomicInteger()), new PackagePermission("java.lang"), uniquePermission());
-
-		testCase.executeArchitectureTestCase("WALA", "");
-
-		assertEquals(!DELEGATED.contains(supported), outcomeCache().containsKey(cacheKeyOf(testCase)));
-	}
-
 	/** A violation found by a category that delegates to ArchUnit is thrown. */
 	@Test
 	void throwsADelegatedViolation() {
@@ -429,6 +364,30 @@ class JavaWalaTestCaseExecutionTest {
 	}
 
 	/**
+	 * A second policy that permits other packages asks the same of the file system
+	 * rule, so it gets the first one's verdict without another call graph, while a
+	 * policy that exempts another class gets a verdict of its own.
+	 */
+	@Test
+	void policiesShareAVerdictUnlessTheRuleDependsOnTheirDifference() {
+		AtomicInteger calls = new AtomicInteger();
+		JavaClasses classes = new ClassFileImporter().importClasses(CleanFixture.class);
+		for (String permitted : List.of("java.util", "java.time")) {
+			JavaWalaTestCase testCase = new JavaWalaTestCase(JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION,
+					Set.of(new PackagePermission(permitted)), classes, countingSupplier(calls), Set.of(), Set.of(),
+					SCOPE, false);
+			assertThrows(SecurityException.class, () -> testCase.executeArchitectureTestCase("WALA", ""));
+		}
+		assertEquals(1, calls.get());
+
+		JavaWalaTestCase otherExemption = new JavaWalaTestCase(JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION,
+				Set.of(), classes, countingSupplier(calls), Set.of(new ClassPermission("x.Other")), Set.of(), SCOPE,
+				false);
+		assertThrows(SecurityException.class, () -> otherExemption.executeArchitectureTestCase("WALA", ""));
+		assertEquals(2, calls.get());
+	}
+
+	/**
 	 * A cached violation is thrown again and a cached pass passes again.
 	 */
 	@Test
@@ -451,7 +410,7 @@ class JavaWalaTestCaseExecutionTest {
 	/**
 	 * An unchecked exception or an error from building the call graph comes out as
 	 * the same object; a checked exception comes out wrapped in an Ares refusal
-	 * that keeps it as the cause.
+	 * that keeps it among its causes.
 	 */
 	@Test
 	void rethrowsAFailureOfTheGraphAsItIs() {
@@ -479,7 +438,7 @@ class JavaWalaTestCaseExecutionTest {
 		SecurityException wrapped = assertThrows(SecurityException.class,
 				() -> checkedCase.executeArchitectureTestCase("WALA", ""));
 		assertEquals(Messages.localized("security.architecture.rule.evaluation.failed"), wrapped.getMessage());
-		assertSame(checked, wrapped.getCause());
+		assertSame(checked, wrapped.getCause().getCause());
 	}
 
 	/** An evaluation that failed is not kept, so the next run tries again. */
@@ -520,45 +479,12 @@ class JavaWalaTestCaseExecutionTest {
 	}
 
 	/**
-	 * A run interrupted while it waits for another evaluation of the same key fails
-	 * closed and keeps the thread's interrupt flag set. The key is read after the
-	 * interrupt, as the run itself reads it.
-	 *
-	 * @throws ReflectiveOperationException if a private member is missing
+	 * A rule violation without a message is thrown as it is rather than read as a
+	 * pass, on the first run and again when the second run is served from the
+	 * cache, which asks for the graph only once.
 	 */
 	@Test
-	void stopsWaitingWhenInterrupted() throws ReflectiveOperationException {
-		JavaWalaTestCase testCase = testCase(JavaArchitectureTestCaseSupported.PACKAGE_IMPORT,
-				new ClassFileImporter().importClasses(CleanFixture.class), countingSupplier(new AtomicInteger()),
-				uniquePermission());
-		FutureTask<Object> neverRun = new FutureTask<>(() -> null);
-		String key = null;
-		Thread.currentThread().interrupt();
-		try {
-			key = cacheKeyOf(testCase);
-			ruleEvaluations().put(key, neverRun);
-
-			SecurityException refused = assertThrows(SecurityException.class,
-					() -> testCase.executeArchitectureTestCase("WALA", ""));
-
-			assertEquals(Messages.localized("security.architecture.rule.evaluation.interrupted"), refused.getMessage());
-			assertInstanceOf(InterruptedException.class, refused.getCause());
-			assertTrue(Thread.interrupted());
-		} finally {
-			Thread.interrupted();
-			if (key != null) {
-				ruleEvaluations().remove(key, neverRun);
-			}
-		}
-	}
-
-	/**
-	 * A rule violation without a message is thrown with an empty message rather
-	 * than read as a pass, on the first run and again when the second run is served
-	 * from the cache, which asks for the graph only once.
-	 */
-	@Test
-	void keepsAnEmptyViolationMessage() {
+	void refusesWithoutAViolationMessage() {
 		AtomicInteger calls = new AtomicInteger();
 		CallGraph refusingGraph = org.mockito.Mockito.mock(CallGraph.class, invocation -> {
 			throw new SecurityException((String) null);
@@ -574,8 +500,7 @@ class JavaWalaTestCaseExecutionTest {
 		SecurityException second = assertThrows(SecurityException.class,
 				() -> testCase.executeArchitectureTestCase("WALA", ""));
 
-		assertEquals("", first.getMessage());
-		assertEquals("", second.getMessage());
+		assertSame(first, second);
 		assertEquals(1, calls.get());
 	}
 
@@ -634,7 +559,8 @@ class JavaWalaTestCaseExecutionTest {
 
 	/**
 	 * The two scope-aware constructors that take a ready call graph hand that graph
-	 * to the rule, which refuses it for having no entry points.
+	 * to the rule, which refuses it for having no entry points. The classes are
+	 * imported for this test alone, so no earlier verdict applies.
 	 */
 	@Test
 	void usesTheGraphOfTheEagerConstructors() {
@@ -643,10 +569,10 @@ class JavaWalaTestCaseExecutionTest {
 		String expected = Messages.localized("security.architecture.wala.entrypoints.empty",
 				JavaWalaTestCaseCollection.NO_CLASS_MUST_ACCESS_FILE_SYSTEM.ruleName);
 		JavaWalaTestCase plain = new JavaWalaTestCase(JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION,
-				Set.of(uniquePermission()), classes, graph, SCOPE, false);
+				Set.of(), classes, graph, SCOPE, false);
 		JavaWalaTestCase withTestClasses = new JavaWalaTestCase(
-				JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION, Set.of(uniquePermission()), classes, graph,
-				Set.of(), Set.of(), SCOPE, false);
+				JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION, Set.of(), classes, graph,
+				exemptionsNamedLike(uniquePermission()), Set.of(), SCOPE, false);
 
 		assertEquals(expected,
 				assertThrows(SecurityException.class, () -> plain.executeArchitectureTestCase("WALA", ""))
@@ -654,154 +580,6 @@ class JavaWalaTestCaseExecutionTest {
 		assertEquals(expected,
 				assertThrows(SecurityException.class, () -> withTestClasses.executeArchitectureTestCase("WALA", ""))
 						.getMessage());
-	}
-
-	/**
-	 * Two test cases that differ only in the name of a permitted package have
-	 * different keys.
-	 *
-	 * @throws ReflectiveOperationException if a private member is missing
-	 */
-	@Test
-	void keysByTheNamesOfThePermittedPackages() throws ReflectiveOperationException {
-		JavaClasses classes = new ClassFileImporter().importClasses(CleanFixture.class);
-		Supplier<CallGraph> supplier = countingSupplier(new AtomicInteger());
-
-		assertNotEquals(
-				cacheKeyOf(testCase(JavaArchitectureTestCaseSupported.PACKAGE_IMPORT, classes, supplier,
-						new PackagePermission("a"))),
-				cacheKeyOf(testCase(JavaArchitectureTestCaseSupported.PACKAGE_IMPORT, classes, supplier,
-						new PackagePermission("b"))));
-	}
-
-	/**
-	 * The file-system category, which has a list of forbidden methods, and the
-	 * package-import category, which has none, have different blocklist
-	 * fingerprints.
-	 *
-	 * @throws ReflectiveOperationException if a private member is missing
-	 */
-	@Test
-	void fingerprintsTheBlocklistOfTheCategory() throws ReflectiveOperationException {
-		Method fingerprint = privateMethod("blocklistFingerprint", JavaArchitectureTestCaseSupported.class);
-
-		assertNotEquals(fingerprint.invoke(null, JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION),
-				fingerprint.invoke(null, JavaArchitectureTestCaseSupported.PACKAGE_IMPORT));
-	}
-
-	/**
-	 * A readable file is read as its content, a missing one as empty text.
-	 *
-	 * @throws ReflectiveOperationException if a private member is missing
-	 * @throws IOException                  if the file cannot be written
-	 */
-	@Test
-	void readsAFileOrNothing() throws ReflectiveOperationException, IOException {
-		Method read = privateMethod("readFileQuietly", Path.class);
-		Path file = Files.writeString(temporaryDirectory.resolve("list.txt"), "content");
-
-		assertEquals("content", read.invoke(null, file));
-		assertEquals("", read.invoke(null, temporaryDirectory.resolve("missing.txt")));
-	}
-
-	/**
-	 * Only a real folder that only its owner can use is trusted; a link to one, a
-	 * file asked for as a folder, and a folder the group can read are not.
-	 *
-	 * @throws ReflectiveOperationException if a private member is missing
-	 * @throws IOException                  if a file cannot be created
-	 */
-	@Test
-	void trustsOnlyARealOwnerOnlyDirectory() throws ReflectiveOperationException, IOException {
-		assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"));
-		Method trusted = privateMethod("isTrustworthyOwnerOnly", Path.class, boolean.class);
-		Path ownerOnly = Files.createDirectory(temporaryDirectory.resolve("owner"));
-		Files.setPosixFilePermissions(ownerOnly, PosixFilePermissions.fromString("rwx------"));
-		Path link = Files.createSymbolicLink(temporaryDirectory.resolve("link"), ownerOnly);
-		Path file = Files.createFile(temporaryDirectory.resolve("file"));
-		Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"));
-		Path groupReadable = Files.createDirectory(temporaryDirectory.resolve("group"));
-		Files.setPosixFilePermissions(groupReadable, PosixFilePermissions.fromString("rwxr-x---"));
-
-		assertEquals(true, trusted.invoke(null, ownerOnly, true));
-		assertEquals(false, trusted.invoke(null, link, true));
-		assertEquals(false, trusted.invoke(null, file, true));
-		assertEquals(false, trusted.invoke(null, groupReadable, true));
-	}
-
-	/**
-	 * Compiles one class {@code p.A} whose method returns the given expression into
-	 * a folder of its own.
-	 *
-	 * @param name       the name of the folders
-	 * @param expression the expression the method returns
-	 * @return the folder that holds {@code p/A.class}
-	 * @throws IOException if a file cannot be written
-	 */
-	private Path classFolderWithClassA(String name, String expression) throws IOException {
-		Path sources = Files.createDirectories(temporaryDirectory.resolve(name + "-src").resolve("p"));
-		Path source = Files.writeString(sources.resolve("A.java"),
-				"package p;\npublic class A {\n\tpublic Object m() {\n\t\treturn " + expression + ";\n\t}\n}\n");
-		return JavacFixtures.compileSources(JavacFixtures.testClasses().toString(),
-				Files.createDirectory(temporaryDirectory.resolve(name + "-classes")), List.of(source));
-	}
-
-	/**
-	 * Two classes with the same name but different calls have different keys. Their
-	 * class files are deleted after the import and before the keys are read, so
-	 * each key holds an empty bytecode hash and the keys differ only by the calls.
-	 *
-	 * @throws ReflectiveOperationException if a private member is missing
-	 * @throws IOException                  if a file cannot be written
-	 */
-	@Test
-	void separatesClassesThatOnlyDifferInTheirAccesses() throws ReflectiveOperationException, IOException {
-		PackagePermission unique = uniquePermission();
-		Supplier<CallGraph> supplier = countingSupplier(new AtomicInteger());
-		Path listingFolder = classFolderWithClassA("list", "java.util.List.of()");
-		Path settingFolder = classFolderWithClassA("set", "java.util.Set.of()");
-		JavaClasses listing = new ClassFileImporter().importPath(listingFolder);
-		JavaClasses setting = new ClassFileImporter().importPath(settingFolder);
-		Files.delete(listingFolder.resolve("p").resolve("A.class"));
-		Files.delete(settingFolder.resolve("p").resolve("A.class"));
-
-		assertTrue(listing.contain("p.A"));
-		assertTrue(setting.contain("p.A"));
-		assertNotEquals(
-				cacheKeyOf(testCase(JavaArchitectureTestCaseSupported.PACKAGE_IMPORT, listing, supplier, unique)),
-				cacheKeyOf(testCase(JavaArchitectureTestCaseSupported.PACKAGE_IMPORT, setting, supplier, unique)));
-	}
-
-	/**
-	 * The fingerprint of a code folder counts only regular files named
-	 * {@code .class}: a folder named like a class and a text file change nothing.
-	 *
-	 * @throws IOException if a file cannot be written
-	 */
-	@Test
-	void skipsAFolderNamedLikeAClassAndOtherFiles() throws IOException {
-		Path codeSource = Files.createDirectory(temporaryDirectory.resolve("code"));
-		Files.writeString(codeSource.resolve("A.class"), "bytecode");
-		String before = JavaWalaTestCase.implementationFingerprint(codeSource);
-		Files.createDirectory(codeSource.resolve("ignored.class"));
-		Files.writeString(codeSource.resolve("readme.txt"), "notes");
-
-		assertEquals(before, JavaWalaTestCase.implementationFingerprint(codeSource));
-	}
-
-	/**
-	 * A class path entry that does not exist is left out of the class path
-	 * fingerprint.
-	 *
-	 * @throws IOException if a file cannot be written
-	 */
-	@Test
-	void leavesOutAClassPathEntryThatDoesNotExist() throws IOException {
-		String jar = Files.writeString(temporaryDirectory.resolve("dependency.jar"), "content").toString();
-		String missing = temporaryDirectory.resolve("missing.jar").toString();
-
-		assertEquals(JavaWalaTestCase.classpathFingerprint(jar),
-				JavaWalaTestCase.classpathFingerprint(missing + File.pathSeparator + jar));
 	}
 
 	/**
@@ -846,67 +624,6 @@ class JavaWalaTestCaseExecutionTest {
 							&& written.indexOf(".checkDirectAccesses(") < written.indexOf(".check(callGraph);"),
 					written);
 		}
-	}
-
-	/**
-	 * A cached category's verdict has inputs to compare only once it was looked up,
-	 * and they then stay the same until the dependencies or the runtime change. The
-	 * mocked call graph has no entry point, so the verdict is a refusal; it is
-	 * looked up all the same.
-	 */
-	@Test
-	void aLookedUpVerdictKeepsItsInputsUntilOneChanges() {
-		JavaClasses classes = new ClassFileImporter().importClasses(CleanFixture.class);
-		JavaWalaTestCase testCase = testCase(JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION, classes,
-				countingSupplier(new AtomicInteger()), new PackagePermission("java.lang"), uniquePermission());
-		String dependencies = JavaWalaTestCase.dependencyFingerprintOf(classes);
-		assertFalse(testCase.verdictInputsUnchanged(dependencies));
-
-		assertThrows(SecurityException.class, () -> testCase.executeArchitectureTestCase("WALA", ""));
-
-		assertTrue(testCase.verdictInputsUnchanged(JavaWalaTestCase.dependencyFingerprintOf(classes)));
-		assertFalse(testCase.verdictInputsUnchanged(dependencies + "changed"));
-		Locale original = Locale.getDefault();
-		try {
-			Locale.setDefault(original.equals(Locale.JAPANESE) ? Locale.GERMAN : Locale.JAPANESE);
-			assertFalse(testCase.verdictInputsUnchanged(dependencies));
-		} finally {
-			Locale.setDefault(original);
-		}
-	}
-
-	/**
-	 * A category that delegates to ArchUnit looks no verdict up and depends on none
-	 * of these inputs, so it never ends a reuse.
-	 */
-	@Test
-	void aDelegatedCategoryDependsOnNoVerdictInputs() {
-		JavaWalaTestCase testCase = testCase(JavaArchitectureTestCaseSupported.NATIVE_CODE,
-				new ClassFileImporter().importClasses(CleanFixture.class), countingSupplier(new AtomicInteger()),
-				new PackagePermission("java.lang"));
-		assertTrue(testCase.verdictInputsUnchanged("any dependencies"));
-	}
-
-	/**
-	 * The case the creator builds hands each WALA run to a fresh WALA test case. It
-	 * compares the inputs of the verdict its last such run looked up, and answers
-	 * {@code false} before any WALA run.
-	 */
-	@Test
-	void theCreatedCaseComparesTheInputsOfItsLastWalaRun() {
-		JavaClasses classes = new ClassFileImporter().importClasses(CleanFixture.class);
-		de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase createdCase = de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase
-				.builder().javaArchitectureTestCaseSupported(JavaArchitectureTestCaseSupported.FILESYSTEM_INTERACTION)
-				.javaClasses(classes).callGraphSupplier(countingSupplier(new AtomicInteger()))
-				.allowedPackages(Set.of(new PackagePermission("java.lang"), uniquePermission()))
-				.supervisedPackage(SCOPE).build();
-		String dependencies = JavaWalaTestCase.dependencyFingerprintOf(classes);
-		assertFalse(createdCase.verdictInputsUnchanged(dependencies));
-
-		assertThrows(SecurityException.class, () -> createdCase.executeArchitectureTestCase("WALA", ""));
-
-		assertTrue(createdCase.verdictInputsUnchanged(dependencies));
-		assertFalse(createdCase.verdictInputsUnchanged(dependencies + "changed"));
 	}
 
 	/** An interface that only declares a method. */

@@ -114,28 +114,6 @@ class JavaCreatorNamedScopeTest {
 		assertThrows(SecurityException.class, () -> creator.requireScopeToMatchSupervisedPackage(BuildMode.MAVEN));
 	}
 
-	/**
-	 * A class added outside the folder between two phases changes no analysed
-	 * class, so the test cases are reused. The check then runs again and judges it
-	 * by the scope.
-	 *
-	 * @throws IOException if the class file cannot be written
-	 */
-	@Test
-	void reuseJudgesALaterClassByTheScope() throws IOException {
-		JavaCreator named = creator;
-		createTestCases(NAMED, PACKAGE);
-		creator = new JavaCreator(ProjectSourcesFinder.discover(project, BuildMode.MAVEN));
-		createTestCases(NOT_NAMED, PACKAGE);
-		addClassOutside();
-		for (JavaCreator reused : List.of(named, creator)) {
-			assertTrue(reused.createdFromUnchangedInput(ArchitectureMode.ARCHUNIT));
-			reused.requireNoReservedSupervisedClass();
-		}
-		assertDoesNotThrow(() -> named.requireScopeToMatchSupervisedPackage(BuildMode.MAVEN));
-		assertOutsideIsRefused();
-	}
-
 	/** Asserts that the creator refuses the class outside and names it. */
 	private void assertOutsideIsRefused() {
 		SecurityException refusal = assertThrows(SecurityException.class,

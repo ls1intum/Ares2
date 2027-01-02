@@ -110,14 +110,6 @@ public class JupiterSecurityExtension
 	private static volatile Object lastSuspension;
 
 	/**
-	 * Store key of the test cases a test method's earlier phase created and whose
-	 * analysis passed, kept for its later phases. The invocations of a template
-	 * find those of the template, since a store lookup also reads the entries of
-	 * enclosing contexts.
-	 */
-	private static final String ANALYSED_POLICY_KEY = "analysed-policy";
-
-	/**
 	 * What a {@code @Policy} annotation says about the policy to arm.
 	 *
 	 * @param policyPath        the policy file, or {@code null}
@@ -125,16 +117,6 @@ public class JupiterSecurityExtension
 	 * @param annotationPresets the presets the annotation adds
 	 */
 	record NamedPolicy(@Nullable Path policyPath, Path withinPath, List<SecurityPolicyPreset> annotationPresets) {
-	}
-
-	/**
-	 * Test cases whose analysis passed in an earlier phase of a test method, or for
-	 * the template it is an invocation of.
-	 *
-	 * @param policy   the policy they were created for
-	 * @param director the created test cases
-	 */
-	private record AnalysedPolicy(NamedPolicy policy, SecurityPolicyReaderAndDirector director) {
 	}
 
 	/**
@@ -636,9 +618,7 @@ public class JupiterSecurityExtension
 			List<SecurityPolicyPreset> annotationPresets = policyOpt.map(ConfigurationUtils::annotationPresetsOf)
 					.orElse(List.of());
 			NamedPolicy policy = new NamedPolicy(policyPath, withinPath, annotationPresets);
-			SecurityPolicyReaderAndDirector prepared = JupiterContext.of(extensionContext).testMethod().isPresent()
-					? armPhaseOfTestMethod(extensionContext, policy)
-					: createTestCases(extensionContext, policy).executeTestCases();
+			SecurityPolicyReaderAndDirector prepared = createTestCases(extensionContext, policy).executeTestCases();
 			extensionContext.getStore(NAMESPACE).put(PREPARED_POLICY_KEY + extensionContext.getUniqueId(), prepared);
 		} else if (hasDeactivatedPolicy(extensionContext)) {
 			suspendSupervisionInBothClassLoaders();
@@ -687,31 +667,6 @@ public class JupiterSecurityExtension
 	private static URL locationOf(Class<?> type) {
 		CodeSource source = type.getProtectionDomain().getCodeSource();
 		return source == null ? null : source.getLocation();
-	}
-
-	/**
-	 * Arms the policy for one phase of a test method, such as its constructor, a
-	 * setup method or the test itself. Test cases whose analysis passed in an
-	 * earlier phase of the same test, or for the template or factory it belongs to,
-	 * are armed again without analysing while nothing they depend on has changed.
-	 * Otherwise they are created and analysed afresh, and kept only once that
-	 * passed.
-	 *
-	 * @param extensionContext the context of the test method
-	 * @param policy           the policy the annotation names
-	 * @return the armed test cases
-	 */
-	private SecurityPolicyReaderAndDirector armPhaseOfTestMethod(ExtensionContext extensionContext,
-			NamedPolicy policy) {
-		ExtensionContext.Store store = extensionContext.getStore(NAMESPACE);
-		AnalysedPolicy analysed = store.get(ANALYSED_POLICY_KEY, AnalysedPolicy.class);
-		if (analysed != null && analysed.policy().equals(policy) && analysed.director().analysisStillApplies()) {
-			return analysed.director().rearmTestCases();
-		}
-		store.remove(ANALYSED_POLICY_KEY);
-		SecurityPolicyReaderAndDirector director = createTestCases(extensionContext, policy).executeTestCases();
-		store.put(ANALYSED_POLICY_KEY, new AnalysedPolicy(policy, director));
-		return director;
 	}
 
 	/**

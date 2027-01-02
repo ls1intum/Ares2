@@ -24,6 +24,7 @@ import org.junit.jupiter.api.io.TempDir;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 
+import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCase;
 import de.tum.cit.ase.ares.api.architecture.java.JavaArchitectureTestCaseSupported;
 import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.ClassPermission;
@@ -383,7 +384,7 @@ public class JavaArchunitTestCaseTest {
 	 */
 	private static SecurityException awaitOutcomeFailure(FutureTask<Optional<SecurityException>> task)
 			throws ReflectiveOperationException {
-		Method await = JavaArchunitTestCase.class.getDeclaredMethod("awaitOutcome", FutureTask.class);
+		Method await = JavaArchitectureTestCase.class.getDeclaredMethod("awaitVerdict", FutureTask.class);
 		await.setAccessible(true);
 		InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
 				() -> await.invoke(null, task));
@@ -579,7 +580,7 @@ public class JavaArchunitTestCaseTest {
 	 */
 	private static Throwable awaitOutcomeCause(FutureTask<Optional<SecurityException>> task)
 			throws ReflectiveOperationException {
-		Method await = JavaArchunitTestCase.class.getDeclaredMethod("awaitOutcome", FutureTask.class);
+		Method await = JavaArchitectureTestCase.class.getDeclaredMethod("awaitVerdict", FutureTask.class);
 		await.setAccessible(true);
 		InvocationTargetException thrown = assertThrows(InvocationTargetException.class,
 				() -> await.invoke(null, task));

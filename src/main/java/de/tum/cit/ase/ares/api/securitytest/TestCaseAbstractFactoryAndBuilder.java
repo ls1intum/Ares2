@@ -377,25 +377,6 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 	public abstract void executeTestCases();
 
 	/**
-	 * Tells, read afresh, whether the created test cases and the verdict of their
-	 * analysis still apply, because nothing they depend on besides the policy has
-	 * changed. This factory cannot tell, so it answers {@code false}.
-	 *
-	 * @return whether the test cases may be armed again without analysis
-	 */
-	public boolean analysisStillApplies() {
-		return false;
-	}
-
-	/**
-	 * Installs the security settings again for test cases whose analysis already
-	 * passed with unchanged inputs. This factory analyses again.
-	 */
-	public void rearmTestCases() {
-		executeTestCases();
-	}
-
-	/**
 	 * Publishes the settings of test cases that were executed before, for a phase
 	 * the same policy guards. Unless a factory can leave out the checks that came
 	 * before, this executes the test cases again.
@@ -406,9 +387,9 @@ public abstract class TestCaseAbstractFactoryAndBuilder {
 
 	/**
 	 * Names the files that supervised code may not change while the tests run, even
-	 * where the policy allows changing them. Ares re-reads the policy file before
-	 * every test, so a test that could rewrite it would choose the rules of the
-	 * tests after it.
+	 * where the policy allows changing them. Ares reads a policy file before the
+	 * first test that uses it, so a test that could rewrite it earlier would choose
+	 * the rules of that test.
 	 *
 	 * @param paths the real paths to protect; must not be null
 	 * @return this factory

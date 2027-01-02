@@ -168,26 +168,6 @@ public class JavaArchitectureTestCaseTest {
 	}
 
 	/**
-	 * A cached blocked action is rebuilt with its action and target, and a failure
-	 * that is not a blocked action has no cached form.
-	 */
-	@Test
-	void aCachedViolationKeepsItsActionAndTarget() {
-		AssertionError error = new AssertionError(
-				"Architecture Violation [Priority: MEDIUM] - Rule 'Imports forbidden packages' was violated (1 times):\n"
-						+ "Class <com.example.Test> depends on <java.io.File> in (Test.java:0)");
-		SecurityException thrown = assertThrows(SecurityException.class,
-				() -> JavaArchitectureTestCase.parseErrorMessage(error));
-		String cached = JavaArchitectureTestCase.cachedFormOf(thrown).orElseThrow();
-		AresSecurityViolation rebuilt = assertInstanceOf(AresSecurityViolation.class,
-				JavaArchitectureTestCase.violationFromMessage(cached));
-		assertEquals("import", rebuilt.action());
-		assertEquals("java.io.File", rebuilt.target());
-		assertEquals(thrown.getMessage(), rebuilt.getMessage());
-		assertTrue(JavaArchitectureTestCase.cachedFormOf(new SecurityException("call graph failed")).isEmpty());
-	}
-
-	/**
 	 * Only the AspectJ check gets a blocked action for a call it could not see; any
 	 * other caller gets a plain exception with the message.
 	 */

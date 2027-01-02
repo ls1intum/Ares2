@@ -1,14 +1,9 @@
 package de.tum.cit.ase.ares.api.securitytest.java;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
@@ -22,10 +17,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
-
-import com.tngtech.archunit.core.importer.ClassFileImporter;
 
 import de.tum.cit.ase.ares.api.aop.AOPMode;
 import de.tum.cit.ase.ares.api.aop.AOPTestCase;
@@ -47,9 +39,8 @@ import de.tum.cit.ase.ares.api.securitytest.java.projectScanner.JavaProjectScann
 import de.tum.cit.ase.ares.api.securitytest.java.writer.JavaWriter;
 
 /**
- * Checks when the factory lets a later phase of a test arm its test cases again
- * without analysing, and that arming again runs every check before arming and
- * installs the same settings, the analysis left out.
+ * Checks that the factory runs the checks before arming once for a submission,
+ * and that it hands the architecture rules and the settings on every time.
  */
 class JavaTestCaseFactoryAndBuilderReuseTest {
 
@@ -83,7 +74,6 @@ class JavaTestCaseFactoryAndBuilderReuseTest {
 		reader = mock(EssentialDataReader.class);
 		when(reader.readEssentialPackagesFrom(any())).thenReturn(packages);
 		when(reader.readEssentialClassesFrom(any())).thenReturn(classes);
-		when(creator.createdFromUnchangedInput(any())).thenReturn(true);
 		when(creator.exemptedClassNames()).thenReturn(List.of());
 		architectureCase = mock(JavaArchitectureTestCase.class);
 		aopCase = mock(JavaAOPTestCase.class);
@@ -129,111 +119,60 @@ class JavaTestCaseFactoryAndBuilderReuseTest {
 	}
 
 	/**
-	 * Builds a factory as {@link #factory} does and executes its test cases to
-	 * their end.
-	 *
-	 * @param architectureMode the architecture mode
-	 * @param pinned           whether a policy pins the package
-	 * @return the executed factory
-	 */
-	private JavaTestCaseFactoryAndBuilder executedFactory(ArchitectureMode architectureMode, boolean pinned) {
-		JavaTestCaseFactoryAndBuilder executed = factory(architectureMode, pinned);
-		executed.executeTestCases();
-		return executed;
-	}
-
-	/** Test cases never executed to their end hold no analysis to reuse. */
-	@Test
-	void testCasesNotYetExecutedAreNeverReused() {
-		assertFalse(factory(ArchitectureMode.ARCHUNIT, true).analysisStillApplies());
-	}
-
-	/**
-	 * Arming again runs the reserved-package check and every check that precedes
-	 * arming, in the order a full run does, and hands the executer the AOP cases
-	 * but no architecture case.
+	 * The first run makes every check in order, keeps that they passed, and hands
+	 * the architecture and the AOP cases on.
 	 */
 	@Test
-	@SuppressWarnings("unchecked")
-	void armingAgainChecksAndArmsButDoesNotAnalyse() {
-		JavaTestCaseFactoryAndBuilder pinnedFactory = factory(ArchitectureMode.ARCHUNIT, true);
-
-		pinnedFactory.rearmTestCases();
+	void theFirstRunChecksAndArms() {
+		factory(ArchitectureMode.ARCHUNIT, true).executeTestCases();
 
 		InOrder order = inOrder(creator, executer);
-		order.verify(creator).requireNoReservedSupervisedClass();
 		order.verify(creator).requireSupervisedClasses(BuildMode.MAVEN);
 		order.verify(creator).requireScopeToMatchSupervisedPackage(BuildMode.MAVEN);
 		order.verify(creator).requireNoProductionClassNamedLikeAnExemptedOne(BuildMode.MAVEN);
 		order.verify(creator).requireNoAddressResolver();
 		order.verify(creator).requireWovenSupervisedClasses(AOPMode.ASPECTJ);
 		order.verify(creator).requireObservableUnderAspectJ(AOPMode.ASPECTJ);
-		ArgumentCaptor<List<JavaArchitectureTestCase>> architectureCases = ArgumentCaptor.forClass(List.class);
-		ArgumentCaptor<List<JavaAOPTestCase>> aopCases = ArgumentCaptor.forClass(List.class);
-		order.verify(executer).executeTestCases(eq(BuildMode.MAVEN), eq(ArchitectureMode.ARCHUNIT), eq(AOPMode.ASPECTJ),
-				anyList(), anyList(), anyList(), eq("example.task"), eq("Main"), architectureCases.capture(),
-				aopCases.capture());
-		assertEquals(List.of(), architectureCases.getValue());
-		assertEquals(List.of(aopCase), aopCases.getValue());
+		order.verify(creator).rememberPassedChecks(AOPMode.ASPECTJ);
+		verifyArmed(order);
 	}
 
-	/** A refused check stops arming again before anything is armed. */
+	/**
+	 * A submission that passed the checks before is armed without them, with the
+	 * same architecture and AOP cases.
+	 */
 	@Test
-	void aRefusedCheckStopsArmingAgain() {
+	void aLaterRunArmsWithoutTheChecks() {
+		when(creator.passedChecksBefore(AOPMode.ASPECTJ)).thenReturn(true);
+
+		factory(ArchitectureMode.ARCHUNIT, true).executeTestCases();
+
+		verify(creator, never()).requireWovenSupervisedClasses(any());
+		verify(creator, never()).requireObservableUnderAspectJ(any());
+		verifyArmed(inOrder(creator, executer));
+	}
+
+	/** A refused check stops arming and is not kept as passed. */
+	@Test
+	void aRefusedCheckStopsArming() {
 		JavaTestCaseFactoryAndBuilder pinnedFactory = factory(ArchitectureMode.ARCHUNIT, true);
 		doThrow(new SecurityException("not woven")).when(creator).requireWovenSupervisedClasses(AOPMode.ASPECTJ);
 
-		assertThrows(SecurityException.class, pinnedFactory::rearmTestCases);
+		assertThrows(SecurityException.class, pinnedFactory::executeTestCases);
 
+		verify(creator, never()).rememberPassedChecks(any());
 		verify(executer, never()).executeTestCases(any(), any(), any(), anyList(), anyList(), anyList(), any(), any(),
 				anyList(), anyList());
 	}
 
-	/** The analysis applies again only while the essential lists are unchanged. */
-	@Test
-	void changedEssentialListsEndTheReuse() {
-		JavaTestCaseFactoryAndBuilder pinnedFactory = executedFactory(ArchitectureMode.ARCHUNIT, true);
-		assertTrue(pinnedFactory.analysisStillApplies());
-
-		when(packages.getEssentialPackages()).thenReturn(List.of("java.lang", "java.util"));
-
-		assertFalse(pinnedFactory.analysisStillApplies());
-	}
-
-	/** Changed input of the creator ends the reuse. */
-	@Test
-	void changedCreatorInputEndsTheReuse() {
-		JavaTestCaseFactoryAndBuilder pinnedFactory = executedFactory(ArchitectureMode.ARCHUNIT, true);
-		when(creator.createdFromUnchangedInput(ArchitectureMode.ARCHUNIT)).thenReturn(false);
-
-		assertFalse(pinnedFactory.analysisStillApplies());
-	}
-
-	/** Test cases without a policy, whose scope was derived, are never reused. */
-	@Test
-	void aDerivedScopeIsNeverReused() {
-		assertFalse(executedFactory(ArchitectureMode.ARCHUNIT, false).analysisStillApplies());
-	}
-
 	/**
-	 * In WALA mode the analysis applies again only while every created case, as the
-	 * creator builds it, reports the inputs of its last WALA verdict unchanged.
+	 * Verifies that the executer got the architecture case and the AOP case.
+	 *
+	 * @param order the calls not yet verified
 	 */
-	@Test
-	void aWalaVerdictWithChangedInputsEndsTheReuse() {
-		when(creator.analysedClasses()).thenReturn(new ClassFileImporter().importClasses());
-		JavaTestCaseFactoryAndBuilder walaFactory = executedFactory(ArchitectureMode.WALA, true);
-
-		when(architectureCase.verdictInputsUnchanged(anyString())).thenReturn(true);
-		assertTrue(walaFactory.analysisStillApplies());
-		when(architectureCase.verdictInputsUnchanged(anyString())).thenReturn(false);
-		assertFalse(walaFactory.analysisStillApplies());
-	}
-
-	/** In ArchUnit mode there is no WALA verdict whose inputs could change. */
-	@Test
-	void anArchUnitRunAsksNoWalaInputs() {
-		assertTrue(executedFactory(ArchitectureMode.ARCHUNIT, true).analysisStillApplies());
-		verify(architectureCase, never()).verdictInputsUnchanged(anyString());
+	private void verifyArmed(InOrder order) {
+		order.verify(executer).executeTestCases(BuildMode.MAVEN, ArchitectureMode.ARCHUNIT, AOPMode.ASPECTJ,
+				List.of("java.lang"), List.of(), List.of(), "example.task", "Main", List.of(architectureCase),
+				List.of(aopCase));
 	}
 }

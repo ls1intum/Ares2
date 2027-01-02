@@ -1,8 +1,6 @@
 package de.tum.cit.ase.ares.api.policy.reader.yaml;
 
 import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -41,7 +39,6 @@ import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicyReader;
 import de.tum.cit.ase.ares.api.policy.reader.SecurityPolicySchemaValidator;
 import de.tum.cit.ase.ares.api.util.FileTools;
 import de.tum.cit.ase.ares.api.util.LruCache;
-import de.tum.cit.ase.ares.api.util.YamlPlaceholderResolver;
 
 /**
  * YAML security policy reader.
@@ -82,10 +79,17 @@ public class SecurityPolicyYAMLReader extends SecurityPolicyReader {
 
 	/**
 	 * Single policy files already read in this JVM, before parents and presets are
-	 * merged in, keyed by everything reading one depends on. A
-	 * {@link SecurityPolicy} is immutable, so one instance can be handed out again.
+	 * merged in. A policy file does not change while tests run, so a later change
+	 * is not read. A {@link SecurityPolicy} is immutable, so one instance can be
+	 * handed out again.
 	 */
-	private static final Map<PolicyFileContent, SecurityPolicy> READ_POLICIES = LruCache
+	private static final Map<PolicyFile, SecurityPolicy> READ_POLICIES = LruCache.synchronizedCache(MAX_READ_POLICIES);
+
+	/**
+	 * The parent each policy file names, as written, or empty if it names none. The
+	 * way to the parent is looked up every time.
+	 */
+	private static final Map<PolicyFile, Optional<String>> NAMED_PARENTS = LruCache
 			.synchronizedCache(MAX_READ_POLICIES);
 
 	/**
@@ -152,8 +156,7 @@ public class SecurityPolicyYAMLReader extends SecurityPolicyReader {
 
 	/**
 	 * Creates a reader with a plain mapper that hands out a policy file read before
-	 * in this JVM again, as long as its content and the values its placeholders
-	 * expand to are the same.
+	 * in this JVM again, even if the file changed since.
 	 *
 	 * @param projectRootPath the project root for {@code ${PROJECT_ROOT}}
 	 * @return the reader
@@ -265,8 +268,16 @@ public class SecurityPolicyYAMLReader extends SecurityPolicyReader {
 	 */
 	@Nullable
 	private String parentNamedIn(@Nonnull Path path, @Nonnull Path projectRoot) throws IOException {
-		JsonNode parent = readTree(path, projectRoot).get(PARENT_FIELD);
-		return parent == null || !parent.isTextual() ? null : parent.textValue();
+		PolicyFile file = new PolicyFile(path, projectRoot);
+		Optional<String> named = reusesReadPolicies ? NAMED_PARENTS.get(file) : null;
+		if (named == null) {
+			named = Optional.ofNullable(readTree(path, projectRoot).get(PARENT_FIELD)).filter(JsonNode::isTextual)
+					.map(JsonNode::textValue);
+			if (reusesReadPolicies) {
+				NAMED_PARENTS.put(file, named);
+			}
+		}
+		return named.orElse(null);
 	}
 
 	/**
@@ -302,40 +313,17 @@ public class SecurityPolicyYAMLReader extends SecurityPolicyReader {
 	}
 
 	/**
-	 * Everything reading one policy file depends on.
+	 * What a policy is remembered under.
 	 *
-	 * @param projectRoot    the folder {@code ${PROJECT_ROOT}} stands for
-	 * @param bytes          the file's content
-	 * @param propertyValues the system property values placeholders expand to
+	 * @param path        the policy file, links resolved
+	 * @param projectRoot the folder {@code ${PROJECT_ROOT}} stands for
 	 */
-	private record PolicyFileContent(Path projectRoot, ByteBuffer bytes, Map<String, String> propertyValues) {
-
-		/**
-		 * Captures the input for a plain policy file. A JAR entry, or a file that
-		 * cannot be read, yields empty and is read without reuse.
-		 *
-		 * @param path        the policy file
-		 * @param projectRoot the folder {@code ${PROJECT_ROOT}} stands for
-		 * @return the input, or empty if it cannot be captured
-		 */
-		static Optional<PolicyFileContent> of(Path path, Path projectRoot) {
-			if (!FileTools.fileOpenedToRead(path).equals(path) || !Files.isRegularFile(path)) {
-				return Optional.empty();
-			}
-			try {
-				return Optional.of(new PolicyFileContent(projectRoot, ByteBuffer.wrap(Files.readAllBytes(path)),
-						YamlPlaceholderResolver.valuesAtFirstUse()));
-			} catch (IOException unreadable) {
-				return Optional.empty();
-			}
-		}
+	private record PolicyFile(Path path, Path projectRoot) {
 	}
 
 	/**
 	 * Reads one policy file, without its parents or presets, or hands out the
-	 * policy read from identical input before. The file is parsed from exactly the
-	 * bytes and property values its key holds, so a policy is never remembered
-	 * under input it was not read from.
+	 * policy read from it before. A file that is refused is not remembered.
 	 *
 	 * @param path        the policy file.
 	 * @param projectRoot the folder {@code ${PROJECT_ROOT}} stands for.
@@ -344,49 +332,31 @@ public class SecurityPolicyYAMLReader extends SecurityPolicyReader {
 	 */
 	@Nonnull
 	private SecurityPolicy readOneFile(@Nonnull Path path, @Nonnull Path projectRoot) {
-		Optional<PolicyFileContent> content = reusesReadPolicies ? PolicyFileContent.of(path, projectRoot)
-				: Optional.empty();
-		if (content.isEmpty()) {
-			return bindOneFile(path, () -> readTree(path, projectRoot));
-		}
-		PolicyFileContent input = content.get();
-		SecurityPolicy known = READ_POLICIES.get(input);
+		PolicyFile file = new PolicyFile(path, projectRoot);
+		SecurityPolicy known = reusesReadPolicies ? READ_POLICIES.get(file) : null;
 		if (known != null) {
 			return known;
 		}
-		SecurityPolicy policy = bindOneFile(path,
-				() -> FileTools.readYamlTree(input.bytes().array(), objectMapper, projectRoot, input.propertyValues()));
-		READ_POLICIES.putIfAbsent(input, policy);
+		SecurityPolicy policy = bindOneFile(path, projectRoot);
+		if (reusesReadPolicies) {
+			READ_POLICIES.put(file, policy);
+		}
 		return policy;
 	}
 
-	/** Where the YAML tree of a policy file comes from. */
-	@FunctionalInterface
-	private interface PolicyTreeSource {
-
-		/**
-		 * Reads the tree.
-		 *
-		 * @return the tree, placeholders expanded
-		 * @throws IOException if the policy cannot be read or parsed
-		 */
-		@Nonnull
-		JsonNode read() throws IOException;
-	}
-
 	/**
-	 * Checks and binds the tree of one policy file, translating every failure into
-	 * a refusal that names the file.
+	 * Reads, checks and binds one policy file, translating every failure into a
+	 * refusal that names the file.
 	 *
-	 * @param path   the policy file.
-	 * @param source where its tree comes from.
+	 * @param path        the policy file.
+	 * @param projectRoot the folder {@code ${PROJECT_ROOT}} stands for.
 	 * @return the file as a policy.
 	 * @throws SecurityException naming the file and the cause.
 	 */
 	@Nonnull
-	private SecurityPolicy bindOneFile(@Nonnull Path path, @Nonnull PolicyTreeSource source) {
+	private SecurityPolicy bindOneFile(@Nonnull Path path, @Nonnull Path projectRoot) {
 		try {
-			JsonNode root = source.read();
+			JsonNode root = readTree(path, projectRoot);
 			SecurityPolicySchemaValidator.validate(root);
 			SecurityPolicy policy = SecurityPolicyTreeBinder.bind(root, objectMapper);
 			if (policy == null) {

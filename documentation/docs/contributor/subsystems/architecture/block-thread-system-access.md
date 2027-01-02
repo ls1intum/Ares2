@@ -237,7 +237,7 @@ rule.check(cg, allowedClasses);  // Throws AssertionError if violated
 - ✅ Models runtime behaviour more accurately
 
 **Limitations:**
-- ⚠️ Slower analysis (call graph construction is expensive; mitigated by per-JVM and disk caches)
+- ⚠️ Slower analysis (call graph construction is expensive; built only once per test run)
 - ⚠️ Requires more memory
 - ⚠️ More complex configuration (exclusions, entry points)
 - ⚠️ May still have false positives for very dynamic code
@@ -571,7 +571,7 @@ For the thread rule, the action placeholder is `manipulate threads` (mapped from
 Ares Security Error (Reason: Student-Code; Stage: Execution): de.student.StudentCode.processAsync() tried to illegally manipulate threads via java.util.concurrent.ExecutorService.submit(java.util.concurrent.Callable) (called by de.student.StudentCode), but was blocked by Ares.
 ```
 
-The outcome (pass or the parsed `SecurityException`) is cached in-memory per (rule category, allow-list, `JavaClasses` instance), so repeated executions in the same Java Virtual Machine (JVM) replay the cached verdict instead of re-scanning.
+The outcome (pass or the parsed `SecurityException`) is kept as long as the Java Virtual Machine (JVM) of the tests runs. Another policy that asks the same of the same classes gets the same verdict without a new check.
 
 ---
 
@@ -948,11 +948,9 @@ Switch on architectureMode
   │
   └─ WALA → JavaWalaTestCase.executeArchitectureTestCase()
       ↓
-      HMAC-protected disk-backed outcome cache (JavaWalaTestCase.java:53-324;
-      keyed by classpath, Ares-jar mtime, rule name, and SHA-256 fingerprints
-      of class structure, bytecode, allow-lists, and the blocklist files) —
-      on a cache hit the call graph is never built
-      ↓ on cache miss
+      JavaArchitectureTestCase.judgeOnce(): a verdict already reached in this
+      test JVM for the same rule, classes and exemptions is given again
+      ↓ otherwise
       callGraphSupplier.get()  (lazy call-graph construction)
       ↓
       JavaWalaTestCaseCollection.NO_CLASS_MUST_CREATE_THREADS.check(cg, allowedClasses)
