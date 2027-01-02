@@ -1,14 +1,14 @@
 package de.tum.cit.ase.ares.api.architecture.java.wala;
 
-import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
 
 import com.ibm.wala.ipa.callgraph.CallGraph;
@@ -20,12 +20,9 @@ import de.tum.cit.ase.ares.api.policy.policySubComponents.ClassPermission;
 import de.tum.cit.ase.ares.api.policy.policySubComponents.PackagePermission;
 
 class JavaWalaTestCaseCacheTest {
-	@TempDir
-	Path temporaryDirectory;
 
-	/** The analysed classes shared by the cache-key tests. */
-	private static final JavaClasses SHARED_CLASSES = new ClassFileImporter()
-			.importClasses(JavaWalaTestCaseCacheTest.class);
+	/** The import of each fixture, kept because a verdict belongs to one import. */
+	private static final Map<Class<?>, JavaClasses> IMPORTS = new ConcurrentHashMap<>();
 
 	/** Fixture analysed only by the package-pass-then-joined test. */
 	static final class PackageFirstFixture {
@@ -64,8 +61,8 @@ class JavaWalaTestCaseCacheTest {
 		JavaWalaTestCase.walaBuilder()
 				.javaArchitectureTestCaseSupported(JavaArchitectureTestCaseSupported.PACKAGE_IMPORT)
 				.allowedPackages(allowedPackages).allowedClasses(allowedClasses)
-				.javaClasses(new ClassFileImporter().importClasses(fixture)).callGraph(Mockito.mock(CallGraph.class))
-				.build().executeArchitectureTestCase("WALA", "ASPECTJ");
+				.javaClasses(IMPORTS.computeIfAbsent(fixture, type -> new ClassFileImporter().importClasses(type)))
+				.callGraph(Mockito.mock(CallGraph.class)).build().executeArchitectureTestCase("WALA", "ASPECTJ");
 	}
 
 	/** A permitted package named "a,b" is not served the cached pass of a and b. */

@@ -571,7 +571,7 @@ For the thread rule, the action placeholder is `manipulate threads` (mapped from
 Ares Security Error (Reason: Student-Code; Stage: Execution): de.student.StudentCode.processAsync() tried to illegally manipulate threads via java.util.concurrent.ExecutorService.submit(java.util.concurrent.Callable) (called by de.student.StudentCode), but was blocked by Ares.
 ```
 
-The outcome (pass or the parsed `SecurityException`) is kept for the whole test run. Another policy that asks the same of the same classes gets the same verdict without a new check.
+The outcome (pass or the parsed `SecurityException`) is kept as long as the Java Virtual Machine (JVM) of the tests runs. Another policy that asks the same of the same classes gets the same verdict without a new check.
 
 ---
 
