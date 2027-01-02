@@ -67,14 +67,9 @@ fails because a score is low.
 
 **NonDex** runs each selected group once as usual and then once per seed with the JDK
 shuffling what its documentation leaves unordered, such as the iteration order of a
-`HashMap`. A job fails when any test fails in any of those runs. Two limits apply:
-
-- NonDex shuffles only the Java Virtual Machine (JVM) that Surefire starts. Builds and Java
-  processes that a test starts itself, as the core integration tests do, run unshuffled.
-- NonDex replaces part of the JDK with copies of its own. `CustomCallgraphBuilderTest`
-  checks exactly which jar files a class reaches, so one of its tests fails under NonDex by
-  design. The workflow leaves that one test out, and `.github/nondex/excluded-tests.txt` says
-  why; the normal CI still runs it.
+`HashMap`. A job fails when any test fails in any of those runs. NonDex shuffles only the Java
+Virtual Machine (JVM) that Surefire starts. Builds and Java processes that a test starts itself,
+as the core integration tests do, run unshuffled.
 
 Tests that need the external echo server skip themselves in these runs, as they do locally. The
 NonDex summary lists every skipped test. Measured locally, one shuffled run took between 2 and

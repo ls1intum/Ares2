@@ -38,12 +38,6 @@ class NonDexRowsTest {
 	/** The NonDex workflow, whose boolean inputs name the groups. */
 	private static final Path NONDEX = Path.of(".github", "workflows", "nondex.yml");
 
-	/** The tests the NonDex workflow leaves out. */
-	private static final Path EXCLUDED = Path.of(".github", "nondex", "excluded-tests.txt");
-
-	/** The one test left out, and why is written in the file itself. */
-	private static final String EXCLUDED_TEST = "de/tum/cit/ase/ares/api/architecture/java/wala/CustomCallgraphBuilderTest.java#fingerprintsTheReachableJarExactly";
-
 	/**
 	 * The test-class selector of maven.yml's enforcement step, between single
 	 * quotes.
@@ -104,8 +98,7 @@ class NonDexRowsTest {
 	}
 
 	/**
-	 * The unit rows use maven.yml's unit profiles, and only the architecture row
-	 * leaves a test out.
+	 * The unit rows use maven.yml's unit profiles and leave no test out.
 	 *
 	 * @throws IOException if a file cannot be read
 	 */
@@ -119,29 +112,8 @@ class NonDexRowsTest {
 				"maven.yml's architecture unit test profile changed.");
 
 		assertEquals(Map.of("unit-core", List.of("-Punit-core-tests")), argumentsOf("unit-core"));
-		assertEquals(
-				Map.of("unit-architecture",
-						List.of("-Punit-architecture-tests",
-								"-Dsurefire.excludesFile=" + EXCLUDED.toString().replace('\\', '/'))),
+		assertEquals(Map.of("unit-architecture", List.of("-Punit-architecture-tests")),
 				argumentsOf("unit-architecture"));
-	}
-
-	/**
-	 * The file of left-out tests names exactly the one test, and that test still
-	 * exists.
-	 *
-	 * @throws IOException if a file cannot be read
-	 */
-	@Test
-	@DisplayName("Exactly one test is left out, and it exists")
-	void leavesOutExactlyOneExistingTest() throws IOException {
-		List<String> patterns = Files.readAllLines(EXCLUDED).stream().map(String::strip)
-				.filter(l -> !l.isEmpty() && !l.startsWith("#")).toList();
-		assertEquals(List.of(EXCLUDED_TEST), patterns);
-
-		String[] parts = EXCLUDED_TEST.split("#");
-		assertTrue(Files.readString(Path.of("src", "test", "java", parts[0])).contains("void " + parts[1] + "("),
-				"The left-out test no longer exists; remove it from " + EXCLUDED + ".");
 	}
 
 	/**

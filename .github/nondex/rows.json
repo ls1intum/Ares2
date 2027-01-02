@@ -14,8 +14,7 @@
     "name": "Architecture unit tests",
     "gradle": false,
     "args": [
-      "-Punit-architecture-tests",
-      "-Dsurefire.excludesFile=.github/nondex/excluded-tests.txt"
+      "-Punit-architecture-tests"
     ]
   },
   {
