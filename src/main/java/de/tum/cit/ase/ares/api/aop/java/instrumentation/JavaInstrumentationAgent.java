@@ -603,6 +603,8 @@ public final class JavaInstrumentationAgent {
 						JavaInstrumentationBindingDefinitions::createCreateThreadMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_START_WORKERS,
 						JavaInstrumentationBindingDefinitions::createStartWorkerMethodBinding),
+				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_LOAD_IMAGES,
+						JavaInstrumentationBindingDefinitions::createLoadImageMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_CAN_EXECUTE_COMMANDS,
 						JavaInstrumentationBindingDefinitions::createExecuteCommandMethodBinding),
 				new Pointcut(JavaInstrumentationPointcutDefinitions.METHODS_WHICH_ACCEPT_CONNECTIONS,

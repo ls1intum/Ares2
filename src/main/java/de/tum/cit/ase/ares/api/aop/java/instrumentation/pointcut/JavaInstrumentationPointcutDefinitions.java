@@ -926,6 +926,26 @@ public final class JavaInstrumentationPointcutDefinitions {
 			Map.entry("java.util.stream.StreamSupport", List.of("stream", "intStream", "longStream", "doubleStream")));
 	// </editor-fold>
 
+	// <editor-fold desc="Load image">
+	/**
+	 * The method through which the JDK hands an image to its loading threads.
+	 * Nothing is refused there, Ares only loads the JDK's own icons without them.
+	 */
+	public static final Map<String, List<String>> METHODS_WHICH_LOAD_IMAGES = Map.of("sun.awt.image.ImageFetcher",
+			List.of("add"));
+
+	/**
+	 * Selects that method of the JDK.
+	 *
+	 * @return the matcher of that method
+	 */
+	static ElementMatcher.Junction<MethodDescription> getLoadImageMatcher() {
+		return ElementMatchers.<MethodDescription>named("add").and(ElementMatchers.takesArguments(1))
+				.and(ElementMatchers.returns(boolean.class)).and(ElementMatchers.isStatic())
+				.and(ElementMatchers.isDeclaredBy(ElementMatchers.named("sun.awt.image.ImageFetcher")));
+	}
+	// </editor-fold>
+
 	// <editor-fold desc="Execute command">
 	/**
 	 * This map contains the methods which can execute commands. The map keys
