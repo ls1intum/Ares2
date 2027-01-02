@@ -19,6 +19,7 @@ import java.util.List;
 
 import javax.tools.ToolProvider;
 
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -140,6 +141,22 @@ class JavaTestCaseFactoryAndBuilderDerivedScopeTest {
 				anyList(), anyList());
 	}
 
+	/**
+	 * A folder the annotation names does not lift the check of a derived package.
+	 */
+	@Test
+	void postcompileRefusesADecoyAlthoughTheFolderIsNamed() throws IOException {
+		write("de/tum/cit/aet/Assignment.java", "package de.tum.cit.aet; public class Assignment { }");
+		write("decoy/First.java", "package decoy; public class First { }");
+		write("decoy/Second.java", "package decoy; public class Second { }");
+		JavaTestCaseFactoryAndBuilder factory = factory(ArchitectureMode.ARCHUNIT, AOPMode.ASPECTJ, null,
+				Path.of("classes/java/main/decoy"));
+
+		SecurityException refusal = assertThrows(SecurityException.class, factory::executeTestCases);
+
+		assertTrue(refusal.getMessage().contains("de.tum.cit.aet"), refusal.getMessage());
+	}
+
 	/** A class file the check could not read is code it never saw. */
 	@ParameterizedTest
 	@CsvSource({ "ARCHUNIT,ASPECTJ", "ARCHUNIT,INSTRUMENTATION", "WALA,ASPECTJ", "WALA,INSTRUMENTATION" })
@@ -205,6 +222,23 @@ class JavaTestCaseFactoryAndBuilderDerivedScopeTest {
 	 */
 	private JavaTestCaseFactoryAndBuilder factory(ArchitectureMode analysis, AOPMode aop, SecurityPolicy policy)
 			throws IOException {
+		return factory(analysis, aop, policy, null);
+	}
+
+	/**
+	 * Builds the factory as
+	 * {@link #factory(ArchitectureMode, AOPMode, SecurityPolicy)} does, for a
+	 * folder the annotation names.
+	 *
+	 * @param analysis   the architecture mode
+	 * @param aop        the AOP mode
+	 * @param policy     the policy, or null for a derived package
+	 * @param withinPath the named folder, or null for none
+	 * @return the factory
+	 * @throws IOException if the project layout cannot be created
+	 */
+	private JavaTestCaseFactoryAndBuilder factory(ArchitectureMode analysis, AOPMode aop, SecurityPolicy policy,
+			Path withinPath) throws IOException {
 		BuildToolConfiguration configuration = new BuildToolConfiguration(BuildMode.GRADLE, projectRoot,
 				List.of(sources()), List.of(Files.createDirectories(projectRoot.resolve("src/test/java"))), output(),
 				Files.createDirectories(projectRoot.resolve("build/classes/java/test")));
@@ -217,7 +251,7 @@ class JavaTestCaseFactoryAndBuilderDerivedScopeTest {
 		when(reader.readEssentialClassesFrom(any())).thenReturn(classes);
 		return new JavaTestCaseFactoryAndBuilder(mock(JavaCreator.class), writer, executer, reader,
 				new JavaProjectScanner(configuration), Path.of("packages.yaml"), Path.of("classes.yaml"),
-				BuildMode.GRADLE, analysis, aop, policy, null);
+				BuildMode.GRADLE, analysis, aop, policy, withinPath);
 	}
 
 	/**

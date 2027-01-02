@@ -461,9 +461,10 @@ public class JavaCreator implements Creator {
 	}
 
 	/**
-	 * Refuses a run whose withinPath and supervised package name different classes,
-	 * or leave a production class out, see {@link SupervisedScopeCheck}. A creator
-	 * that has read no classes yet passes. Run before arming.
+	 * Refuses a run whose analysed folder holds a class outside the supervised
+	 * package or, unless the policy names that folder, leaves a production class
+	 * out, see {@link SupervisedScopeCheck}. A creator that has read no classes yet
+	 * passes. Run before arming.
 	 *
 	 * @param buildMode the build mode used when no configuration was discovered
 	 * @throws SecurityException if the scope and the package do not match
@@ -474,7 +475,17 @@ public class JavaCreator implements Creator {
 		}
 		SupervisedScopeCheck.requireScopeToMatchPackage(
 				importedSupervisedClasses.stream().map(JavaClass::getName).toList(), Path.of(supervisedClassPath),
-				productionOutputRoot(buildMode), supervisedPackage, exemptedClassNames);
+				productionOutputRoot(buildMode), supervisedPackage, exemptedClassNames, scopeWasNamed());
+	}
+
+	/**
+	 * Whether the policy names the folder to analyse. White space alone names none,
+	 * so such a value never lifts the check.
+	 *
+	 * @return whether a withinPath was given
+	 */
+	private boolean scopeWasNamed() {
+		return analysisScope != null && !analysisScope.toString().isBlank();
 	}
 
 	/**

@@ -21,11 +21,12 @@ import de.tum.cit.ase.ares.api.localization.Messages;
 import de.tum.cit.ase.ares.api.securitytest.ReservedPackageGuard;
 
 /**
- * Checks that the classes Ares analyses statically, those below the withinPath
- * of the policy, and the classes it checks while they run, those of the
- * supervised package, are the same student classes, and that no compiled
- * production class is left out by both. Where that fails, at least one of the
- * two layers would check nothing, so Ares refuses before arming.
+ * Checks that every class Ares analyses before the tests lies in the supervised
+ * package, whose classes it checks while they run. If the policy names no
+ * withinPath, both must be the same classes and no compiled production class
+ * may be left out. Otherwise Ares would miss code, so it refuses before arming.
+ * A policy that names its withinPath leaves classes outside it out on purpose,
+ * and Ares does not guarantee to check those, even in the supervised package.
  */
 final class SupervisedScopeCheck {
 
@@ -39,22 +40,20 @@ final class SupervisedScopeCheck {
 	}
 
 	/**
-	 * Refuses a scope that holds a class outside the supervised package, as after a
-	 * misspelt package, and a production class outside the scope: one of the
-	 * package, as after a withinPath naming a sub-folder or the test output, and
-	 * one of another package, which neither layer would check. Exempted classes,
-	 * descriptors and Ares' own packages are left out.
+	 * Refuses a class of the scope outside the package and, unless the policy names
+	 * the scope, a production class outside the scope.
 	 *
-	 * @param scopeClassNames      the classes imported from the scope
-	 * @param scope                the folder the scope resolved to
-	 * @param productionOutputRoot the whole compiled production output
-	 * @param supervisedPackage    the package the runtime checks supervise
-	 * @param exemptedClassNames   the exempted classes, by exact name
-	 * @throws SecurityException if the scope and the package do not match
+	 * @param scopeClassNames      the classes of the scope
+	 * @param scope                the analysed folder
+	 * @param productionOutputRoot the production output
+	 * @param supervisedPackage    the supervised package
+	 * @param exemptedClassNames   the exempted classes
+	 * @param scopeWasNamed        whether withinPath names the scope
+	 * @throws SecurityException if such a class exists
 	 */
 	static void requireScopeToMatchPackage(@Nonnull Collection<String> scopeClassNames, @Nonnull Path scope,
 			@Nonnull Path productionOutputRoot, @Nonnull String supervisedPackage,
-			@Nonnull Collection<String> exemptedClassNames) {
+			@Nonnull Collection<String> exemptedClassNames, boolean scopeWasNamed) {
 		if (supervisedPackage.isBlank()) {
 			return;
 		}
@@ -64,6 +63,9 @@ final class SupervisedScopeCheck {
 					throw new SecurityException(Messages.localized("security.policy.scope.class.outside.package",
 							className, supervisedPackage));
 				});
+		if (scopeWasNamed) {
+			return;
+		}
 		furtherGradleOutputs(productionOutputRoot).forEach(
 				output -> requireNoClassOfItsOwn(output, scope, productionOutputRoot, supervisedPackage, exempted));
 		firstClassOutsideScope(scope, productionOutputRoot, exempted).ifPresent(className -> {

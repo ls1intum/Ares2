@@ -36,7 +36,7 @@ import de.tum.cit.ase.ares.api.ast.type.LoopType;
 import de.tum.cit.ase.ares.api.jupiter.PublicTest;
 
 /** One check per family. A real exercise keeps only the checks its task needs. */
-@Policy(value = "src/test/resources/SecurityPolicy.yaml", withinPath = "classes/org/example")
+@Policy("src/test/resources/SecurityPolicy.yaml")
 public class PenguinStructureTest {
 
     /** Checks that the source contains no if, no ?: and no switch. */
@@ -91,9 +91,7 @@ public class PenguinStructureTest {
 }
 ```
 
-The example uses the Maven layout. For Gradle, write
-`withinPath = "classes/java/main/org/example"`, and set `value` to wherever your policy file
-lives. `PenguinStructureTest` has to appear in `theFollowingClassesAreTestClasses` of that
+Set the path in `@Policy` to wherever your policy file lives. `PenguinStructureTest` has to appear in `theFollowingClassesAreTestClasses` of that
 policy, as [the overview](./what-is-an-ast-check.md#before-you-write-one) explains.
 
 ## Constants

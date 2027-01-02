@@ -80,7 +80,7 @@ regardingTheSupervisedCode:
 | --- | --- |
 | `thisPolicyFileCompliesToThePolicyVersion` | The policy format the file is written against. A root field rather than a member of `regardingTheSupervisedCode`. Must be `1` or `2`; Ares refuses a file that omits it. Version `2` adds [other network rules](/instructor/policy-reference/network-system-access#the-two-formats) and settings for the behaviour of the tests. |
 | `theFollowingProgrammingLanguageConfigurationIsUsed` | Selects the processing pipeline (build system, static analysis tool and dynamic analysis backend). See the table below. |
-| `theSupervisedCodeUsesTheFollowingPackage` | The root package containing all student code to be supervised. It must hold every class below the `withinPath` of `@Policy`, and `withinPath` must hold every compiled student class of this package. Ares refuses a run where the two differ, since one of its two checks then sees nothing. It refuses a compiled class outside this package as well, see [below](#classes-outside-the-supervised-package). |
+| `theSupervisedCodeUsesTheFollowingPackage` | The root package containing all student code to be supervised. If `@Policy` names a `withinPath`, this package must hold every class below that folder. Without a `withinPath`, Ares refuses a compiled class outside this package, see [below](#classes-outside-the-supervised-package). |
 | `theMainClassInsideThisPackageIs` | The simple name of the main class of the student code. Ares checks only that it is a valid Java type name, and no check reads it: the call graph starts from every method of the student classes. A name that matches no class therefore changes nothing. |
 | `theFollowingClassesAreTestClasses` | Test classes that execute student code. These are trusted and not sandboxed. Ares sandboxes an unlisted test class, helper class or superclass inside the supervised package like student code, constructor and setup and teardown methods included. |
 | `regardingFileSystemInteractions` | Which paths the student code may interact with, and which operations (read, create, overwrite, execute, delete) are allowed. |
@@ -163,13 +163,13 @@ unguarded test makes in the usual way stays unchecked.
 ## Classes outside the supervised package
 
 Ares checks the classes of the supervised package only. A class beside it, such as `org.evil.Evil`
-next to `org.example`, runs outside these checks. With a policy, Ares therefore refuses
-every test if the compiled production output holds a class outside the supervised package.
-The refusal names the class. Ares refuses a class without a package as well, such as a
-`Scratch.java` a student left in the source folder. Generated sources and further source folders
-count too, since the build compiles them to the same output, and so does a `.class` file you keep
-as a resource. The check leaves out Ares' own packages, the test classes the policy names, and
-package and module descriptors.
+next to `org.example`, runs outside these checks. With a policy whose `@Policy` names no
+`withinPath`, Ares therefore refuses every test if the compiled production output holds a class
+outside the supervised package. The refusal names the class. Ares refuses a class without a package
+as well, such as a `Scratch.java` a student left in the source folder. Generated sources and further
+source folders count too, since the build compiles them to the same output, and so does a `.class`
+file you keep as a resource. The check leaves out Ares' own packages, the test classes the policy
+names, and package and module descriptors.
 
 Ares looks in `target/classes` for Maven. For Gradle it looks in the `main` folder of each language
 below `build/classes` and in `build/resources/main`. It does not read the output of other modules.
@@ -185,10 +185,31 @@ If your exercise has such a class of your own, choose one of these ways:
 - Move it below the supervised package, for example to `org.example.helper`. Ares then supervises
   it like student code.
 - Name a common parent in `theSupervisedCodeUsesTheFollowingPackage`, for example `org.example` for
-  `org.example.student` and `org.example.helper`, and point `withinPath` to its folder. Ares refuses
-  a parent such as `org` or `com`, which holds the packages of JUnit and other libraries as well.
+  `org.example.student` and `org.example.helper`, and leave `withinPath` out. Ares refuses a parent
+  such as `org` or `com`, which holds the packages of JUnit and other libraries as well.
 - Keep it with the tests, if only the tests use it.
 - Provide it as a library, a dependency of the exercise that students cannot change.
+
+### Accept such classes with `withinPath`
+
+Some exercises hold several packages on purpose, and each test gives one of them other permissions.
+Name the folder of the tested package in `withinPath` then. Ares checks the classes in that folder
+before the test and accepts classes outside it:
+
+```java
+@Policy(value = "reader.yaml", withinPath = "classes/java/main/org/example/reader")
+```
+
+The path starts with `classes/java/main/` for Gradle and with `classes/` for Maven. A class inside
+the folder must still lie in the supervised package, so Ares still finds a misspelt package.
+
+:::warning
+With `withinPath` set, Ares does not guarantee to check any class outside that folder, neither before
+the tests nor while they run. This includes a class of the supervised package, for example a `.class`
+file a student adds to the resources of a Gradle project. Leave `withinPath` out unless you need it.
+:::
+
+Precompile does not read `withinPath` and always refuses such classes.
 
 `theFollowingClassesAreTestClasses` is no way out for such a class, because Ares looks for the
 classes listed there in the compiled test output.
